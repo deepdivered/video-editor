@@ -3,6 +3,7 @@
 const F=window.FX21;if(!F)return;const {el}=F,$=id=>document.getElementById(id);
 const g=$('go'),nav=$('fx22nav');if(!g)return;
 const css=el('style');css.textContent=`.fx24go{position:fixed;right:10px;z-index:9996;padding:12px 16px;font-size:16px;font-weight:bold;border-radius:26px;background:#3b6fd4;color:#fff;border:0;box-shadow:0 2px 8px #000a;max-width:70vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#go{display:none!important}
 .fx24go[data-off]{background:#3a4560;color:#aab}
 @media(max-width:899px){.fx24go{bottom:128px}}@media(min-width:900px){.fx24go{bottom:78px}}`;document.head.append(css);
 const b=el('button',null,'▶ Go');b.className='fx24go';b.style.display='none';document.body.append(b);
