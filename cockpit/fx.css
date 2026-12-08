@@ -1,0 +1,8 @@
+#fxcard details{border-top:1px solid var(--line);padding:6px 0}
+#fxcard summary{cursor:pointer;font-weight:600;padding:4px 0}
+.fxr{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}.fxr>span{flex:1;min-width:110px}
+.fxr input[type=range]{flex:1;min-width:90px}
+.fxitem{border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0;background:#181b20}
+.fxstage{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:6px;background:#0e1013}
+#fxcard textarea{background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+#fxcard small{min-width:32px;text-align:right;color:var(--mut)}

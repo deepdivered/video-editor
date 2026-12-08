@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Video Cockpit</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png">
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--tx:#e8eaed;--mut:#9aa3af;--ac:#4f8cff;--ok:#38b26b;--bad:#e5534b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:18px;margin:0;flex:1}
+button,select,input[type=text],input[type=number]{background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font:inherit}
+button{cursor:pointer}button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}button:disabled{opacity:.5;cursor:default}
+main{display:grid;grid-template-columns:260px 1fr 300px;gap:14px;padding:14px;max-width:1500px;margin:auto}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:0 0 8px}
+.file{padding:8px;border-radius:6px;cursor:pointer;border:1px solid transparent;word-break:break-all}.file:hover{background:#262a32}.file.sel{border-color:var(--ac);background:#1f2a3d}
+.file small{display:block;color:var(--mut)}
+video{width:100%;max-height:360px;background:#000;border-radius:8px}
+#lines{margin-top:10px;max-height:52vh;overflow:auto}
+.line{display:grid;grid-template-columns:auto 62px 1fr auto;gap:8px;align-items:start;padding:6px;border-radius:6px;border-bottom:1px solid var(--line)}
+.line.cur{background:#1f2a3d}.line.off textarea{text-decoration:line-through;opacity:.45}
+.line textarea{width:100%;background:transparent;color:var(--tx);border:1px solid transparent;border-radius:4px;font:inherit;resize:none;overflow:hidden;padding:2px 4px}
+.line textarea:focus{border-color:var(--line);background:#14161a;outline:none}
+.t{color:var(--ac);cursor:pointer;font-variant-numeric:tabular-nums;font-size:13px;padding-top:4px}
+.line select{max-width:130px;font-size:12px;padding:4px}
+label.row{display:flex;gap:8px;align-items:center;margin:7px 0}label.row span{flex:1}
+.bar{height:10px;background:#0e1013;border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
+.mut{color:var(--mut);font-size:13px}.err{color:var(--bad)}.okc{color:var(--ok)}
+a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
+#help{position:fixed;inset:0;background:#000b;display:none;z-index:20;overflow:auto}#help .box{background:var(--panel);max-width:760px;margin:30px auto;padding:20px 26px;border-radius:12px;border:1px solid var(--line)}
+#help h3{margin:20px 0 6px;color:var(--ac)}#help code,#help pre{background:#0e1013;border-radius:4px;padding:1px 5px}#help pre{padding:10px;overflow:auto}
+</style></head><body>
+<header><h1>🎬 Video Cockpit</h1><span id="top" class="mut"></span><button id="voicebtn">🔊 Voice: off</button> <button id="helpbtn">Help</button></header>
+<main>
+<section>
+ <div class="card"><h2>Videos waiting in "in"</h2><div id="files" class="mut">Loading…</div>
+  <div style="margin-top:8px"><button id="upin">Upload a video…</button> <button id="refresh">Refresh</button></div></div>
+ <div class="card" style="margin-top:14px"><h2>Your library</h2>
+  <div class="mut">Intros, outros and B-roll live in <code>videos/library</code>.</div>
+  <div id="libinfo" class="mut" style="margin:6px 0"></div>
+  <button data-up="intro">+ Intro</button> <button data-up="outro">+ Outro</button> <button data-up="broll">+ B-roll</button> <button data-up="photo">+ My photo</button> <button data-up="thumb">+ My thumbnail</button></div>
+</section>
+<section class="card">
+ <h2 id="title">Pick a video on the left</h2>
+ <video id="vid" controls style="display:none"></video>
+ <div id="tbar" style="display:none;margin:10px 0">
+  <select id="model"><option value="base">Fast (base)</option><option value="small" selected>Good (small)</option><option value="medium">Best (medium, slow)</option></select>
+  <button id="tbtn" class="pri">Write the transcript</button>
+  <span id="tmsg" class="mut"></span></div>
+ <div class="bar" id="tbarp" style="display:none"><i id="tprog"></i></div>
+ <div id="lines"></div>
+ <div id="linehelp" class="mut" style="display:none;margin-top:6px">Untick a line to cut it out. Fix any wrong words in the text. Pick a B-roll clip on a line to show that clip over it while your voice keeps playing. Click a time to jump there.</div>
+</section>
+<section>
+ <div class="card"><h2>Options</h2>
+  <label class="row"><span>Intro</span><select id="intro"></select></label>
+  <label class="row"><span>Outro</span><select id="outro"></select></label>
+  <label class="row"><input type="checkbox" id="caps" checked><span>Burn in captions</span></label>
+  <label class="row"><span>Caption size</span><select id="size"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
+  <label class="row"><span>Caption spot</span><select id="pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+  <label class="row"><span>Size</span><select id="height"><option value="0">Same as original</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select></label>
+  <label class="row"><span>Thumbnail</span><select id="tmode"><option value="none">None</option><option value="image">My own picture</option><option value="frame">A frame from the video</option></select></label>
+  <div id="timg" style="display:none"><select id="thumbimg" style="width:100%"></select><img id="thumbprev" style="width:100%;margin-top:6px;border-radius:6px;display:none"></div>
+  <div id="tfrm" style="display:none" class="row"><span>At second</span><input type="number" id="thumbat" value="3" min="0" style="width:70px"><button id="usenow" type="button">Use video time</button></div>
+  <label class="row"><input type="checkbox" id="textme" checked><span>Text me when done</span></label>
+  <button id="go" class="pri" style="width:100%;margin-top:8px" disabled>Go</button>
+  <div class="bar"><i id="gprog"></i></div><div id="gmsg" class="mut"></div></div>
+ <div class="card" style="margin-top:14px"><h2>Thumbnail maker (AI)</h2>
+  <div class="mut">Write the words you want, pick your photos, and send the request. Then tell Claude: "do my thumbnail request".</div>
+  <div style="display:flex;gap:6px;margin:8px 0"><input type="text" id="rtext" placeholder="Words on the thumbnail" style="flex:1"><button class="mic" data-for="rtext" title="Talk instead of typing">🎤</button></div>
+  <div style="display:flex;gap:6px"><textarea id="rnotes" rows="2" placeholder="Style notes (colors, mood, anything)" style="flex:1;background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px;font:inherit"></textarea><button class="mic" data-for="rnotes" title="Talk instead of typing">🎤</button></div>
+  <div class="mut" style="margin-top:6px">Photos to use (up to 4):</div><div id="photos" class="mut"></div>
+  <label class="row"><span>Ask</span><select id="rai"><option value="all">ChatGPT, Gemini, Grok, Meta AI</option><option>ChatGPT</option><option>Gemini</option><option>Grok</option><option>Meta AI</option></select></label>
+  <button id="rsend" class="pri" style="width:100%">Send the request</button><div id="rmsg" class="mut"></div>
+  <div id="reqs" style="margin-top:8px"></div></div>
+ <div class="card" style="margin-top:14px"><h2>Finished files</h2><div id="outs" class="mut">Nothing yet</div></div>
+</section>
+</main>
+<button id="fmic" class="mic pri" data-for="__last" title="Talk into the last box you tapped" style="display:none;position:fixed;right:18px;bottom:18px;width:64px;height:64px;border-radius:50%;font-size:26px;z-index:9">🎤</button>
+<input type="file" id="picker" accept="video/*,image/*" style="display:none">
+<div id="help"><div class="box"><button id="closehelp" style="float:right">Close</button>
+<h2 style="margin-top:0">How to use the Video Cockpit</h2>
+<h3>The quick way</h3>
+<ol><li>Pick a video on the left. Use <b>Upload a video</b> or copy it into <code>videos/in</code>.</li>
+<li>Press <b>Write the transcript</b>. It takes a few minutes. Use Good or Best if names matter.</li>
+<li>Read the transcript. Untick lines to cut them. Fix wrong words. Choose a B-roll clip on any line you want covered.</li>
+<li>Choose an intro, an outro and your options, then press <b>Go</b>.</li>
+<li>Your finished video, captions file and thumbnail appear under Finished files, and you get a text.</li></ol>
+<h3>Intros, outros and B-roll</h3>
+<p>Use the <b>+ Intro</b>, <b>+ Outro</b> and <b>+ B-roll</b> buttons to add clips, or copy files into these folders yourself:</p>
+<pre>videos/library/intro
+videos/library/outro
+videos/library/broll</pre>
+<p>Pick an intro and outro in Options. They are added to the start and end, and they are not captioned. B-roll covers the picture on the line you chose while the original sound keeps playing. If the clip is shorter than the line it repeats.</p>
+<h3>Thumbnails</h3>
+<p>Under Options, <b>Thumbnail</b> can use your own picture (add it with <b>+ My thumbnail</b>), or grab a frame from the video: play the video to the spot you like and press <b>Use video time</b>.</p>
+<p>To have an AI make one, open <b>Thumbnail maker</b>: type the words, add style notes, tick up to four of your photos (add them with <b>+ My photo</b>), choose which AI, and press <b>Send the request</b>. Then tell Claude "do my thumbnail request". Claude asks the AIs in the server browser, which may need your Approve taps, and saves the pictures to your thumbnails folder. They show up in the request list. Click one to use it.</p>
+<h3>Talking instead of typing</h3>
+<p>Press a <b>🎤</b> button next to a text box, talk, then press it again (it shows ⏹) to stop. This needs a secure (https) address in the browser. If it says it can't, use the mic on your phone's keyboard instead.</p>
+<h3>Folders</h3>
+<pre>videos/in        videos waiting for you
+videos/out       finished files
+videos/library   intro, outro, broll, photos, thumbnails</pre>
+<h3>The no-page way: job files</h3>
+<p>Put a video in <code>in</code> next to a file named like it plus <code>.job.json</code> (<code>trip.mp4</code> and <code>trip.job.json</code>):</p>
+<pre>{"steps": ["cut_silence", {"job": "captions", "model": "small"}, "thumbnail"]}</pre>
+<p>Steps: <code>cut_silence</code>, <code>captions</code> (model base, small or medium), <code>burn_captions</code> (same model option), <code>encode</code> (height, qp), <code>thumbnail</code> (at). They run in order, results go to <code>out</code>, and you get a text.</p>
+<h3>If something goes wrong</h3>
+<p>The message under the Go button says what failed. A line with no text is skipped. If a render fails, turn off B-roll, intro and outro one at a time to find the clip causing it. You can also ask Claude to check the logs.</p>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);
+let cur=null,data=null,lib={intro:[],outro:[],broll:[]},saveT=null,upKind=null;
+const api=(p,b)=>fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
+const fmt=t=>{t=Math.round(t);return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+async function loadFiles(){
+  const f=await api('/api/files');const el=$('files');
+  if(!f.length){el.textContent='Nothing in the in folder yet. Upload a video or copy one there.';return}
+  el.innerHTML='';f.forEach(x=>{const d=document.createElement('div');d.className='file'+(cur===x.name?' sel':'');
+    d.innerHTML='';const n=document.createElement('div');n.textContent=x.name;const s=document.createElement('small');s.textContent=x.mb+' MB'+(x.transcript?' · transcript ready':'');
+    d.append(n,s);d.onclick=()=>pick(x.name);el.append(d)});
+}
+async function loadLib(){
+  lib=await api('/api/library');
+  for(const k of ['intro','outro']){const s=$(k);const keep=localStorage.getItem('sel_'+k)||s.value;s.innerHTML='<option value="">None</option>'+lib[k].map(n=>`<option>${n}</option>`).join('');
+    s.value=lib[k].includes(keep)?keep:'';s.onchange=()=>localStorage.setItem('sel_'+k,s.value)}
+  $('libinfo').textContent=`${lib.intro.length} intro, ${lib.outro.length} outro, ${lib.broll.length} B-roll, ${lib.photo.length} photos, ${lib.thumb.length} thumbnails`;
+  const ts=$('thumbimg'),tk=localStorage.getItem('sel_thumb')||ts.value;ts.innerHTML=lib.thumb.map(n=>`<option>${n}</option>`).join('');if(lib.thumb.includes(tk))ts.value=tk;showThumb();
+  $('photos').innerHTML='';lib.photo.forEach(n=>{const l=document.createElement('label');l.style.cssText='display:inline-block;margin:3px;text-align:center;font-size:11px;width:70px';
+    l.innerHTML=`<img src="/media/photo/${encodeURIComponent(n)}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;display:block"><input type="checkbox" value="${n}"> pick`;$('photos').append(l)});
+  if(!lib.photo.length)$('photos').textContent='No photos yet. Use "+ My photo" on the left.';
+  if(data)renderLines();
+}
+async function loadOuts(){
+  const o=await api('/api/outputs');$('outs').innerHTML=o.length?'':'Nothing yet';
+  o.forEach(n=>{const d=document.createElement('div');d.className='out';const a=document.createElement('a');a.href='/media/out/'+encodeURIComponent(n);a.target='_blank';a.textContent=n;d.append(a);$('outs').append(d)});
+}
+async function pick(name){
+  cur=name;data=null;$('title').textContent=name;$('vid').style.display='block';$('vid').src='/media/in/'+encodeURIComponent(name);
+  $('tbar').style.display='block';$('lines').innerHTML='';$('linehelp').style.display='none';$('go').disabled=true;$('tmsg').textContent='';
+  const t=await api('/api/transcript?file='+encodeURIComponent(name));
+  if(t.lines){data=t;renderLines()}else $('tmsg').textContent='No transcript yet.';
+  loadFiles();
+}
+function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
+function renderLines(){
+  const box=$('lines');box.innerHTML='';$('linehelp').style.display='block';$('go').disabled=false;
+  if(!data.lines.length){box.innerHTML='<div class="mut">No speech was found in this video.</div>';$('go').disabled=true;return}
+  data.lines.forEach((l,i)=>{
+    const r=document.createElement('div');r.className='line'+(l.keep?'':' off');r.id='l'+i;
+    const c=document.createElement('input');c.type='checkbox';c.checked=l.keep;c.onchange=()=>{l.keep=c.checked;r.classList.toggle('off',!l.keep);save()};
+    const t=document.createElement('span');t.className='t';t.textContent=fmt(l.start);t.onclick=()=>{$('vid').currentTime=l.start;$('vid').play()};
+    const x=document.createElement('textarea');x.rows=1;x.value=l.text;x.id='tx'+i;x.oninput=()=>{l.text=x.value;grow(x);save()};
+    const s=document.createElement('select');s.innerHTML='<option value="">No B-roll</option>'+lib.broll.map(n=>`<option>${n}</option>`).join('');s.value=lib.broll.includes(l.broll)?l.broll:'';
+    s.onchange=()=>{l.broll=s.value;save()};
+    r.append(c,t,x,s);box.append(r);setTimeout(()=>grow(x),0);
+  });
+}
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>api('/api/transcript',{file:cur,duration:data.duration,lines:data.lines}),600)}
+$('vid').ontimeupdate=()=>{if(!data)return;const t=$('vid').currentTime;let idx=data.lines.findIndex(l=>t>=l.start&&t<=l.end);
+  document.querySelectorAll('.line.cur').forEach(e=>e.classList.remove('cur'));if(idx>=0){const e=$('l'+idx);e.classList.add('cur')}};
+async function poll(id,bar,msg,done){
+  const j=await api('/api/job/'+id);$(bar).style.width=Math.round((j.progress||0)*100)+'%';$(msg).textContent=j.msg||'';
+  $(msg).className=j.state==='failed'?'err':(j.state==='done'?'okc':'mut');
+  if(j.state==='running')setTimeout(()=>poll(id,bar,msg,done),1500);else{speak(j.msg);done&&done(j)}
+}
+$('tbtn').onclick=async()=>{
+  $('tbtn').disabled=true;$('tbarp').style.display='block';
+  const r=await api('/api/transcribe',{file:cur,model:$('model').value});
+  if(r.error){$('tmsg').textContent=r.error;$('tbtn').disabled=false;return}
+  poll(r.id,'tprog','tmsg',async j=>{$('tbtn').disabled=false;if(j.state==='done'){const t=await api('/api/transcript?file='+encodeURIComponent(cur));data=t;renderLines();loadFiles()}});
+};
+$('go').onclick=async()=>{
+  $('go').disabled=true;$('gprog').style.width='0';
+  const options={intro:$('intro').value,outro:$('outro').value,captions:$('caps').checked,size:$('size').value,position:$('pos').value,
+    height:+$('height').value,thumb_mode:$('tmode').value,thumb_image:$('thumbimg').value,thumb_at:+$('thumbat').value,text_me:$('textme').checked,...(window.fxOpts?window.fxOpts():{})};
+  await api('/api/transcript',{file:cur,duration:data.duration,lines:data.lines});
+  const r=await api('/api/go',{file:cur,lines:data.lines,options});
+  if(r.error){$('gmsg').textContent=r.error;$('gmsg').className='err';$('go').disabled=false;return}
+  poll(r.id,'gprog','gmsg',()=>{$('go').disabled=false;loadOuts()});
+};
+document.querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>{upKind=b.dataset.up;$('picker').click()});
+$('upin').onclick=()=>{upKind='in';$('picker').click()};
+$('picker').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;$('top').textContent='Uploading '+f.name+'…';
+  const r=await fetch('/api/upload?kind='+upKind+'&name='+encodeURIComponent(f.name),{method:'POST',body:f}).then(r=>r.json());
+  $('top').textContent=r.error?('Upload failed: '+r.error):'Uploaded '+r.name;e.target.value='';
+  loadFiles();loadLib();setTimeout(()=>$('top').textContent='',4000);
+};
+function showThumb(){const v=$('thumbimg').value;$('thumbprev').style.display=v?'block':'none';if(v)$('thumbprev').src='/media/thumb/'+encodeURIComponent(v);localStorage.setItem('sel_thumb',v)}
+$('thumbimg').onchange=showThumb;
+$('tmode').onchange=()=>{$('timg').style.display=$('tmode').value==='image'?'block':'none';$('tfrm').style.display=$('tmode').value==='frame'?'flex':'none'};
+$('usenow').onclick=()=>{$('thumbat').value=Math.round($('vid').currentTime*10)/10};
+async function loadReqs(){
+  const r=await api('/api/thumb_requests');$('reqs').innerHTML='';
+  r.forEach(q=>{const d=document.createElement('div');d.style.cssText='border-top:1px solid var(--line);padding:6px 0;font-size:13px';
+    d.innerHTML=`<b>${q.text||'(no words)'}</b> <span class="${q.status==='ready'?'okc':'mut'}">· ${q.status}</span>`;
+    (q.results||[]).forEach(n=>{const im=document.createElement('img');im.src='/media/thumb/'+encodeURIComponent(n);im.style.cssText='width:48%;margin:3px 1%;border-radius:6px;cursor:pointer';
+      im.title='Click to use this one';im.onclick=()=>{$('tmode').value='image';$('tmode').onchange();$('thumbimg').value=n;showThumb()};d.append(im)});
+    $('reqs').append(d)});
+}
+$('rsend').onclick=async()=>{
+  if(!cur){$('rmsg').textContent='Pick a video first.';return}
+  const photos=[...document.querySelectorAll('#photos input:checked')].map(i=>i.value).slice(0,4);
+  const r=await api('/api/thumb_request',{file:cur,text:$('rtext').value,notes:$('rnotes').value,ai:$('rai').value,photos});
+  $('rmsg').textContent=r.error?r.error:'Sent. Now tell Claude: "do my thumbnail request".';$('rmsg').className=r.error?'err':'okc';loadReqs();
+};
+let rec=null;
+document.addEventListener('click',e=>{const b=e.target.closest('.mic');if(!b)return;
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(rec){rec.stop();return}
+  if(!SR||!window.isSecureContext){$('rmsg').textContent='The mic needs a secure (https) address in this browser. Use the mic on your phone keyboard instead, or ask Claude to set up the secure address.';$('rmsg').className='err';return}
+  const t=b.dataset.for==='__last'?lastField:$(b.dataset.for);if(!t){$('rmsg').textContent='Tap a text box first, then press the mic.';return}rec=new SR();rec.lang='en-US';rec.interimResults=false;rec.continuous=true;b.textContent='⏹';
+  rec.onresult=ev=>{let add='';for(let i=ev.resultIndex;i<ev.results.length;i++)if(ev.results[i].isFinal)add+=ev.results[i][0].transcript;
+    if(add){t.value=(t.value?t.value+' ':'')+add.trim();t.dispatchEvent(new Event('input'))}};
+  rec.onerror=ev=>{$('rmsg').textContent='Mic problem: '+ev.error;$('rmsg').className='err'};
+  rec.onend=()=>{rec=null;b.textContent='🎤'};if(b.id==='fmic')t.focus();rec.start();
+});
+$('refresh').onclick=()=>{loadFiles();loadLib();loadOuts()};
+$('helpbtn').onclick=()=>$('help').style.display='block';$('closehelp').onclick=()=>$('help').style.display='none';
+let voiceOn=localStorage.getItem('voice')==='1',lastField=null,audio=null;
+const KOKORO=localStorage.getItem('kokoro')||'https://hal9000-admin.tailf9328.ts.net:8880';
+document.addEventListener('focusin',e=>{if(e.target.matches&&e.target.matches('input[type=text],textarea'))lastField=e.target});
+async function speak(t){if(!voiceOn||!t)return;try{const r=await fetch(KOKORO+'/v1/audio/speech',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'kokoro',input:t,voice:'af_heart',response_format:'mp3'})});if(!r.ok)throw 0;const u=URL.createObjectURL(await r.blob());if(audio)audio.pause();audio=new Audio(u);audio.play()}catch(e){$('top').textContent='Could not reach the voice (Kokoro).'}}
+function setVoice(on){voiceOn=on;localStorage.setItem('voice',on?'1':'0');$('voicebtn').textContent='🔊 Voice: '+(on?'on':'off');$('fmic').style.display=on?'block':'none';if(on)speak('Voice is on. Tap a box, press the mic, and talk.')}
+$('voicebtn').onclick=()=>setVoice(!voiceOn);setVoice(voiceOn);
+if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js');
+loadFiles();loadLib();loadOuts();loadReqs();setInterval(loadReqs,15000);
+</script><script src="/fx.js"></script><script src="/fx2.js"></script><script src="/fx3.js"></script><script src="/fx4.js"></script><script src="/fx5.js"></script><script src="/fx6.js"></script><script src="/fx7.js"></script><script src="/fx9.js"></script><script src="/fx12.js"></script></body></html>

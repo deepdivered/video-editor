@@ -8,7 +8,16 @@ Ed's home video editor, running as the `video-editor` Docker container on hal900
 - Watch folder: drop a video plus `<name>.job.json` into `videos/in`; results land in `videos/out`.
 - n8n: `n8n/video-editor-job.workflow.json` is a webhook workflow that sends a job to the runner and returns the result.
 
-The code itself (Cockpit, runner, Blender and Whisper scripts) lives on the server at `/portainer/Files/AppData/Config/video-editor/work` and is NOT copied here yet. See `handoff.md` for the full state, test list and undo commands.
+## Layout
+
+- `cockpit/`: the code that runs inside the container (Cockpit page and server, runner, Blender title and Whisper scripts). On the server this is `/portainer/Files/AppData/Config/video-editor/work` (mounted as `/work`).
+- `docker/Dockerfile`: how the `video-editor:1` image is built. `docker/compose.yml`: the OMV Compose entry.
+- `n8n/`: the webhook workflow.
+- `handoff.md`: full state, test list and undo commands.
+
+Not in this repo on purpose: `notify.json` (email password), `subs.json`, whisper and voice models, backups (`bak-before-fx*`).
+
+To restore on the server, copy `cockpit/` into the work folder and run `sudo docker restart video-editor`.
 
 ## Import the n8n workflow
 

@@ -29,7 +29,7 @@ Page: http://192.168.1.111:8766/ and https://hal9000-admin.tailf9328.ts.net:8766
 ## Open
 - AI thumbnail through the server browser, only when Ed asks (request flow in library/requests).
 - If Ed asks Claude to answer saved requests: read library/asks/*.json on the server, write the answer into "answer", set status "done". (Checked 2026-12-08: none waiting.)
-- Code is not copied to GitHub yet (only notes and the n8n workflow). Copying the ~200 KB of Cockpit code costs a lot of usage; only do it if Ed asks.
+- Code copy is in this repo (cockpit/, docker/) as of 2026-12-08. It is a snapshot: re-copy after future changes only if Ed asks.
 - Optional: add the n8n workflow to the Instruction Book doc. Image base tag not pinned by digest (only matters if the image is rebuilt).
 
 ## Undo
