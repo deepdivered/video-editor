@@ -1,0 +1,47 @@
+# Handoff — video editor (updated 2026-12-08)
+
+Start a new chat in the "Video editor" project with "continue" and read this first.
+
+## Done: base container
+- Container `video-editor` BUILT and RUNNING on hal9000 (OMV Compose entry "video-editor", uuid c4d22189-a966-40bb-bfec-a795321791b8, file /Compose/video-editor/compose.yml).
+- Image `video-editor:1` (Debian 13 trixie-slim, 2.4 GB): FFmpeg 7.1, MLT/melt 7.30, Kdenlive (no display), Blender 4.3.2, MoviePy 2.1.2, faster-whisper 1.2.1, auto-editor 31.12.
+- Limits: 12 GB RAM cap, 12 CPUs, runs as 1000:100.
+- Folders (inside storage/storage): `videos` -> /videos in the container. Drop videos in /srv/mergerfs/storage/storage/videos/in; results appear in .../videos/out. Work files: /portainer/Files/AppData/Config/video-editor/work -> /work. Whisper models: .../video-editor/models -> /models.
+- Run anything directly: `sudo docker exec video-editor <command>` via the hal9000 connector.
+- Watch-folder job files: put the video in `in` plus `<name>.job.json` like `{"steps": ["cut_silence", {"job": "captions", "model": "small"}, "burn_captions", "thumbnail", {"job": "encode", "height": 1080, "qp": 23}]}`. Results and log go to `out`; originals move to `in/done` or `in/failed`.
+- Web runner (LAN only): http://192.168.1.111:8765 (POST / with JSON like {"job":"thumbnail","input":"in/x.mp4"}; GET /status/<id>, /health). Whisper "base" mishears names; use small or medium. Thumbnail default is 5 s in, so clips shorter than 5 s fail unless "at" is set.
+
+## Done: Video Cockpit page (batches 2-12, all installed and tested on the server with made-up clips)
+Page: http://192.168.1.111:8766/ and https://hal9000-admin.tailf9328.ts.net:8766/ (tailnet only). Extras card: timeline, output formats, music, insert box, green screen, vertical, fillers, presets, quick preview, skin scan, cut silence (auto-editor), animated title (Blender), subtitles as transcript, caption style and Ask Claude, faces follow, voice-only mute, Kokoro voice-overs (default voice af_heart), record-my-own-voice, Settings, Talk to Claude, MLT rough cut and Kdenlive file. All three engines (ffmpeg, Blender, MLT/Kdenlive) are in use. The Instruction Book doc (slug 5da04772-7487-485b-93f2-db35088af808) is up to date as of the Cockpit batches; it does NOT yet mention the n8n workflow.
+
+## Done: n8n workflow (2026-12-08)
+- Workflow "Video editor job" (id videojob1) in n8n at http://192.168.1.111:5678, imported, published and tested on the server. A copy is in this repo: n8n/video-editor-job.workflow.json.
+- POST http://192.168.1.111:5678/webhook/video-job with the same JSON the runner takes (job, input, and options). It starts the job on the runner, checks every 15 s, and returns the final {"state","log"} when done. Tested with a thumbnail job on a made-up clip: returned state "done".
+
+## Ed still needs to test (on his phone, later)
+1. Settings: pick a voice, Hear this voice, change speed, reload and confirm it stuck.
+2. Voice-over: type text, Hear it, Add to the video here, render, listen for the voice at the right spot with the video sound dipping.
+3. Record my own voice: use the https address (mic is blocked on the plain 192.168 address); allow the mic, record, play back, add, render.
+4. Talk to Claude: tap Talk (browser must support listening), Send to Claude, then tell Claude "check my requests"; confirm the answer shows and reads aloud.
+5. Rough cut and Kdenlive file (MLT): try both on a real video with a transcript. The .mlt points at container paths (/videos/in/...), so Kdenlive on another computer needs the path fixed.
+6. Real-video checks (only tested on made-up clips so far): skin scan, face-follow vertical, word-highlight captions, Blender title, voice-only mute.
+
+## Open
+- AI thumbnail through the server browser, only when Ed asks (request flow in library/requests).
+- If Ed asks Claude to answer saved requests: read library/asks/*.json on the server, write the answer into "answer", set status "done". (Checked 2026-12-08: none waiting.)
+- Code is not copied to GitHub yet (only notes and the n8n workflow). Copying the ~200 KB of Cockpit code costs a lot of usage; only do it if Ed asks.
+- Optional: add the n8n workflow to the Instruction Book doc. Image base tag not pinned by digest (only matters if the image is rebuilt).
+
+## Undo
+- n8n workflow: `sudo docker exec n8n n8n delete:workflow --id=videojob1`
+- Cockpit add-ons: each has a backup in /portainer/Files/AppData/Config/video-editor/work. Batch N (2-7, 9, 12): `sudo sh -c 'W=/portainer/Files/AppData/Config/video-editor/work; cp $W/bak-before-fxN/* $W/ && rm -f $W/fxN.js && docker restart video-editor'`. Batch 4 also removes title_blender.py and cockpit/title_blender.py; batch 8 restores only fx.py and fx.js; record-voice and Settings use bak-before-fx11 and bak-before-fx9/fx9.js.set.
+- Kokoro voice: `sudo rm -rf /portainer/Files/AppData/Config/video-editor/work/pylibs_tts /portainer/Files/AppData/Config/video-editor/work/models`
+- Stop and remove container: `sudo docker compose -f /Compose/video-editor/compose.yml down`
+- Remove OMV entry: `sudo omv-rpc -u admin Compose deleteFile '{"uuid":"c4d22189-a966-40bb-bfec-a795321791b8"}'`
+- Remove image: `sudo docker rmi video-editor:1`
+- Remove work/models folders: `sudo rm -rf /portainer/Files/AppData/Config/video-editor`
+- Only remove in/out if empty: `sudo rmdir /srv/mergerfs/storage/storage/videos/in /srv/mergerfs/storage/storage/videos/out`
+
+## Notes
+- Code changes need `sudo docker restart video-editor`. Keep commands under about 3,500 characters. Uploads land in /portainer/Files/AppData/Config/hal9000-ops/tmp/cockpit/.
+- Honest limits: skin scan is a guide only; voice-only mute is rough; faces only front-facing; Blender titles are big files; subtitle word timing is approximate.
