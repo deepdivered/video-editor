@@ -482,7 +482,7 @@ def music_stage(m, alast, total, n_in, K):
              f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(total - 2.5, 0):.3f}:d=2.5[mus]"]
     if m.get("duck", True):
         parts.append(f"[{alast}]asplit=2[vox][vox2]")
-        parts.append("[mus][vox]sidechaincompress=threshold=0.02:ratio=12:attack=30:release=600[duck]")
+        parts.append(f"[mus][vox]{dip_filter()}[duck]")
         parts.append("[vox2][duck]amix=inputs=2:normalize=0:duration=first[mixed]")
     else:
         parts.append(f"[{alast}][mus]amix=inputs=2:normalize=0:duration=first[mixed]")
@@ -888,7 +888,7 @@ def vo_stage(items, alast, n_in, ranges, offs, lead, K):
     else: parts.append(f"{tags[0]}anull[vot]")
     if any(i.get("duck", True) for i in items):
         parts.append("[vot]asplit=2[vk][vm]")
-        parts.append(f"[{alast}][vk]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[dk]")
+        parts.append(f"[{alast}][vk]{dip_filter(20, 400, 10)}[dk]")
         parts.append("[dk][vm]amix=inputs=2:normalize=0:duration=first[vomix]")
     else:
         parts.append(f"[{alast}][vot]amix=inputs=2:normalize=0:duration=first[vomix]")
@@ -928,3 +928,55 @@ def melt_render(xml_path, out, cb):
         m = re.findall(rb"percentage:\s*(\d+)", buf)
         if m: cb(min(0.99, int(m[-1]) / 100.0))
     if p.wait() != 0: raise RuntimeError("melt failed: " + buf.decode("ascii", "ignore")[-200:])
+
+
+# ======================= batch 16: timed music tracks and audio cuts =======================
+def mute_stage(items, alast, ranges, offs, lead):
+    """silence the video's own sound for set stretches (music and added sounds keep going)"""
+    en = []
+    for it in (items or []):
+        if not isinstance(it, dict): continue
+        s, e = fnum(it.get("start")), fnum(it.get("end"))
+        if e <= s: continue
+        for a, b in out_spans(s, e, ranges, offs, lead): en.append(f"between(t,{a:.3f},{b:.3f})")
+    if not en: return None
+    return [f"[{alast}]volume=0:enable='{'+'.join(en)}'[muted]"], "muted"
+
+
+def tracks_stage(items, alast, total, n_in, ranges, offs, lead, K):
+    """music tracks that start and stop at set times, can repeat, fade, and dip under the voice"""
+    items = [i for i in (items or []) if isinstance(i, dict) and i.get("file")]
+    inputs, parts, tags = [], [], []
+    for j, it in enumerate(items):
+        p = os.path.join(K["music"], os.path.basename(str(it["file"])))
+        if not os.path.isfile(p): continue
+        st = max(0.0, fnum(it.get("start"))); en = fnum(it.get("end"), 0)
+        if en <= st: en = st + 1e6
+        sp = out_spans(st, en, ranges, offs, lead)
+        if not sp: continue
+        t0 = 0.0 if st <= 0 else sp[0][0]
+        dur = max(0.5, min(sp[-1][1], total) - t0)
+        vol = max(-40.0, min(6.0, fnum(it.get("vol"), -20))); fd = max(0.0, min(10.0, fnum(it.get("fade"), 1.5))); ms = int(t0 * 1000)
+        inputs += (["-stream_loop", "-1"] if it.get("loop", True) else []) + ["-i", p]
+        parts.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.1f}dB,atrim=duration={dur:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:st=0:d={fd:.2f},afade=t=out:st={max(dur - fd, 0):.3f}:d={fd:.2f},adelay={ms}|{ms}[trk{j}]")
+        tags.append(f"[trk{j}]"); n_in += 1
+    if not tags: return None
+    if len(tags) > 1: parts.append("".join(tags) + f"amix=inputs={len(tags)}:normalize=0:duration=longest[trkt]")
+    else: parts.append(f"{tags[0]}anull[trkt]")
+    if any(i.get("duck", True) for i in items):
+        parts.append(f"[{alast}]asplit=2[tv][tv2]")
+        parts.append(f"[trkt][tv]{dip_filter()}[tdk]")
+        parts.append("[tv2][tdk]amix=inputs=2:normalize=0:duration=first[trkmix]")
+    else:
+        parts.append(f"[{alast}][trkt]amix=inputs=2:normalize=0:duration=first[trkmix]")
+    return inputs, parts, "trkmix", n_in
+
+
+DIP = {}
+def dip_filter(attack=30, release=600, ratio=12):
+    """the 'dip under the voice' filter; the person's dip options (if any) replace the usual numbers"""
+    d = DIP or {}
+    r = max(1.0, min(20.0, fnum(d.get("ratio"), ratio))); a = max(1.0, min(2000.0, fnum(d.get("attack"), attack)))
+    rl = max(10.0, min(9000.0, fnum(d.get("release"), release))); th = max(0.001, min(0.5, fnum(d.get("threshold"), 0.02)))
+    return f"sidechaincompress=threshold={th:.4f}:ratio={r:.1f}:attack={a:.0f}:release={rl:.0f}"

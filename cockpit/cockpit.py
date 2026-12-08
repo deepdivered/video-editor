@@ -1,5 +1,7 @@
 import json, os, re, subprocess, threading, time, uuid, mimetypes, smtplib, ssl, glob
 import fx
+import broll
+import facex
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
@@ -17,7 +19,15 @@ for d in [WORK, OUT, REQ] + list(KINDS.values()):
 JOBS = {}
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = {"/manifest.json": "application/manifest+json", "/sw.js": "application/javascript", "/icon-192.png": "image/png", "/icon-512.png": "image/png",
-          "/fx.js": "application/javascript", "/fx2.js": "application/javascript", "/fx3.js": "application/javascript", "/fx4.js": "application/javascript", "/fx5.js": "application/javascript", "/fx6.js": "application/javascript", "/fx7.js": "application/javascript", "/fx9.js": "application/javascript", "/fx12.js": "application/javascript", "/fx.css": "text/css"}
+          "/fx.js": "application/javascript", "/fx2.js": "application/javascript", "/fx3.js": "application/javascript", "/fx4.js": "application/javascript", "/fx5.js": "application/javascript", "/fx6.js": "application/javascript", "/fx7.js": "application/javascript", "/fx9.js": "application/javascript", "/fx12.js": "application/javascript", "/fx13.js": "application/javascript", "/fx14.js": "application/javascript", "/fx15.js": "application/javascript", "/fx16.js": "application/javascript", "/fx17.js": "application/javascript", "/fx18.js": "application/javascript", "/fx19.js": "application/javascript",
+    "/fx20.js": "application/javascript",
+    "/fx21.js": "application/javascript",
+    "/fx22.js": "application/javascript",
+    "/fx23.js": "application/javascript",
+    "/fx24.js": "application/javascript",
+    "/fx25.js": "application/javascript",
+    "/fx26.js": "application/javascript",
+    "/fx27.js": "application/javascript", "/fx.css": "text/css"}
 TRANS = {"fade": "fade", "dip": "fadeblack", "wipeleft": "wipeleft", "wiperight": "wiperight", "wipeup": "wipeup", "wipedown": "wipedown"}
 
 
@@ -30,6 +40,20 @@ def notify(msg):
     except Exception as e:
         open("/work/notify_error.txt", "w").write(str(e))
 
+
+STATE_LOCK = threading.Lock()
+def state_get():
+    try: return json.load(open(WORK + "/ui_state.json"))
+    except Exception: return {"rev": 0}
+
+def state_put(a):
+    with STATE_LOCK:
+        d = state_get(); ch = False
+        for k in ("tl", "fav"):
+            if k in a and a[k] != d.get(k): d[k] = a[k]; ch = True
+        if ch: d["rev"] = int(d.get("rev", 0)) + 1
+        os.makedirs(WORK, exist_ok=True); json.dump(d, open(WORK + "/ui_state.json", "w"))
+        return {"rev": d.get("rev", 0)}
 
 def vname(name, kind="in"):
     name = os.path.basename(name or "")
@@ -133,6 +157,10 @@ def render(jid, name, lines, opt):
         base = os.path.splitext(name)[0] + "_edited"
         dur, W, H, has_audio, F = probe(src)
         W, H = W - W % 2, H - H % 2
+        fbo = opt.get("faceblur")
+        if fbo and fbo.get("on"):
+            set_job(jid, msg="Blurring faces (the first time takes a while)", progress=0)
+            src = facex.blurred_source(src, name, dur, W, H, F, fbo, WORK, lambda u: set_job(jid, msg="Blurring faces", progress=min(0.99, u)))
         kept = sorted([l for l in lines if l.get("keep", True) and str(l.get("text", "")).strip()],
                       key=lambda l: l["start"])
         if not kept:
@@ -325,8 +353,13 @@ def render(jid, name, lines, opt):
         af = fx.audio_fx_chain(fo)
         alast = "acat"
         if af: parts.append(f"[acat]{af}[afx]"); alast = "afx"
+        fx.DIP = opt.get("dip") or {}
+        mu = fx.mute_stage(opt.get("mutes"), alast, ranges, offs, intro_d)
+        if mu: parts += mu[0]; alast = mu[1]
         mp = fx.music_stage(opt.get("music"), alast, total, n_in, KINDS)
         if mp: inputs += mp[0]; parts += mp[1]; alast = mp[2]; n_in = mp[3]
+        tk = fx.tracks_stage(opt.get("tracks"), alast, total, n_in, ranges, offs, intro_d, KINDS)
+        if tk: inputs += tk[0]; parts += tk[1]; alast = tk[2]; n_in = tk[3]
         vo = fx.vo_stage(opt.get("voiceovers"), alast, n_in, ranges, offs, intro_d, KINDS)
         if vo: inputs += vo[0]; parts += vo[1]; alast = vo[2]; n_in = vo[3]
         open(f"{WORK}/{base}.graph", "w").write(";\n".join(parts))
@@ -361,6 +394,116 @@ def render(jid, name, lines, opt):
     except Exception as e:
         set_job(jid, state="failed", msg=str(e)[-500:])
         if opt.get("text_me", True): notify("FAILED: " + name)
+
+
+XF = {"fade", "fadeblack", "fadewhite", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideright", "slideup", "slidedown",
+      "circleopen", "circleclose", "pixelize", "radial", "smoothleft", "smoothright", "zoomin", "diagtl", "horzopen", "vertopen"}
+
+def _find_pic(n):
+    n = os.path.basename(str(n or ""))
+    for k in ("photo", "broll", "sticker", "thumb", "in"):
+        p = os.path.join(KINDS[k], n)
+        if n and os.path.isfile(p): return p
+    raise ValueError("picture not found: " + n)
+
+def _tl_items(clips, o):
+    items = []
+    for c in clips[:80]:
+        if c.get("kind") == "image":
+            items.append({"img": ("__blank__" if c.get("file") == "__blank__" else _find_pic(c.get("file"))), "len": max(0.5, min(120.0, fx.fnum(c.get("dur"), 4))), "c": c})
+        else:
+            p = os.path.join(IN, vname(c.get("file"))); d, w, h, au, fp = probe(p)
+            a = max(0.0, fx.fnum(c.get("start"))); b = min(d, fx.fnum(c.get("end"), d))
+            if b - a < 0.3: raise ValueError(f"clip {len(items) + 1} is too short")
+            items.append({"p": p, "a": a, "len": b - a, "w": w, "h": h, "au": au, "fp": fp, "c": c})
+    vid = next((i for i in items if "p" in i), None)
+    if vid: W, H, F = vid["w"], vid["h"], vid["fp"]
+    else:
+        try: W, H = [int(x) for x in str(o.get("size") or "1920x1080").split("x")]
+        except ValueError: W, H = 1920, 1080
+        F = 30
+    return items, W - W % 2, H - H % 2, F
+
+def _tl_filters(i, it, W, H, F):
+    """returns (input args, filter lines) for one clip or picture"""
+    if "img" not in it:
+        a, ln = it["a"], it["len"]
+        return ["-ss", f"{a:.3f}", "-t", f"{ln:.3f}", "-i", it["p"]], [
+            f"[{i}:v]setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={F},format=yuv420p[v{i}]",
+            (f"[{i}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{i}]" if it["au"]
+             else f"anullsrc=r=48000:cl=stereo,atrim=duration={ln:.3f}[a{i}]")]
+    if it["img"] == "__blank__":
+        col = re.sub(r"[^0-9a-fA-F]", "", str(it["c"].get("color") or "000000"))[:6].ljust(6, "0")
+        return ["-f", "lavfi", "-i", f"color=c=0x{col}:s={W}x{H}:r={F}:d={it['len']:.3f}"], [f"[{i}:v]format=yuv420p,setsar=1[v{i}]",
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={it['len']:.3f}[a{i}]"]
+    c = it["c"]; n = max(2, int(round(it["len"] * F))); W2, H2 = W * 2, H * 2
+    base = (f"scale={W2}:{H2}:force_original_aspect_ratio=increase,crop={W2}:{H2}" if c.get("fit") == "fill"
+            else f"scale={W2}:{H2}:force_original_aspect_ratio=decrease,pad={W2}:{H2}:(ow-iw)/2:(oh-ih)/2:black")
+    mo = c.get("motion", "none")
+    if mo == "mix": mo = ("zoomin", "zoomout", "panleft", "panright")[i % 4]
+    ctr = ("iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)")
+    z, x, y = {"zoomin": (f"1+0.15*on/{n}",) + ctr, "zoomout": (f"1.15-0.15*on/{n}",) + ctr,
+               "panleft": ("1.15", f"(iw-iw/zoom)*(1-on/{n})", ctr[1]), "panright": ("1.15", f"(iw-iw/zoom)*on/{n}", ctr[1])}.get(mo, ("1",) + ctr)
+    return ["-i", it["img"]], [f"[{i}:v]{base},setsar=1,zoompan=z='{z}':x='{x}':y='{y}':d={n}:s={W}x{H}:fps={F},format=yuv420p[v{i}]",
+                               f"anullsrc=r=48000:cl=stereo,atrim=duration={it['len']:.3f}[a{i}]"]
+
+def build_timeline2(jid, clips, name, xf, o=None):
+    o = o or {}
+    try:
+        if not clips: raise ValueError("add at least one clip or picture")
+        items, W, H, F = _tl_items(clips, o)
+        nm = re.sub(r"[^A-Za-z0-9._ -]", "_", str(name or "timeline").strip()) or "timeline"
+        out, k = os.path.join(IN, nm + ".mp4"), 1
+        while os.path.exists(out):
+            k += 1; out = os.path.join(IN, f"{nm} {k}.mp4")
+        inputs, parts = [], []
+        for i, it in enumerate(items):
+            a, b = _tl_filters(i, it, W, H, F); inputs += a; parts += b
+        n = len(items); lens = [it["len"] for it in items]; gx = max(0.0, min(2.0, fx.fnum(xf)))
+        def pair(i):
+            c = items[i]["c"]; t = c.get("trans") or ("fade" if gx > 0 else "cut"); d = fx.fnum(c.get("tdur"), gx) if "tdur" in c else gx
+            if t == "cut" or d < 0.05 or t not in XF: return None
+            return t, max(0.05, min(d, lens[i - 1] / 2.2, lens[i] / 2.2))
+        pr = [None] + [pair(i) for i in range(1, n)]
+        if n > 1 and any(pr[1:]):
+            cum = lens[0]; pv_, pa = "v0", "a0"
+            for i in range(1, n):
+                t, d = pr[i] or ("fade", 0.04)
+                parts.append(f"[{pv_}][v{i}]xfade=transition={t}:duration={d:.3f}:offset={cum - d:.3f}[xv{i}]"); pv_ = f"xv{i}"
+                parts.append(f"[{pa}][a{i}]acrossfade=d={d:.3f}[xa{i}]"); pa = f"xa{i}"
+                cum += lens[i] - d
+            lv, la, total = pv_, pa, cum
+        else:
+            parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
+            lv, la, total = "cv", "ca", sum(lens)
+        nin = n
+        mus = o.get("music") or {}; mp = os.path.join(KINDS["music"], os.path.basename(str(mus.get("file") or "")))
+        if mus.get("file") and os.path.isfile(mp):
+            vol = max(-40.0, min(6.0, fx.fnum(mus.get("vol"), -18))); inputs += ["-stream_loop", "-1", "-i", mp]
+            parts.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.1f}dB,atrim=duration={total:.3f},afade=t=in:st=0:d=1,afade=t=out:st={max(total - 2.5, 0):.3f}:d=2.5[mus]")
+            parts.append(f"[{la}][mus]amix=inputs=2:normalize=0:duration=first[mixa]"); la = "mixa"
+            nin += 1
+        au = [x for x in (o.get("audio") or []) if isinstance(x, dict) and x.get("file")]
+        if au:
+            tk = fx.tracks_stage(au, la, total, nin, [(0, 1e9)], [0], 0, KINDS)
+            if tk: inputs += tk[0]; parts += tk[1]; la = tk[2]
+        open(f"{WORK}/timeline_{jid}.graph", "w").write(";\n".join(parts))
+        cmd = ["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1"] + inputs + ["-filter_complex_script", f"{WORK}/timeline_{jid}.graph", "-map", f"[{lv}]", "-map", f"[{la}]",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+        set_job(jid, msg="Building the video")
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True); err = []
+        threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True).start()
+        for ln in p.stdout:
+            mm = re.match(r"out_time_us=(\d+)", ln)
+            if mm: set_job(jid, progress=min(0.98, int(mm.group(1)) / 1e6 / max(total, 0.1)))
+        p.wait()
+        try: os.remove(f"{WORK}/timeline_{jid}.graph")
+        except OSError: pass
+        if p.returncode != 0:
+            time.sleep(0.3); raise RuntimeError("".join(err)[-500:])
+        set_job(jid, state="done", progress=1, msg=f"Video ready: {os.path.basename(out)} ({int(total)} seconds).")
+    except Exception as e:
+        set_job(jid, state="failed", msg=str(e)[-500:])
 
 
 # ---------- timeline: build a new video from clips in a chosen order ----------
@@ -563,6 +706,22 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/files":
                 return self.send(200, [{"name": f, "mb": round(os.path.getsize(f"{IN}/{f}") / 1e6, 1), "transcript": os.path.isfile(tpath(f))}
                                        for f in listing(IN)])
+            if u.path == "/api/state":
+                return self.send(200, state_get())
+            if u.path == "/api/vinfo":
+                d, w, h_, au, fp = probe(os.path.join(IN, vname(q.get("file", [""])[0])))
+                return self.send(200, {"dur": d, "w": w, "h": h_, "fps": fp, "audio": bool(au)})
+            if u.path == "/api/pic":
+                pp = _find_pic(q.get("file", [""])[0])
+                r = subprocess.run(["ffmpeg", "-v", "error", "-i", pp, "-frames:v", "1", "-vf", "scale=%d:-2" % max(40, min(800, int(q.get("w", ["240"])[0]))), "-f", "mjpeg", "pipe:1"], capture_output=True, timeout=60)
+                return self.raw(r.stdout, "image/jpeg")
+            if u.path == "/api/wave":
+                k = q.get("kind", ["music"])[0]
+                if k not in ("music", "in"): raise ValueError("bad kind")
+                wp = os.path.join(KINDS[k], os.path.basename(q.get("file", [""])[0]))
+                if not os.path.isfile(wp): raise ValueError("file not found")
+                r = subprocess.run(["ffmpeg", "-v", "error", "-i", wp, "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=600x60:colors=white", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"], capture_output=True, timeout=60)
+                return self.raw(r.stdout, "image/png")
             if u.path == "/api/library":
                 d = {k: listing(KINDS[k]) for k in ("intro", "outro")}
                 d["broll"] = listing(KINDS["broll"], VEXT + IEXT)
@@ -612,6 +771,10 @@ class H(BaseHTTPRequestHandler):
                 os.replace(tmp, os.path.join(KINDS[kind], name))
                 return self.send(200, {"ok": True, "name": name})
             a = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if u.path.startswith("/api/fb_"):
+                return self.send(200, facex.handle(u.path, a, probe, IN, WORK))
+            if u.path in ("/api/bsearch", "/api/bget", "/api/bstat"):
+                return self.send(200, broll.handle(u.path, a, KINDS["broll"]))
             if u.path == "/api/thumb_request":
                 rid = time.strftime("%Y%m%d-%H%M%S")
                 r = {"id": rid, "status": "waiting", "video": vname(a.get("file")), "text": str(a.get("text", ""))[:300],
@@ -644,16 +807,18 @@ class H(BaseHTTPRequestHandler):
                 jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0, "msg": "Blender is drawing the title"}
                 threading.Thread(target=run_title, args=(jid, a), daemon=True).start()
                 return self.send(202, {"id": jid})
+            if u.path == "/api/state_put":
+                return self.send(200, state_put(a))
             if u.path == "/api/timeline":
                 jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0, "msg": "Starting"}
-                threading.Thread(target=build_timeline, args=(jid, a.get("clips") or [], a.get("name"), a.get("xfade")), daemon=True).start()
+                threading.Thread(target=build_timeline2, args=(jid, a.get("clips") or [], a.get("name"), a.get("xfade"), a.get("opts") or {}), daemon=True).start()
                 return self.send(202, {"id": jid})
             n = vname(a.get("file"))
             if u.path == "/api/ask":
                 os.makedirs(ASKS, exist_ok=True)
                 rid = time.strftime("%Y%m%d-%H%M%S")
                 r = {"id": rid, "status": "waiting", "topic": str(a.get("topic", ""))[:60], "notes": str(a.get("notes", ""))[:1500],
-                     "video": os.path.basename(str(a.get("file") or "")), "excerpt": str(a.get("excerpt", ""))[:6000], "answer": ""}
+                     "video": os.path.basename(str(a.get("file") or "")), "excerpt": str(a.get("excerpt", ""))[:6000], "timeline": str(a.get("timeline", ""))[:12000], "answer": ""}
                 json.dump(r, open(f"{ASKS}/{rid}.json", "w"), indent=1)
                 return self.send(200, r)
             if u.path == "/api/subs_list":

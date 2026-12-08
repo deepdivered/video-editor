@@ -40,7 +40,7 @@ a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
   <button data-up="intro">+ Intro</button> <button data-up="outro">+ Outro</button> <button data-up="broll">+ B-roll</button> <button data-up="photo">+ My photo</button> <button data-up="thumb">+ My thumbnail</button></div>
 </section>
 <section class="card">
- <h2 id="title">Pick a video on the left</h2>
+ <h2 id="title">Pick a video above</h2>
  <video id="vid" controls style="display:none"></video>
  <div id="tbar" style="display:none;margin:10px 0">
   <select id="model"><option value="base">Fast (base)</option><option value="small" selected>Good (small)</option><option value="medium">Best (medium, slow)</option></select>
@@ -80,7 +80,7 @@ a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
 <div id="help"><div class="box"><button id="closehelp" style="float:right">Close</button>
 <h2 style="margin-top:0">How to use the Video Cockpit</h2>
 <h3>The quick way</h3>
-<ol><li>Pick a video on the left. Use <b>Upload a video</b> or copy it into <code>videos/in</code>.</li>
+<ol><li>Pick a video above. Use <b>Upload a video</b> or copy it into <code>videos/in</code>.</li>
 <li>Press <b>Write the transcript</b>. It takes a few minutes. Use Good or Best if names matter.</li>
 <li>Read the transcript. Untick lines to cut them. Fix wrong words. Choose a B-roll clip on any line you want covered.</li>
 <li>Choose an intro, an outro and your options, then press <b>Go</b>.</li>
@@ -127,7 +127,7 @@ async function loadLib(){
   const ts=$('thumbimg'),tk=localStorage.getItem('sel_thumb')||ts.value;ts.innerHTML=lib.thumb.map(n=>`<option>${n}</option>`).join('');if(lib.thumb.includes(tk))ts.value=tk;showThumb();
   $('photos').innerHTML='';lib.photo.forEach(n=>{const l=document.createElement('label');l.style.cssText='display:inline-block;margin:3px;text-align:center;font-size:11px;width:70px';
     l.innerHTML=`<img src="/media/photo/${encodeURIComponent(n)}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;display:block"><input type="checkbox" value="${n}"> pick`;$('photos').append(l)});
-  if(!lib.photo.length)$('photos').textContent='No photos yet. Use "+ My photo" on the left.';
+  if(!lib.photo.length)$('photos').textContent='No photos yet. Use "+ My photo" above.';
   if(data)renderLines();
 }
 async function loadOuts(){
@@ -225,4 +225,5 @@ function setVoice(on){voiceOn=on;localStorage.setItem('voice',on?'1':'0');$('voi
 $('voicebtn').onclick=()=>setVoice(!voiceOn);setVoice(voiceOn);
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js');
 loadFiles();loadLib();loadOuts();loadReqs();setInterval(loadReqs,15000);
-</script><script src="/fx.js"></script><script src="/fx2.js"></script><script src="/fx3.js"></script><script src="/fx4.js"></script><script src="/fx5.js"></script><script src="/fx6.js"></script><script src="/fx7.js"></script><script src="/fx9.js"></script><script src="/fx12.js"></script></body></html>
+</script><script src="/fx.js"></script><script src="/fx2.js"></script><script src="/fx3.js"></script><script src="/fx4.js"></script><script src="/fx5.js"></script><script src="/fx6.js"></script><script src="/fx7.js"></script><script src="/fx9.js"></script><script src="/fx12.js"></script><script src="/fx13.js"></script><script src="/fx14.js"></script><script src="/fx15.js"></script><script src="/fx16.js"></script><script src="/fx17.js"></script><script src="/fx18.js"></script><script src="/fx19.js"></script><script src="/fx20.js"></script><script src="/fx21.js"></script><script src="/fx22.js"></script><script src="/fx23.js"></script><script src="/fx24.js"></script><script src="/fx25.js"></script><script src="/fx26.js"></script>
+<script src="/fx27.js"></script></body></html>
