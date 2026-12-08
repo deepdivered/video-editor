@@ -68,7 +68,7 @@ a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
   <div class="mut">Write the words you want, pick your photos, and send the request. Then tell Claude: "do my thumbnail request".</div>
   <div style="display:flex;gap:6px;margin:8px 0"><input type="text" id="rtext" placeholder="Words on the thumbnail" style="flex:1"><button class="mic" data-for="rtext" title="Talk instead of typing">🎤</button></div>
   <div style="display:flex;gap:6px"><textarea id="rnotes" rows="2" placeholder="Style notes (colors, mood, anything)" style="flex:1;background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px;font:inherit"></textarea><button class="mic" data-for="rnotes" title="Talk instead of typing">🎤</button></div>
-  <div class="mut" style="margin-top:6px">Photos to use (up to 4):</div><div id="photos" class="mut"></div>
+  <div class="mut" style="margin-top:6px">Photos to use (up to 4):</div><button data-up="photo" class="pri" style="width:100%;margin:6px 0">+ Add a photo from my phone</button><div id="photos" class="mut"></div>
   <label class="row"><span>Ask</span><select id="rai"><option value="all">ChatGPT, Gemini, Grok, Meta AI</option><option>ChatGPT</option><option>Gemini</option><option>Grok</option><option>Meta AI</option></select></label>
   <button id="rsend" class="pri" style="width:100%">Send the request</button><div id="rmsg" class="mut"></div>
   <div id="reqs" style="margin-top:8px"></div></div>
@@ -201,7 +201,7 @@ $('picker').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;$('top').textContent='Uploading '+f.name+'…';
   const r=await fetch('/api/upload?kind='+upKind+'&name='+encodeURIComponent(f.name),{method:'POST',body:f}).then(r=>r.json());
   $('top').textContent=r.error?('Upload failed: '+r.error):'Uploaded '+r.name;e.target.value='';
-  loadFiles();loadLib();setTimeout(()=>$('top').textContent='',4000);
+  loadFiles();const wasPhoto=upKind==='photo',nm=r.name;loadLib().then(()=>{if(wasPhoto&&nm){const c=[...document.querySelectorAll('#photos input')].find(i=>i.value===nm);if(c&&document.querySelectorAll('#photos input:checked').length<4)c.checked=true}});setTimeout(()=>$('top').textContent='',4000);
 };
 function showThumb(){const v=$('thumbimg').value;$('thumbprev').style.display=v?'block':'none';if(v)$('thumbprev').src='/media/thumb/'+encodeURIComponent(v);localStorage.setItem('sel_thumb',v)}
 $('thumbimg').onchange=showThumb;

@@ -3,7 +3,7 @@
 const F=window.FX21;if(!F)return;const {el}=F,$=id=>document.getElementById(id);
 const g=$('go'),nav=$('fx22nav');if(!g)return;
 const css=el('style');css.textContent=`.fx24go{position:fixed;right:10px;z-index:9996;padding:12px 16px;font-size:16px;font-weight:bold;border-radius:26px;background:#3b6fd4;color:#fff;border:0;box-shadow:0 2px 8px #000a;max-width:70vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.fx24go[disabled]{background:#3a4560;color:#aab}
+.fx24go[data-off]{background:#3a4560;color:#aab}
 @media(max-width:899px){.fx24go{bottom:128px}}@media(min-width:900px){.fx24go{bottom:78px}}`;document.head.append(css);
 const b=el('button',null,'▶ Go');b.className='fx24go';b.style.display='none';document.body.append(b);
 const toast=el('div','position:fixed;right:10px;z-index:9996;background:#e8b04a;color:#000;padding:8px 12px;border-radius:8px;font-size:13px;display:none;max-width:70vw');
@@ -12,8 +12,8 @@ function say(t){toast.textContent=t;toast.style.bottom=(innerWidth<900?'184px':'
 b.onclick=()=>{if(g.disabled){const m=$('gmsg');say(m&&m.textContent&&/\w/.test(m.textContent)&&g.textContent!=='Go'?'Working: '+m.textContent:'Pick a video first (Video tab). Making a slideshow or joining clips? Open Studio on the Media tab.');return}
  g.click();say('Started. Watch progress on the Video tab, or here on the button.')};
 function sync(){const on=nav&&nav.querySelector('button.on'),video=!nav||on===nav.children[0],st=F.studio&&F.studio.S.style.display==='block';
- b.style.display=(video||st)?'none':'block';const m=$('gmsg'),run=g.disabled&&g.textContent.trim()!=='Go'&&m&&/\w/.test(m.textContent||'');
- b.textContent=run?('⏳ '+m.textContent.trim().slice(0,28)):'▶ Go';b.disabled=g.disabled&&!run}
+ b.style.display=st?'none':'block';const m=$('gmsg'),run=g.disabled&&g.textContent.trim()!=='Go'&&m&&/\w/.test(m.textContent||'');
+ b.textContent=run?('⏳ '+m.textContent.trim().slice(0,28)):'▶ Go';if(g.disabled&&!run)b.setAttribute('data-off','1');else b.removeAttribute('data-off')}
 setInterval(sync,600);sync();
 })();
 

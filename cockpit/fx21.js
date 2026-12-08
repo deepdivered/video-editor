@@ -46,7 +46,7 @@ const steps=el('div','display:flex;gap:6px;margin:8px 0;flex-wrap:wrap');
 [['1 Pick a video',()=>go($('files'))],['2 Edit',()=>go(root)],['3 Add sound',()=>{const d=dk('Background music');if(d){d.open=true;go(d)}}],['4 Go',()=>go($('go'))]].forEach(([t,f])=>{const b=el('button','flex:1;min-width:70px;font-size:13px;padding:8px 4px',t);b.onclick=f;steps.append(b)});
 const main=document.querySelector('main');if(main)main.parentNode.insertBefore(steps,main);else document.body.prepend(steps);
 const g=$('go');if(g){const hint=el('div','text-align:center;font-size:13px;color:#e8b04a;margin-top:6px','');g.after(hint);
- setInterval(()=>{hint.textContent=g.disabled&&!/Working|Rendering/.test(g.textContent)?'Pick a video first (tap "1 Pick a video" at the top)':''},1000)}
+ setInterval(()=>{hint.textContent=g.disabled&&!/Working|Rendering/.test(g.textContent)?'Pick a video first (tap one under Videos waiting). Then write its transcript.':''},1000)}
 document.body.style.paddingBottom='110px';
 const bar=[...document.body.children].find(x=>x.style&&x.style.zIndex==='9999');
 if(bar){const chip=el('button','position:fixed;right:10px;bottom:10px;z-index:9999;font-size:22px;padding:8px 12px;border-radius:24px;display:none','💬');
