@@ -1,4 +1,4 @@
-/* Video Cockpit: music and sound finder (free to use) + sound clips at set times */
+/* Hal Video: music and sound finder (free to use) + sound clips at set times */
 (function(){
 const I=window.FXI;if(!I)return;
 const {h,S,rng,timef,persist,root,stageBox}=I;
@@ -25,10 +25,10 @@ async function addSel(){if(!pick.size){msg.textContent='Select some first.';retu
   if(s&&s.state==='done'){ok++;try{(lib.music=lib.music||[]).push(s.file)}catch(e){}}else bad.push((s&&s.error)||'timed out')}catch(e){bad.push(String(e))}}
  pick.clear();draw();msg.textContent='Added '+ok+' of '+L.length+'. Find '+(mode==='sfx'?'them in Sound clips at set times':'them in Background music')+' (close and reopen that section).'+(bad.length?' Problems: '+bad.join('; '):'')}
 q.onkeydown=e=>{if(e.key==='Enter')run()};
-sF.append(h('div',{className:'fxbody'},h('div',{className:'mut',textContent:'Searches free-to-use music and sounds (Creative Commons, public domain and similar). Check the license shown. Credits are saved to library/broll_credits.txt.'}),md,chips,q,h('div',{className:'fxr'},h('button',{className:'pri',textContent:'Search',onclick:run}),h('button',{textContent:'Add selected',onclick:addSel})),msg,list));moods();
+sF.append(h('div',{className:'fxbody'},HLP('Searches free-to-use music and sounds (Creative Commons, public domain and similar). Check the license shown. Credits are saved to library/broll_credits.txt.'),md,chips,q,h('div',{className:'fxr'},h('button',{className:'pri',textContent:'Search',onclick:run}),h('button',{textContent:'Add selected',onclick:addSel})),msg,list));moods();
 /* sound clips at set times */
 function buildX(){clear(sX);const b=h('div',{className:'fxbody'});const L=E().sfx=E().sfx||[];
- b.append(h('div',{className:'mut',textContent:'Pick a short sound and the second it should play. Get sounds from the finder above.'}));
+ b.append(HLP('Pick a short sound and the second it should play. Get sounds from the finder above.'));
  L.forEach((x,i)=>{const d=h('div',{className:'fxitem'});const s=h('select');s.append(h('option',{value:'',textContent:'Choose a sound'}));libs('music').forEach(n=>s.append(h('option',{textContent:n})));s.value=x.file||'';s.onchange=()=>{x.file=s.value;persist()};
   d.append(h('b',{textContent:'Sound '+(i+1)}),h('button',{textContent:'Remove',style:'float:right',onclick:()=>{L.splice(i,1);persist();buildX()}}),h('label',{className:'fxr'},h('span',{textContent:'Sound'}),s),timef('Plays at (sec)',x,'start'),rng('Loudness (dB)',x,'vol',-20,12,1,0));b.append(d)});
  b.append(h('button',{textContent:'+ Add a sound at the playhead',onclick:()=>{if(typeof cur==='undefined'||!cur)return;L.push({file:'',start:Math.round((document.getElementById('vid').currentTime||0)*10)/10,vol:0,duck:false});persist();buildX()}}));sX.append(b)}

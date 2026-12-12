@@ -6,3 +6,5 @@
 .fxstage{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:6px;background:#0e1013}
 #fxcard textarea{background:var(--panel);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
 #fxcard small{min-width:32px;text-align:right;color:var(--mut)}
+.qw{margin:0}.qb{float:right;width:22px;height:22px;padding:0;border-radius:50%;font-size:13px;line-height:20px;text-align:center;color:var(--ac);border-color:var(--line);background:transparent;margin:0 0 0 6px}
+.qt{display:none;clear:both;background:#14161a;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:4px 0;font-size:13px;color:var(--mut)}.qw.open .qt{display:block}

@@ -1,4 +1,4 @@
-/* Video Cockpit: B-roll finder (free pictures and clips) */
+/* Hal Video: B-roll finder (free pictures and clips) */
 (function(){
 const I=window.FXI;if(!I)return;
 const {h,root,stageBox}=I;
@@ -24,13 +24,13 @@ async function addSel(){if(!pick.size){msg.textContent='Tap some results first.'
  for(const x of L){try{const r=await api('/api/bget',x);let s;for(let n=0;n<400;n++){await new Promise(z=>setTimeout(z,3000));s=await api('/api/bstat',{key:r.key});if(s.state!=='running')break}
   if(s&&s.state==='done'){ok++;try{(lib.broll=lib.broll||[]).push(s.file)}catch(e){}}else bad.push((s&&s.error)||'timed out')}catch(e){bad.push(String(e))}}
  pick.clear();draw();msg.textContent='Added '+ok+' of '+L.length+'. Now pick them in Inserts under "Picture or clip" (close and reopen that section).'+(bad.length?' Problems: '+bad.join('; '):'')}
-function buildIdeas(){ideas.innerHTML='';const ls=(typeof data!=='undefined'&&data&&data.lines)||[];if(!ls.length){ideas.append(h('div',{className:'mut',textContent:'Open a video with a transcript to see ideas by section.'}));return}
+function buildIdeas(){ideas.innerHTML='';const ls=(typeof data!=='undefined'&&data&&data.lines)||[];if(!ls.length){ideas.append(HLP('Open a video with a transcript to see ideas by section.'));return}
  for(let i=0;i<ls.length;i+=8){const ch=ls.slice(i,i+8),f={};ch.forEach(l=>(String(l.text||'').toLowerCase().match(/[a-z]{4,}/g)||[]).forEach(w=>{if(!SW.has(w))f[w]=(f[w]||0)+1}));
   const top=Object.entries(f).sort((a,b)=>b[1]-a[1]).slice(0,4).map(e=>e[0]);if(!top.length)continue;
   const t0=typeof ch[0].start==='number'?Math.round(ch[0].start)+'s':'part '+(i/8+1);const row=h('div',{className:'fxr'});row.append(h('span',{className:'mut',textContent:t0+': '}));
   top.forEach(w=>row.append(h('button',{textContent:w,onclick:()=>{q.value=w;run()}})));
   row.append(h('button',{textContent:'all together',onclick:()=>{q.value=top.slice(0,3).join(' ');run()}}));ideas.append(row)}}
 d.ontoggle=()=>{if(d.open)buildIdeas()};
-const body=h('div',{className:'fxbody'});body.append(h('div',{className:'mut',textContent:'Free-to-use pictures and clips. Tap an idea from your video, or type your own. Credits are saved to library/broll_credits.txt.'}),
+const body=h('div',{className:'fxbody'});body.append(HLP('Free-to-use pictures and clips. Tap an idea from your video, or type your own. Credits are saved to library/broll_credits.txt.'),
  h('b',{textContent:'Ideas from each part of your video'}),ideas,q,h('div',{className:'fxr'},kd,go,add),msg,grid);d.append(body);
 })();

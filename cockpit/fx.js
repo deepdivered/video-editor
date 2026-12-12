@@ -1,4 +1,5 @@
-/* Video Cockpit extras: whole-video settings, transitions, on-screen text, cover/zoom/cut spots, swear words */
+window.HLP=function(t){const w=document.createElement('div');w.className='qw';const b=document.createElement('button');b.type='button';b.className='qb';b.textContent='?';b.title='What is this?';const x=document.createElement('div');x.className='qt';x.textContent=t;b.onclick=e=>{e.preventDefault();e.stopPropagation();w.classList.toggle('open')};w.append(b,x);return w};
+/* Hal Video extras: whole-video settings, transitions, on-screen text, cover/zoom/cut spots, swear words */
 (function(){
 const css=document.createElement('link');css.rel='stylesheet';css.href='/fx.css';document.head.append(css);
 const S={texts:[],spots:[],swears:[],trans:{kind:'none',len:0.5},fx:{},sw:{mode:'bleep',list:null}};
@@ -66,11 +67,11 @@ function buildWhole(){secWhole.querySelectorAll('.fxbody').forEach(e=>e.remove()
   on('Brightness','bri',0.05,[-0.3,0.3,0.01]);on('Contrast','con',1.1,[0.7,1.5,0.01]);on('Color strength','sat',1.1,[0,2,0.01]);
   on('Warmth (cool to warm)','warm',0.3,[-1,1,0.05]);on('Tint (magenta to green)','tint',0.1,[-1,1,0.05]);on('Auto-fix picture','auto');on('Light sharpen','sharp');on('Light noise clean-up','denoise');
   const lk=h('label',{className:'fxr'},h('span',{textContent:'One-click look'}));const ls=h('select');[['','None'],['natural','Natural'],['punchy','A bit punchier']].forEach(([v,t])=>ls.append(h('option',{value:v,textContent:t})));ls.value=o.look||'';ls.onchange=()=>{if(ls.value)o.look=ls.value;else delete o.look;persist()};lk.append(ls);b.append(lk);
-  b.append(h('div',{className:'mut',textContent:'Each setting is its own switch. Only the ones you turn on are used.'}));secWhole.append(b)}
+  b.append(HLP('Each setting is its own switch. Only the ones you turn on are used.'));secWhole.append(b)}
 function buildPics(){secTrans.querySelectorAll('.fxpic').forEach(e=>e.remove());const d=h('div',{className:'fxbody fxpic'});d.append(sel('Still pictures used as B-roll',S,'bmotion',[['zoom','Slow zoom in'],['still','Keep still'],['panleft','Pan left'],['panright','Pan right']]));secTrans.append(d)}
 function buildTrans(){secTrans.querySelectorAll('.fxbody').forEach(e=>e.remove());const b=h('div',{className:'fxbody'});
   b.append(sel('Between cuts',S.trans,'kind',[['none','None (hard cut)'],['fade','Crossfade'],['dip','Dip to black'],['wipeleft','Wipe left'],['wiperight','Wipe right'],['wipeup','Wipe up'],['wipedown','Wipe down']]),num('Length (seconds)',S.trans,'len',{step:.1,min:.1,max:2,def:.5}));
-  b.append(h('div',{className:'mut',textContent:'Used at every place you cut something out. Keep it short for a natural feel.'}));secTrans.append(b)}
+  b.append(HLP('Used at every place you cut something out. Keep it short for a natural feel.'));secTrans.append(b)}
 
 const POS=[['tl','Top left'],['tc','Top center'],['tr','Top right'],['ml','Middle left'],['mc','Middle center'],['mr','Middle right'],['bl','Bottom left'],['bc','Bottom center'],['br','Bottom right'],['xy','Where I tapped']];
 const SIZES=[[0.035,'Small'],[0.05,'Medium'],[0.075,'Large'],[0.11,'Huge']];
@@ -106,7 +107,7 @@ function buildSpot(){secSpot.querySelectorAll('.fxbody').forEach(e=>e.remove());
       row.append(h('button',{textContent:'Show frame, set area',onclick:()=>{stage.preview=false;stage.dirty=null;showStage(s.start,s.action==='zoom'?'zoom':'shape',s,s.action==='zoom'?'Tap the center of the zoomed view.':'Drag on the picture to draw the area. Drag a white dot to reshape.')}}));
       const tr=h('input',{type:'range',min:s.start,max:s.end,step:.1,value:s.start,style:'flex:1'});const pv=h('button',{className:'pri',textContent:'Preview result',onclick:()=>previewSpot(s,+tr.value)});
       row.append(tr,pv);d.append(row);
-      if(s.track){d.append(h('div',{className:'fxr'},...[['◀',-.01,0],['▶',.01,0],['▲',0,-.01],['▼',0,.01]].map(([l,dx,dy])=>h('button',{textContent:l,onclick:()=>{const t=+tr.value;s.nudges.push([t,dx,dy]);persist();previewSpot(s,t)}})),h('button',{textContent:'Clear nudges',onclick:()=>{s.nudges=[];persist()}})),h('div',{className:'mut',textContent:'If it drifts, scrub to the spot, press an arrow to push the cover back, then preview again.'}))}}
+      if(s.track){d.append(h('div',{className:'fxr'},...[['◀',-.01,0],['▶',.01,0],['▲',0,-.01],['▼',0,.01]].map(([l,dx,dy])=>h('button',{textContent:l,onclick:()=>{const t=+tr.value;s.nudges.push([t,dx,dy]);persist();previewSpot(s,t)}})),h('button',{textContent:'Clear nudges',onclick:()=>{s.nudges=[];persist()}})),HLP('If it drifts, scrub to the spot, press an arrow to push the cover back, then preview again.'))}}
     b.append(d)});
   b.append(h('button',{textContent:'+ Add a spot',onclick:()=>{if(!cur){return}S.spots.push(newSpot());persist();buildSpot()}}));secSpot.append(b)}
 async function previewSpot(s,t){stMsg.textContent='Working…';try{const r=await fetch('/api/spot_preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:cur,t,spot:s})});if(!r.ok){const j=await r.json();throw new Error(j.error||'failed')}

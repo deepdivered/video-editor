@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Video Cockpit</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png">
+<title>Hal Video</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 :root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--tx:#e8eaed;--mut:#9aa3af;--ac:#4f8cff;--ok:#38b26b;--bad:#e5534b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif}
@@ -22,14 +22,14 @@ video{width:100%;max-height:360px;background:#000;border-radius:8px}
 .line textarea:focus{border-color:var(--line);background:#14161a;outline:none}
 .t{color:var(--ac);cursor:pointer;font-variant-numeric:tabular-nums;font-size:13px;padding-top:4px}
 .line select{max-width:130px;font-size:12px;padding:4px}
-label.row{display:flex;gap:8px;align-items:center;margin:7px 0}label.row span{flex:1}
+label.row{display:flex;gap:8px;align-items:center;margin:5px 0}label.row span{flex:0 0 38%}label.row select,label.row input[type=text],label.row input[type=number]{flex:1;min-width:0}
 .bar{height:10px;background:#0e1013;border-radius:6px;overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
 .mut{color:var(--mut);font-size:13px}.err{color:var(--bad)}.okc{color:var(--ok)}
 a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
 #help{position:fixed;inset:0;background:#000b;display:none;z-index:20;overflow:auto}#help .box{background:var(--panel);max-width:760px;margin:30px auto;padding:20px 26px;border-radius:12px;border:1px solid var(--line)}
 #help h3{margin:20px 0 6px;color:var(--ac)}#help code,#help pre{background:#0e1013;border-radius:4px;padding:1px 5px}#help pre{padding:10px;overflow:auto}
 </style></head><body>
-<header><h1>🎬 Video Cockpit</h1><span id="top" class="mut"></span><button id="voicebtn">🔊 Voice: off</button> <button id="helpbtn">Help</button></header>
+<header><h1>🎬 Hal Video</h1><span id="top" class="mut"></span><button id="voicebtn">🔊 Voice: off</button> <button id="helpbtn">Help</button></header>
 <main>
 <section>
  <div class="card"><h2>Videos waiting in "in"</h2><div id="files" class="mut">Loading…</div>
@@ -78,7 +78,7 @@ a{color:var(--ac)}.out{padding:3px 0;word-break:break-all;font-size:13px}
 <button id="fmic" class="mic pri" data-for="__last" title="Talk into the last box you tapped" style="display:none;position:fixed;right:18px;bottom:18px;width:64px;height:64px;border-radius:50%;font-size:26px;z-index:9">🎤</button>
 <input type="file" id="picker" accept="video/*,image/*" style="display:none">
 <div id="help"><div class="box"><button id="closehelp" style="float:right">Close</button>
-<h2 style="margin-top:0">How to use the Video Cockpit</h2>
+<h2 style="margin-top:0">How to use the Hal Video</h2>
 <h3>Finding your way around</h3>
 <p>The tabs are at the bottom on a phone and down the left side on a computer: <b>Video</b> (pick a video and write the transcript), <b>Favs</b> (your starred tools), <b>Look</b>, <b>Sound</b>, <b>Media</b>, <b>Fixes</b>, <b>Send</b>, and <b>More</b>. Use the search box to find a tool by name. Tap the <b>&#9734;</b> on any tool to pin it to Favs.</p>
 <p>The big <b>Go</b> button floats on every tab. With no video picked it explains what to do first. If you are making a slideshow or joining clips, open the Studio instead (see below).</p>
@@ -153,15 +153,15 @@ async function loadOuts(){
 }
 async function pick(name){
   cur=name;data=null;$('title').textContent=name;$('vid').style.display='block';$('vid').src='/media/in/'+encodeURIComponent(name);
-  $('tbar').style.display='block';$('lines').innerHTML='';$('linehelp').style.display='none';$('go').disabled=true;$('tmsg').textContent='';
+  $('tbar').style.display='block';$('lines').innerHTML='';$('linehelp').style.display='none';$('go').disabled=false;$('tmsg').textContent='';
   const t=await api('/api/transcript?file='+encodeURIComponent(name));
-  if(t.lines){data=t;renderLines()}else $('tmsg').textContent='No transcript yet.';
+  if(t.lines){data=t;renderLines()}else{data={file:name,duration:0,lines:[]};$('tmsg').textContent='No transcript yet. Go still works for spots and cuts (whole video).'}
   loadFiles();
 }
 function grow(t){t.style.height='auto';t.style.height=t.scrollHeight+'px'}
 function renderLines(){
   const box=$('lines');box.innerHTML='';$('linehelp').style.display='block';$('go').disabled=false;
-  if(!data.lines.length){box.innerHTML='<div class="mut">No speech was found in this video.</div>';$('go').disabled=true;return}
+  if(!data.lines.length){box.innerHTML='<div class="mut">No speech was found in this video.</div>';$('go').disabled=false;return}
   data.lines.forEach((l,i)=>{
     const r=document.createElement('div');r.className='line'+(l.keep?'':' off');r.id='l'+i;
     const c=document.createElement('input');c.type='checkbox';c.checked=l.keep;c.onchange=()=>{l.keep=c.checked;r.classList.toggle('off',!l.keep);save()};
@@ -190,7 +190,7 @@ $('go').onclick=async()=>{
   $('go').disabled=true;$('gprog').style.width='0';
   const options={intro:$('intro').value,outro:$('outro').value,captions:$('caps').checked,size:$('size').value,position:$('pos').value,
     height:+$('height').value,thumb_mode:$('tmode').value,thumb_image:$('thumbimg').value,thumb_at:+$('thumbat').value,text_me:$('textme').checked,...(window.fxOpts?window.fxOpts():{})};
-  await api('/api/transcript',{file:cur,duration:data.duration,lines:data.lines});
+  if(data.lines.length) await api('/api/transcript',{file:cur,duration:data.duration,lines:data.lines});
   const r=await api('/api/go',{file:cur,lines:data.lines,options});
   if(r.error){$('gmsg').textContent=r.error;$('gmsg').className='err';$('go').disabled=false;return}
   poll(r.id,'gprog','gmsg',()=>{$('go').disabled=false;loadOuts()});
@@ -243,4 +243,11 @@ $('voicebtn').onclick=()=>setVoice(!voiceOn);setVoice(voiceOn);
 if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js');
 loadFiles();loadLib();loadOuts();loadReqs();setInterval(loadReqs,15000);
 </script><script src="/fx.js"></script><script src="/fx2.js"></script><script src="/fx3.js"></script><script src="/fx4.js"></script><script src="/fx5.js"></script><script src="/fx6.js"></script><script src="/fx7.js"></script><script src="/fx9.js"></script><script src="/fx12.js"></script><script src="/fx13.js"></script><script src="/fx14.js"></script><script src="/fx15.js"></script><script src="/fx16.js"></script><script src="/fx17.js"></script><script src="/fx18.js"></script><script src="/fx19.js"></script><script src="/fx20.js"></script><script src="/fx21.js"></script><script src="/fx22.js"></script><script src="/fx23.js"></script><script src="/fx24.js"></script><script src="/fx25.js"></script><script src="/fx26.js"></script>
-<script src="/fx27.js"></script></body></html>
+<script src="/fx27.js"></script><script>(function(){const box=document.querySelector('#help .box');if(!box)return;const hs=[...box.querySelectorAll('h3')];if(!hs.length)return;
+const toc=document.createElement('div');toc.id='helptoc';toc.style.cssText='margin:8px 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#14161a;line-height:2';
+const t=document.createElement('b');t.textContent='Contents';toc.append(t,document.createElement('br'));
+hs.forEach((h,i)=>{h.id='hs'+i;const a=document.createElement('a');a.href='#hs'+i;a.textContent=h.textContent;a.style.cssText='display:block;padding:1px 0';a.onclick=e=>{e.preventDefault();h.scrollIntoView({behavior:'smooth',block:'start'})};toc.append(a);
+ const b=document.createElement('a');b.href='#helptoc';b.textContent='\u2191 contents';b.style.cssText='float:right;font-size:12px;font-weight:normal';b.onclick=e=>{e.preventDefault();toc.scrollIntoView({behavior:'smooth',block:'start'})};h.prepend(b)});
+box.querySelector('h2').after(toc);
+window.openHelp=function(word){document.getElementById('help').style.display='block';const h=hs.find(x=>x.textContent.toLowerCase().includes(String(word||'').toLowerCase()));if(h)setTimeout(()=>h.scrollIntoView({block:'start'}),50)}})();</script>
+</body></html>

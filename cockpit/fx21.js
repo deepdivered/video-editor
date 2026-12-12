@@ -9,7 +9,7 @@ const GROUPS=[
 ['Look and style',['Transitions','On-screen text','Cover, zoom','Caption style','Subtitles','Animated title','Insert a picture','Green screen','Vertical version','Whole video']],
 ['Sound',['Background music','Sound clips','Music tracks','Cut the video sound','Audio dip','Music and sound finder','Voice-over']],
 ['Pictures, clips and slideshow',['Timeline (build','B-roll finder','Slideshow maker','Visual timeline']],
-['Clean up and fixes',['Cut silence','Fillers','Swear words','Faces','Blur faces','Skin scan']],
+['Clean up and fixes',['Cut silence','Fillers','Swear words','Faces','Blur faces','Skin scan','Sound scan']],
 ['Send out',['Output format','Presets']],
 ['Claude, voice and other tools',['Ask Claude','Talk to Claude','Settings','Rough cut']]];
 const grp=t=>{for(const [n,ks] of GROUPS)if(ks.some(k=>t.indexOf(k)===0||t.indexOf(k)>=0))return n;return 'More'};

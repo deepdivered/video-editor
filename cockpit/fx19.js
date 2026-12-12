@@ -1,4 +1,4 @@
-/* Video Cockpit: slideshow maker (pictures to a video, with transitions, movement and music) */
+/* Hal Video: slideshow maker (pictures to a video, with transitions, movement and music) */
 (function(){
 const I=window.FXI;if(!I)return;
 const {h,rng,root,stageBox}=I;
@@ -8,7 +8,7 @@ const SS={sel:[],secs:4,trans:'fade',tdur:0.8,motion:'mix',fit:'fit',size:'1920x
 const pics=()=>[...libs('photo').map(n=>['photo',n]),...libs('broll').filter(n=>/\.(jpe?g|png|webp)$/i.test(n)).map(n=>['broll',n]),...libs('sticker').map(n=>['sticker',n])];
 const sel=(label,k,opts,after)=>{const s=h('select');opts.forEach(([v,t])=>s.append(h('option',{value:v,textContent:t})));s.value=SS[k];s.onchange=()=>{SS[k]=s.value;after&&after()};return h('label',{className:'fxr'},h('span',{textContent:label}),s)};
 function build(){d.querySelectorAll('.fxbody').forEach(e=>e.remove());const b=h('div',{className:'fxbody'});const P=pics();
- b.append(h('div',{className:'mut',textContent:'Tap pictures in the order you want them. The number shows the order. Add more with the upload button.'}));
+ b.append(HLP('Tap pictures in the order you want them. The number shows the order. Add more with the upload button.'));
  const g=h('div',{style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px;margin:6px 0'});
  P.forEach(([k,n])=>{const i=SS.sel.indexOf(n);const c=h('div',{style:'position:relative;border:3px solid '+(i>=0?'#4af':'#444')+';border-radius:6px;cursor:pointer;overflow:hidden'});
   c.append(h('img',{src:'/media/'+k+'/'+encodeURIComponent(n),loading:'lazy',style:'width:100%;height:70px;object-fit:cover;display:block'}));
@@ -30,6 +30,6 @@ function build(){d.querySelectorAll('.fxbody').forEach(e=>e.remove());const b=h(
   const r=await api('/api/timeline',{clips,name:SS.name,xfade:0,opts:{size:SS.size,music:SS.music?{file:SS.music,vol:SS.vol}:null}});
   if(r.error){document.getElementById('gmsg').textContent=r.error;return}
   poll(r.id,'gprog','gmsg',j=>{if(j.state==='done'){loadFiles();document.getElementById('gmsg').textContent=j.msg+' Pick it in the list above to keep editing.'}})}}),
-  h('div',{className:'mut',textContent:'The finished video is saved in your in folder like any other, so you can add a transcript, text, music and everything else.'}));d.append(b)}
+  HLP('The finished video is saved in your in folder like any other, so you can add a transcript, text, music and everything else.'));d.append(b)}
 d.ontoggle=()=>{if(d.open)build()};
 })();

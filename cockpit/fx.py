@@ -222,7 +222,7 @@ class Spot:
         amt = max(1.05, fnum(z.get("amount"), 1.6)); ease = max(0.05, fnum(z.get("ease"), 0.6))
         k = smooth((t - self.a) / ease) * smooth((self.b - t) / ease)
         zz = 1 + (amt - 1) * k
-        cx = fnum(z.get("cx"), 0.5) * self.W + (dx if self.track else 0.0); cy = fnum(z.get("cy"), 0.5) * self.H + (dy if self.track else 0.0)
+        cx = fnum(z.get("cx"), 0.5) * self.W + dx; cy = fnum(z.get("cy"), 0.5) * self.H + dy
         cw, ch = self.W / zz, self.H / zz
         x0 = int(max(0, min(self.W - cw, cx - cw / 2))); y0 = int(max(0, min(self.H - ch, cy - ch / 2)))
         crop = fr[y0:y0 + int(round(ch)), x0:x0 + int(round(cw))]
@@ -609,8 +609,12 @@ def silence_ranges(path, thr=4.0, margin=0.15, min_len=0.6, tmpdir="/tmp"):
     fps = float(n) / max(float(d), 1e-6)
     res = []
     for a, b, sp in j.get("chunks", []):
-        if sp >= 99999 and (b - a) / fps >= min_len:
-            res.append({"start": round(a / fps, 2), "end": round(b / fps, 2)})
+        if sp >= 99999:
+            # trim extra off both edges so soft word endings and starts are never clipped
+            pad = 0.12
+            s0, e0 = a / fps + pad, b / fps - pad
+            if e0 - s0 >= min_len:
+                res.append({"start": round(s0, 2), "end": round(e0, 2)})
     return res
 
 
@@ -980,3 +984,204 @@ def dip_filter(attack=30, release=600, ratio=12):
     r = max(1.0, min(20.0, fnum(d.get("ratio"), ratio))); a = max(1.0, min(2000.0, fnum(d.get("attack"), attack)))
     rl = max(10.0, min(9000.0, fnum(d.get("release"), release))); th = max(0.001, min(0.5, fnum(d.get("threshold"), 0.02)))
     return f"sidechaincompress=threshold={th:.4f}:ratio={r:.1f}:attack={a:.0f}:release={rl:.0f}"
+
+
+_BODY = {}
+def _body_load():
+    if "s" not in _BODY:
+        try:
+            import onnxruntime as ort
+            _BODY["s"] = ort.InferenceSession("/models/nn/nudenet/320n.onnx", providers=["CPUExecutionProvider"])
+        except Exception:
+            _BODY["s"] = None
+    return _BODY["s"]
+
+
+def _body_score(sess, cv2, np, im):
+    """best confidence (0-1) of an exposed breast, buttocks, genital or anus box in this frame"""
+    if sess is None: return 0.0, []
+    hh, ww = im.shape[:2]; m = max(hh, ww)
+    pad = cv2.copyMakeBorder(im, 0, m - hh, 0, m - ww, cv2.BORDER_CONSTANT)
+    blob = cv2.dnn.blobFromImage(pad, 1 / 255.0, (320, 320), (0, 0, 0), swapRB=True, crop=False)
+    o = np.transpose(np.squeeze(sess.run(None, {sess.get_inputs()[0].name: blob})[0]))
+    sc = float(o[:, [4 + 2, 4 + 3, 4 + 4, 4 + 6, 4 + 14]].max())
+    fb = []
+    k = m / 320.0
+    for r in o[(o[:, [5, 16]].max(axis=1) > 0.4)]:
+        fb.append((int((r[0] - r[2] / 2) * k), int((r[1] - r[3] / 2) * k), int(r[2] * k), int(r[3] * k)))
+    return sc, fb
+
+
+_CLS = {}
+def _cls_score(cv2, np, im):
+    """whole-frame 'sexual content' chance (0-1) from a small vision model; 0 if the model is missing"""
+    if "s" not in _CLS:
+        try:
+            import onnxruntime as ort
+            _CLS["s"] = ort.InferenceSession("/models/nsfwcls/m.onnx", providers=["CPUExecutionProvider"])
+        except Exception:
+            _CLS["s"] = None
+    se = _CLS["s"]
+    if se is None: return 0.0
+    x = cv2.resize(im, (384, 384))[:, :, ::-1].astype(np.float32) / 255.0
+    x = ((x - 0.5) / 0.5).transpose(2, 0, 1)[None]
+    o = se.run(None, {se.get_inputs()[0].name: x})[0][0]
+    e = np.exp(o - o.max())
+    return float((e / e.sum())[1])
+
+
+def skin_scan2(path, step=1.0, on_progress=None, dur=0.0, vw=0, vh=0, ss=0.0, to=0.0, mode="normal"):
+    """like skin_scan but keeps several numbers per frame so the page can be adjusted without rescanning:
+    [t, normal_small, normal_med, normal_large, strict_small, strict_med, strict_large, face_fraction]
+    small/med/large = how much room is cut around each face (front and side faces)"""
+    cv2, np = _cv()
+    bsess = _body_load()
+    w, h = 320, 180
+    sc = min(w / vw, h / vh) if vw and vh else 1.0
+    iw, ih = (int(vw * sc), int(vh * sc)) if vw and vh else (w, h)
+    area = float(max(1, iw * ih))
+    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vf", f"fps=1/{step},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    if to > ss: cmd[3:3] = ["-ss", f"{ss:.2f}", "-t", f"{to - ss:.2f}"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    cas = []
+    for nm in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+        try:
+            c = cv2.CascadeClassifier(os.path.join(cv2.data.haarcascades, nm))
+            if not c.empty(): cas.append(c)
+        except Exception:
+            pass
+    try:
+        yn = cv2.FaceDetectorYN.create("/models/yunet/yunet.onnx", "", (w, h), 0.6, 0.3, 5000)
+    except Exception:
+        yn = None
+    out, i, n = [], 0, w * h * 3
+    while True:
+        buf = p.stdout.read(n)
+        if len(buf) < n: break
+        im = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+        ycc = cv2.cvtColor(im, cv2.COLOR_BGR2YCrCb)
+        ms = []
+        for lo, hi in (((40, 135, 85), (255, 173, 127)), ((60, 140, 92), (255, 165, 118))):
+            m = cv2.inRange(ycc, lo, hi)
+            ms.append(cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
+        g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+        boxes = []
+        for ci, c in enumerate(cas):
+            for (x, y, fw, fh) in c.detectMultiScale(g, 1.15, 4, minSize=(24, 24)): boxes.append((x, y, fw, fh))
+            if ci == 1:
+                for (x, y, fw, fh) in c.detectMultiScale(cv2.flip(g, 1), 1.15, 4, minSize=(24, 24)): boxes.append((w - x - fw, y, fw, fh))
+        if yn is not None:
+            try:
+                _, yf = yn.detect(im)
+                for r in (yf if yf is not None else []): boxes.append((int(r[0]), int(r[1]), int(r[2]), int(r[3])))
+            except Exception:
+                pass
+        turn = (mode == "fast" and i % 2 == 1)
+        bsc, nfb = (0.0, []) if turn else _body_score(bsess, cv2, np, im)
+        boxes += [(max(0, x), max(0, y), fw, fh) for (x, y, fw, fh) in nfb]
+        fm = np.zeros((h, w), np.uint8)
+        for (x, y, fw, fh) in boxes: fm[max(0, y):max(0, y) + fh, max(0, x):max(0, x) + fw] = 1
+        row = [round(ss + i * step, 1)]
+        for m0 in ms:
+            for k in (1.0, 1.8, 2.8):
+                m = m0.copy()
+                for (x, y, fw, fh) in boxes:
+                    px, py = int(fw * 0.35 * k), int(fh * 0.6 * k)
+                    m[max(0, y - py // 2):y + fh + py, max(0, x - px):x + fw + px] = 0
+                row.append(round(float(np.count_nonzero(m)) / area, 3))
+        row.append(round(float(fm.sum()) / area, 3))
+        if turn or (mode != "fast" and (mode == "sensitive" or row[1] >= 0.03 or bsc >= 0.05)): bsc = max(bsc, _cls_score(cv2, np, im))
+        row.append(round(bsc, 3))
+        out.append(row); i += 1
+        if on_progress and dur: on_progress(min(0.98, i * step / ((to - ss) if to > ss else dur)))
+    p.stdout.close(); p.wait()
+    return out
+
+
+def _body_boxes(sess, cv2, np, im, mn=0.3):
+    """boxes (x, y, w, h) of exposed breast, buttocks, genital or anus parts"""
+    if sess is None: return []
+    hh, ww = im.shape[:2]; m = max(hh, ww); k = m / 320.0
+    pad = cv2.copyMakeBorder(im, 0, m - hh, 0, m - ww, cv2.BORDER_CONSTANT)
+    blob = cv2.dnn.blobFromImage(pad, 1 / 255.0, (320, 320), (0, 0, 0), swapRB=True, crop=False)
+    o = np.transpose(np.squeeze(sess.run(None, {sess.get_inputs()[0].name: blob})[0]))
+    out = []
+    for r in o[(o[:, [6, 7, 8, 10, 18]].max(axis=1) > mn)]:
+        out.append((int((r[0] - r[2] / 2) * k), int((r[1] - r[3] / 2) * k), int(r[2] * k), int(r[3] * k)))
+    return out
+
+
+def scene_box(path, start, end, vw=0, vh=0, n=8):
+    """sample a few frames of a scene; return the box (0-1 of the picture) holding skin and exposed body parts
+    outside faces, and where the faces are, so a blur box or zoom can be set up for it"""
+    cv2, np = _cv()
+    w, h = 320, 180
+    sc = min(w / vw, h / vh) if vw and vh else 1.0
+    iw, ih = (vw * sc, vh * sc) if vw and vh else (float(w), float(h))
+    ox, oy = (w - iw) / 2.0, (h - ih) / 2.0
+    start = max(0.0, start); end = max(end, start + 1.0)
+    cas = []
+    for nm in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml"):
+        try:
+            c = cv2.CascadeClassifier(os.path.join(cv2.data.haarcascades, nm))
+            if not c.empty(): cas.append(c)
+        except Exception:
+            pass
+    try: yn = cv2.FaceDetectorYN.create("/models/yunet/yunet.onnx", "", (w, h), 0.6, 0.3, 5000)
+    except Exception: yn = None
+    bs = _body_load()
+    X0, Y0, X1, Y1, fl = 1e9, 1e9, -1.0, -1.0, []
+    frames = []
+    for i in range(n):
+        t = start + 0.3 + (end - start - 0.3) * i / max(1, n - 1)
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, timeout=90).stdout
+        if len(raw) != w * h * 3: continue
+        im = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+        g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+        fb = []
+        for ci, c in enumerate(cas):
+            for (x, y, fw, fh) in c.detectMultiScale(g, 1.15, 4, minSize=(24, 24)): fb.append((x, y, fw, fh))
+            if ci == 1:
+                for (x, y, fw, fh) in c.detectMultiScale(cv2.flip(g, 1), 1.15, 4, minSize=(24, 24)): fb.append((w - x - fw, y, fw, fh))
+        if yn is not None:
+            try:
+                _, yf = yn.detect(im)
+                for r in (yf if yf is not None else []): fb.append((int(r[0]), int(r[1]), int(r[2]), int(r[3])))
+            except Exception:
+                pass
+        fb += _body_score(bs, cv2, np, im)[1]
+        frames.append((im, fb))
+    pix = []
+    for im, fb in frames:
+        if not fb: continue
+        x, y, fw, fh = max(fb, key=lambda q: q[2] * q[3])
+        pt = im[max(0, y + int(fh * .3)):max(1, y + int(fh * .8)), max(0, x + int(fw * .25)):max(1, x + int(fw * .75))]
+        if pt.size >= 30: pix.append(cv2.cvtColor(pt, cv2.COLOR_BGR2YCrCb).reshape(-1, 3))
+    lo, hi = (60, 140, 92), (255, 165, 118)
+    if pix:
+        P = np.concatenate(pix).astype(np.float32); md = np.median(P, 0); sd = np.clip(P.std(0), 6, 12)
+        lo = (35, int(md[1] - 2.2 * sd[1]), int(md[2] - 2.2 * sd[2])); hi = (255, int(md[1] + 2.2 * sd[1]), int(md[2] + 2.2 * sd[2]))
+    for im, fb in frames:
+        ycc = cv2.cvtColor(im, cv2.COLOR_BGR2YCrCb)
+        m = cv2.morphologyEx(cv2.inRange(ycc, lo, hi), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        for (x, y, fw, fh) in fb:
+            px, py = int(fw * 0.35), int(fh * 0.6)
+            m[max(0, y - py // 2):max(0, y) + fh + py, max(0, x - px):max(0, x) + fw + px] = 0
+        cs = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+        bb = _body_boxes(bs, cv2, np, im)
+        if not bb:
+            big = [c for c in cs if cv2.contourArea(c) >= 0.01 * w * h]
+            if big: bb = [cv2.boundingRect(max(big, key=cv2.contourArea))]
+        if bb and X1 < 0:
+            X0, Y0 = min(q[0] for q in bb), min(q[1] for q in bb)
+            X1, Y1 = max(q[0] + q[2] for q in bb), max(q[1] + q[3] for q in bb)
+        if fb:
+            x, y, fw, fh = max(fb, key=lambda q: q[2] * q[3]); fl.append(((x + fw / 2 - ox) / iw, (y + fh / 2 - oy) / ih, fw / iw))
+    box = None
+    if X1 > 0:
+        pw, ph = (X1 - X0) * 0.12, (Y1 - Y0) * 0.12
+        box = [max(0.0, (X0 - pw - ox) / iw), max(0.0, (Y0 - ph - oy) / ih), min(1.0, (X1 + pw - ox) / iw), min(1.0, (Y1 + ph - oy) / ih)]
+        box = [round(v, 3) for v in box]
+    face = [round(float(sum(f[j] for f in fl) / len(fl)), 3) for j in range(3)] if fl else None
+    return {"box": box, "face": face}

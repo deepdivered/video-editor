@@ -16,8 +16,8 @@ services:
       - HF_HOME=/models
     volumes:
       - "/srv/mergerfs/storage/storage/videos:/videos"
-      - /portainer/Files/AppData/Config/video-editor/work:/work
-      - /portainer/Files/AppData/Config/video-editor/models:/models
+      - /srv/mergerfs/storage/storage/videos/library/editor/work:/work
+      - /srv/mergerfs/storage/storage/videos/library/editor/models:/models
     devices:
       - /dev/dri:/dev/dri
     group_add:

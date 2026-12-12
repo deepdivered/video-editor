@@ -1,4 +1,4 @@
-/* Video Cockpit: visual timeline (drag to trim, move and reorder; sounds below the pictures) */
+/* Hal Video: visual timeline (drag to trim, move and reorder; sounds below the pictures) */
 (function(){
 const I=window.FXI;if(!I||!window.FXTL)return;
 const {h,rng,root,stageBox}=I;const X0=window.FXTL,J=JSON.stringify,HS={u:[],r:[],cur:J(X0.get())};

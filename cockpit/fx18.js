@@ -1,4 +1,4 @@
-/* Video Cockpit: automatic face blur, choose who to leave clear */
+/* Hal Video: automatic face blur, choose who to leave clear */
 (function(){
 const I=window.FXI;if(!I)return;
 const {h,S,rng,persist,root,stageBox}=I;
@@ -20,12 +20,12 @@ function draw(){pbox.innerHTML='';ctl.innerHTML='';if(!people)return;
   rng('How strong',f,'intensity',10,100,5,60),rng('Extra room around each face (%)',f,'padp',0,100,5,35),
   h('button',{textContent:'Show the picture at the playhead',onclick:async()=>{msg.textContent='Making the picture...';const r=await api('/api/fb_still',{file:fname(),t:(document.getElementById('vid').currentTime||0),opts:opts()});if(r.error){msg.textContent=r.error;return}img.src=r.img;img.style.display='block';msg.textContent='This is what the final video will show at that second.'}}),img)}
 async function load(){if(!fname()){msg.textContent='Open a video first.';return}const r=await api('/api/fb_load',{file:fname()});if(r.error){msg.textContent=r.error;return}people=r.people;if(people)msg.textContent=people.length+' people found. Red = blurred, green = left clear.';draw()}
-async function find(){if(!fname()){msg.textContent='Open a video first.';return}msg.textContent='Starting...';
+async function find(){if(!fname()){msg.textContent='Open a video first.';return}people=null;draw();img.style.display='none';msg.textContent='Starting...';const fb=[...d.querySelectorAll('button')].find(x=>x.textContent==='Find the faces');window.fxBusy&&window.fxBusy(fb,1);
  try{const r=await api('/api/fb_scan',{file:fname(),step:0.25});if(r.error){msg.textContent=r.error;return}let s;
   for(let n=0;n<2400;n++){await new Promise(z=>setTimeout(z,2000));s=await api('/api/fb_stat',{key:r.key});if(s.state==='running')msg.textContent='Looking for faces... '+Math.round((s.progress||0)*100)+'%';else break}
-  if(s.state==='done'){people=s.people;F().exclude=[];persist();msg.textContent=people.length+' people found. Red = blurred, green = left clear.';draw()}else msg.textContent='Failed: '+(s.error||s.state)}catch(e){msg.textContent='Failed: '+e}}
+  if(s.state==='done'){people=s.people;F().exclude=[];persist();msg.textContent=people.length+' people found. Red = blurred, green = left clear.';draw()}else msg.textContent='Failed: '+(s.error||s.state)}catch(e){msg.textContent='Failed: '+e}finally{window.fxBusy&&window.fxBusy(fb,0)}}
 d.ontoggle=()=>{if(d.open)load()};
-d.append(h('div',{className:'fxbody'},h('div',{className:'mut',textContent:'1. Tap Find the faces. 2. Tap anyone you want to leave clear (they turn green). 3. Tick the box and render. Everyone else is blurred. Turned-away or very fast faces can be missed, so check the picture.'}),
+d.append(h('div',{className:'fxbody'},HLP('1. Tap Find the faces. 2. Tap anyone you want to leave clear (they turn green). 3. Tick the box and render. Everyone else is blurred. Turned-away or very fast faces can be missed, so check the picture.'),
  h('button',{className:'pri',textContent:'Find the faces',onclick:find}),msg,pbox,ctl));
 const base=window.fxOpts;window.fxOpts=()=>{const o=base();const f=E().fb;if(f&&f.on)o.faceblur={on:true,exclude:f.exclude,style:f.style,intensity:f.intensity,pad:f.padp/100};return o};
 })();

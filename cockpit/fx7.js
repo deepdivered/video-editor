@@ -1,4 +1,4 @@
-/* Video Cockpit extras, batch 7: find faces, blur them automatically, make the tall view follow the speaker */
+/* Hal Video extras, batch 7: find faces, blur them automatically, make the tall view follow the speaker */
 (function(){
 const I=window.FXI;if(!I)return;
 const {S,h,persist,root,stageBox}=I;
@@ -7,8 +7,8 @@ const d=h('details');d.append(h('summary',{textContent:'Faces (auto blur, tall v
 const clear=()=>d.querySelectorAll('.fxbody').forEach(e=>e.remove());
 const F={tracks:null,follow:null,style:'smooth',msg:''};
 function build(){clear();const b=h('div',{className:'fxbody'});const msg=h('div',{className:'mut',textContent:F.msg});
-  b.append(h('div',{className:'mut',textContent:'Looks at the video for faces that look toward the camera. Side views and people far away can be missed, so check what it finds.'}),
-    h('button',{className:'pri',textContent:'Find faces in this video',onclick:async()=>{if(!cur)return;const m=$('gmsg');m.textContent='Looking for faces';const r=await api('/api/faces',{file:cur});if(r.error){m.textContent=r.error;return}
+  b.append(HLP('Looks at the video for faces that look toward the camera. Side views and people far away can be missed, so check what it finds.'),
+    h('button',{className:'pri',textContent:'Find faces in this video',onclick:async()=>{if(!cur)return;const m=$('gmsg');F.tracks=null;F.follow=null;F.msg='';build();m.textContent='Looking for faces';const r=await api('/api/faces',{file:cur});if(r.error){m.textContent=r.error;return}
       poll(r.id,'gprog','gmsg',j=>{if(j.state==='done'){F.tracks=j.tracks;F.follow=j.follow;F.msg='Faces seen in '+j.seen+' of '+j.total+' checks.';build()}})}}),msg);
   if(F.tracks){b.append(h('b',{textContent:F.tracks.length+' face moments'}));
     F.tracks.forEach((x,i)=>{b.append(h('div',{className:'fxr'},h('span',{textContent:fmt(x.start)+' to '+fmt(x.end),style:'flex:1'}),h('button',{textContent:'Look',onclick:()=>{const v=$('vid');v.currentTime=Math.max(0,x.start);v.play();setTimeout(()=>v.pause(),Math.min(6,x.end-x.start)*1000)}}),h('button',{textContent:'X',onclick:()=>{F.tracks.splice(i,1);build()}})))});

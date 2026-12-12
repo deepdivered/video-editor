@@ -74,13 +74,18 @@ def tpath(name):
 
 
 def probe(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate:format=duration",
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate:format=duration",
                         "-of", "json", path], capture_output=True, text=True, check=True)
     d = json.loads(r.stdout)
     w = h = 0; audio = False; fps = 30.0
     for s in d.get("streams", []):
         if s.get("codec_type") == "video" and not w:
             w, h = s.get("width", 0), s.get("height", 0)
+            try:
+                rot = [x.get("rotation") for x in s.get("side_data_list", []) if x.get("rotation") is not None]
+                rot = int(float(rot[0] if rot else (s.get("tags") or {}).get("rotate", 0)))
+                if abs(rot) % 180 == 90: w, h = h, w
+            except Exception: pass
             try:
                 n, m = s.get("avg_frame_rate", "30/1").split("/"); fps = float(n) / float(m) if float(m) else 30.0
             except Exception: fps = 30.0
@@ -91,6 +96,100 @@ def probe(path):
 
 def set_job(jid, **kw):
     JOBS[jid].update(kw)
+
+
+def run_subfetch(jid, p, query):
+    import urllib.request, urllib.parse, base64, zipfile, io
+    H = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) video-cockpit", "Accept-Language": "en"}
+    BR = r"[\[\(][^\]\)]{2,60}[\]\)]"
+    def get(u, raw=False, ref=None):
+        h = dict(H)
+        if ref: h["Referer"] = ref
+        d = urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=25).read()
+        return d if raw else d.decode("utf-8", "replace")
+    try:
+        q = str(query or "").strip()
+        if not q: raise ValueError("type a movie title or its IMDb number first")
+        if re.fullmatch(r"tt\d{6,9}", q): imdb, title = q, q
+        else:
+            set_job(jid, msg="Looking up the title")
+            j = json.loads(get("https://v2.sg.media-imdb.com/suggestion/t/" + urllib.parse.quote(q.lower()) + ".json"))
+            hit = next((d for d in j.get("d", []) if str(d.get("id", "")).startswith("tt")), None)
+            if not hit: raise ValueError("could not find that title; try its IMDb number (starts with tt)")
+            imdb, title = hit["id"], "%s (%s)" % (hit.get("l"), hit.get("y"))
+        set_job(jid, msg="Finding English subtitles for " + title, progress=0.1)
+        page = get("https://yts-subs.com/movie-imdb/" + imdb)
+        links = []
+        for r in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+            m = re.search(r'href="(/subtitles/[^"]+)"', r)
+            if m and "English" in r and m.group(1) not in links: links.append(m.group(1))
+        if not links: raise ValueError("no English subtitles listed for " + title)
+        best = None; tried = 0; withcc = 0
+        for i, l in enumerate(links[:12]):
+            set_job(jid, msg="Checking subtitle %d of %d for sound descriptions" % (i + 1, min(12, len(links))), progress=0.1 + 0.8 * i / 12)
+            try:
+                sp = get("https://yts-subs.com" + l)
+                u = base64.b64decode(re.search(r'data-link="([^"]+)"', sp).group(1)).decode()
+                z = zipfile.ZipFile(io.BytesIO(get(u, True, "https://yts-subs.com/")))
+                nm = next(x for x in z.namelist() if x.lower().endswith(".srt"))
+                raw = z.read(nm)
+                try: txt = raw.decode("utf-8")
+                except UnicodeDecodeError: txt = raw.decode("latin-1")
+                subs = fx.parse_subs(txt); tried += 1
+                if not subs: continue
+                sc = sum(1 for c in subs if re.search(BR, c["text"]))
+                if sc > 0: withcc += 1
+                if best is None or sc > best[0]: best = (sc, txt, nm, len(subs))
+            except Exception:
+                continue
+        if not best: raise ValueError("could not download any subtitle file right now")
+        out = os.path.join(os.path.dirname(p), os.path.splitext(os.path.basename(p))[0] + ".en.hi.srt")
+        if best[0] > 0: open(out, "w", encoding="utf-8").write(best[1])
+        msg = ("Searched %d files for %s: %d have sound descriptions (cc). Saved the best, with %d sound notes. Pick it under Next to the video." % (tried, title, withcc, best[0])) if best[0] > 0 else ("Checked %d files for %s but none have sound descriptions (no hearing-impaired version on this site)." % (tried, title))
+        set_job(jid, state="done", progress=1, msg=msg, described=best[0])
+    except Exception as e:
+        set_job(jid, state="error", progress=1, msg=str(e), error=str(e))
+
+
+def run_align(jid, p, txt):
+    import numpy as np
+    from faster_whisper import WhisperModel
+    try:
+        subs = fx.parse_subs(txt)
+        if not subs: raise ValueError("no subtitle lines found")
+        norm = lambda s: set(w for w in re.sub(r"[^a-z' ]", " ", re.sub(r"[\[\(][^\]\)]*[\]\)]", " ", s.lower())).split() if len(w) > 2)
+        cues = [(c["start"], norm(c["text"])) for c in subs]; cues = [c for c in cues if len(c[1]) >= 3]
+        dur = probe(p)[0]; W = 150.0
+        starts = [0.0] if dur < 900 else [dur * 0.2, dur * 0.5, dur * 0.8]
+        set_job(jid, msg="Loading the listening model", progress=0.05)
+        m = WhisperModel("base", device="cpu", compute_type="int8", download_root="/models")
+        pts = []
+        for wi, ss in enumerate(starts):
+            set_job(jid, msg="Listening to sample %d of %d" % (wi + 1, len(starts)), progress=0.1 + 0.8 * wi / len(starts))
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(ss), "-t", str(W), "-i", p, "-f", "f32le", "-ac", "1", "-ar", "16000", "-"], capture_output=True, check=True).stdout
+            segs, _ = m.transcribe(np.frombuffer(raw, dtype=np.float32), vad_filter=True)
+            offs = []
+            for sg in segs:
+                ws = norm(sg.text)
+                if len(ws) < 3: continue
+                best = None
+                for cs, cw in cues:
+                    j = len(ws & cw) / len(ws | cw)
+                    if j >= 0.6 and (best is None or j > best[0]): best = (j, cs)
+                if best: offs.append((ss + sg.start) - best[1])
+            if len(offs) >= 3:
+                offs.sort(); med = offs[len(offs) // 2]
+                good = [o for o in offs if abs(o - med) < 2.5]
+                if len(good) >= 3: pts.append((ss + W / 2, sum(good) / len(good), len(good)))
+        if not pts: raise ValueError("could not match this subtitle to the movie's speech (wrong movie or version?)")
+        a, b = pts[0][1], 0.0
+        if len(pts) > 1:
+            (t0, o0, _), (t1, o1, _) = pts[0], pts[-1]
+            b = (o1 - o0) / (t1 - t0); a = o0 - b * t0
+        set_job(jid, state="done", progress=1, shift=round(a, 2), drift=b, matched=sum(x[2] for x in pts), samples=len(pts),
+                msg="Lined up using %d sample(s): shift %+.1f s%s." % (len(pts), a, (", drift %+.1f s per hour" % (b * 3600)) if len(pts) > 1 else ""))
+    except Exception as e:
+        set_job(jid, state="error", progress=1, msg=str(e), error=str(e))
 
 
 # ---------- transcription ----------
@@ -107,7 +206,7 @@ def transcribe(jid, name, model):
         set_job(jid, msg="Loading the " + model + " model (first time downloads it)")
         m = WhisperModel(model, device="cpu", compute_type="int8", download_root="/models")
         set_job(jid, msg="Listening")
-        segs, info = m.transcribe(audio, vad_filter=True, word_timestamps=True)
+        segs, info = m.transcribe(audio, vad_filter=True, word_timestamps=True, initial_prompt="Um, uh, so, like, you know, uhm, er, ah, hmm.")
         lines, cur = [], []
 
         def flush():
@@ -163,13 +262,14 @@ def render(jid, name, lines, opt):
             src = facex.blurred_source(src, name, dur, W, H, F, fbo, WORK, lambda u: set_job(jid, msg="Blurring faces", progress=min(0.99, u)))
         kept = sorted([l for l in lines if l.get("keep", True) and str(l.get("text", "")).strip()],
                       key=lambda l: l["start"])
-        if not kept:
+        if not kept and lines:
             raise ValueError("every line is switched off, nothing to keep")
         ranges = []
         for l in kept:
             a, b = max(0, l["start"] - 0.05), min(dur, l["end"] + 0.12)
             if ranges and a - ranges[-1][1] < 0.3: ranges[-1][1] = max(ranges[-1][1], b)
             else: ranges.append([a, b])
+        if not lines: ranges = [[0, dur]]
         spots = [s for s in (opt.get("spots") or []) if isinstance(s, dict)]
         cuts = [(fx.fnum(s.get("start")), fx.fnum(s.get("end"))) for s in spots if s.get("action") == "cut"]
         if cuts: ranges = fx.subtract_ranges(ranges, cuts)
@@ -563,12 +663,12 @@ def build_timeline(jid, clips, name, xf):
 
 
 # ---------- skin-tone scan ----------
-def run_scan(jid, path, step, faces):
+def run_scan(jid, path, step, faces, ss=0.0, to=0.0, mode="normal"):
     try:
         d = probe(path)[0]
         step = max(0.5, min(5.0, step))
-        sm = fx.skin_scan(path, step, lambda p: set_job(jid, progress=p), faces, d)
-        set_job(jid, state="done", progress=1, step=step, samples=[[round(t, 1), round(r, 3)] for t, r in sm], msg=f"Scan finished: {len(sm)} frames checked.")
+        pr = probe(path); sm = fx.skin_scan2(path, step, lambda p: set_job(jid, progress=p), d, pr[1], pr[2], ss, to, mode)
+        set_job(jid, state="done", progress=1, step=step, samples=sm, msg=f"Scan finished: {len(sm)} frames checked.")
     except Exception as e:
         set_job(jid, state="failed", msg=str(e)[-300:])
 
@@ -696,6 +796,17 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/frame":
                 n = vname(q.get("file", [""])[0]); d = fx.frame_jpg(os.path.join(IN, n), float(q.get("t", ["0"])[0]), int(q.get("w", ["900"])[0]))
                 return self.raw(d, "image/jpeg")
+            if u.path == "/api/boxview":
+                import bodybox
+                n = vname(q.get("file", [""])[0]); d = fx.frame_jpg(os.path.join(IN, n), float(q.get("t", ["0"])[0]), int(q.get("w", ["700"])[0]))
+                cv2, np = fx._cv(); im = cv2.imdecode(np.frombuffer(d, np.uint8), 1)
+                ok, jb = cv2.imencode(".jpg", bodybox.draw(im, bodybox.find(im)), [cv2.IMWRITE_JPEG_QUALITY, 85])
+                return self.raw(jb.tobytes(), "image/jpeg")
+            if u.path == "/api/boxtrack":
+                import bodybox
+                n = vname(q.get("file", [""])[0]); pth = os.path.join(IN, n); pr = probe(pth)
+                res = bodybox.track(pth, float(q.get("start", ["0"])[0]), float(q.get("end", ["10"])[0]), pr[1], pr[2], float(q.get("step", ["1"])[0]))
+                return self.raw(json.dumps(res).encode(), "application/json")
             if u.path == "/":
                 d = open(os.path.join(HERE, "cockpit.html"), "rb").read()
                 self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -775,6 +886,17 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, facex.handle(u.path, a, probe, IN, WORK))
             if u.path in ("/api/bsearch", "/api/bget", "/api/bstat"):
                 return self.send(200, broll.handle(u.path, a, KINDS["broll"]))
+            if u.path == "/api/delete_in":
+                done = []
+                for n in (a.get("names") or [])[:50]:
+                    b = os.path.basename(str(n)); p = os.path.join(KINDS["in"], b)
+                    if b.lower().endswith(VEXT) and os.path.isfile(p):
+                        os.remove(p); done.append(b)
+                        try:
+                            t = tpath(b)
+                            if os.path.isfile(t): os.remove(t)
+                        except Exception: pass
+                return self.send(200, {"ok": True, "deleted": done})
             if u.path == "/api/thumb_request":
                 rid = time.strftime("%Y%m%d-%H%M%S")
                 r = {"id": rid, "status": "waiting", "video": vname(a.get("file")), "text": str(a.get("text", ""))[:300],
@@ -843,6 +965,66 @@ class H(BaseHTTPRequestHandler):
                 lines = fx.lines_from_subs(subs, dur)
                 json.dump({"file": n, "duration": dur, "lines": lines}, open(tpath(n), "w"))
                 return self.send(200, {"file": n, "duration": dur, "lines": lines})
+            if u.path == "/api/sound_notes":
+                p = os.path.join(IN, n); kind = a.get("kind")
+                if kind == "embedded": txt = fx.extract_sub(p, a.get("index", 0))
+                elif kind == "sidecar":
+                    nm = os.path.basename(str(a.get("name") or ""))
+                    if nm not in fx.sidecars(p): raise ValueError("that subtitle file is not next to the video")
+                    txt = open(os.path.join(IN, nm), encoding="utf-8", errors="replace").read()
+                else: txt = str(a.get("text") or "")[:3000000]
+                subs = fx.parse_subs(txt)
+                if not subs: raise ValueError("no subtitle lines found in that text")
+                kw = [x.strip().lower() for x in str(a.get("words") or "").split(",") if x.strip()]
+                try: shift = float(a.get("shift") or 0)
+                except ValueError: shift = 0.0
+                try: drift = float(a.get("drift") or 0)
+                except ValueError: drift = 0.0
+                BR = r"[\[\(][^\]\)]{2,60}[\]\)]"
+                hits = []
+                for c in subs:
+                    for m in re.findall(BR, c["text"]):
+                        if any(k in m.lower() for k in kw):
+                            hits.append({"start": max(0.0, c["start"] * (1 + drift) + shift), "end": max(0.0, c["end"] * (1 + drift) + shift), "note": re.sub(r"\\h", "", m).strip("[]() ")}); break
+                hits.sort(key=lambda x: x["start"]); scenes = []
+                for h_ in hits:
+                    if scenes and h_["start"] - scenes[-1]["end"] <= 3:
+                        scenes[-1]["end"] = max(scenes[-1]["end"], h_["end"])
+                        if h_["note"] not in scenes[-1]["notes"] and len(scenes[-1]["notes"]) < 3: scenes[-1]["notes"].append(h_["note"])
+                    else: scenes.append({"start": h_["start"], "end": h_["end"], "notes": [h_["note"]]})
+                brk = sum(1 for c in subs if re.search(BR, c["text"]))
+                return self.send(200, {"scenes": [{"start": round(x["start"], 1), "end": round(x["end"], 1), "note": ", ".join(x["notes"])} for x in scenes], "cues": len(subs), "described": brk})
+            if u.path == "/api/sub_fetch":
+                jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0.02, "msg": "Starting"}
+                threading.Thread(target=run_subfetch, args=(jid, os.path.join(IN, n), a.get("query")), daemon=True).start()
+                return self.send(202, {"id": jid})
+            if u.path == "/api/align_subs":
+                p = os.path.join(IN, n); kind = a.get("kind")
+                if kind == "embedded": txt = fx.extract_sub(p, a.get("index", 0))
+                elif kind == "sidecar":
+                    nm = os.path.basename(str(a.get("name") or ""))
+                    if nm not in fx.sidecars(p): raise ValueError("that subtitle file is not next to the video")
+                    txt = open(os.path.join(IN, nm), encoding="utf-8", errors="replace").read()
+                else: txt = str(a.get("text") or "")[:3000000]
+                jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0.02, "msg": "Starting"}
+                threading.Thread(target=run_align, args=(jid, p, txt), daemon=True).start()
+                return self.send(202, {"id": jid})
+            if u.path == "/api/sub_lines":
+                p = os.path.join(IN, n); kind = a.get("kind")
+                if kind == "embedded": txt = fx.extract_sub(p, a.get("index", 0))
+                elif kind == "sidecar":
+                    nm = os.path.basename(str(a.get("name") or ""))
+                    if nm not in fx.sidecars(p): raise ValueError("that subtitle file is not next to the video")
+                    txt = open(os.path.join(IN, nm), encoding="utf-8", errors="replace").read()
+                else: txt = str(a.get("text") or "")[:3000000]
+                subs = fx.parse_subs(txt)
+                if not subs: raise ValueError("no subtitle lines found in that text")
+                try: shift = float(a.get("shift") or 0); drift = float(a.get("drift") or 0)
+                except ValueError: shift = drift = 0.0
+                qs = [x for x in re.split(r"\s+", str(a.get("q") or "").lower().strip()) if x]
+                out = [{"start": round(max(0.0, c["start"] * (1 + drift) + shift), 1), "end": round(max(0.0, c["end"] * (1 + drift) + shift), 1), "text": re.sub(r"\\h", "", c["text"])[:160]}
+                       for c in subs if all(w in c["text"].lower() for w in qs)]
+                return self.send(200, {"lines": out[:300], "total": len(out)})
             if u.path == "/api/faces":
                 jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0, "msg": "Looking for faces"}
                 threading.Thread(target=run_faces, args=(jid, os.path.join(IN, n)), daemon=True).start()
@@ -851,9 +1033,20 @@ class H(BaseHTTPRequestHandler):
                 jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0.1, "msg": "auto-editor is listening"}
                 threading.Thread(target=run_silence, args=(jid, os.path.join(IN, n), a), daemon=True).start()
                 return self.send(202, {"id": jid})
+            if u.path == "/api/scene_box":
+                pth = os.path.join(IN, n); pr = probe(pth)
+                res = fx.scene_box(pth, fx.fnum(a.get("start")), fx.fnum(a.get("end")), pr[1], pr[2])
+                try:
+                    import bodybox
+                    bb = bodybox.scene(pth, fx.fnum(a.get("start")), fx.fnum(a.get("end")), pr[1], pr[2])
+                    if bb: res["box"] = bb[0]; res["boxes"] = bb
+                    else: res["box"] = None; res["boxes"] = []
+                except Exception as e:
+                    res["boxerr"] = str(e)[:100]
+                return self.send(200, res)
             if u.path == "/api/scan":
                 jid = uuid.uuid4().hex[:8]; JOBS[jid] = {"state": "running", "progress": 0, "msg": "Scanning"}
-                threading.Thread(target=run_scan, args=(jid, os.path.join(IN, n), fx.fnum(a.get("step"), 1.0), bool(a.get("faces", True))), daemon=True).start()
+                threading.Thread(target=run_scan, args=(jid, os.path.join(IN, n), fx.fnum(a.get("step"), 1.0), bool(a.get("faces", True)), fx.fnum(a.get("ss")), fx.fnum(a.get("to")), str(a.get("mode") or "normal")), daemon=True).start()
                 return self.send(202, {"id": jid})
             if u.path == "/api/green_preview":
                 d, w, h, au, fp = probe(os.path.join(IN, n)); w -= w % 2; h -= h % 2

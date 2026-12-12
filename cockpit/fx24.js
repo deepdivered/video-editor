@@ -6,7 +6,7 @@ const css=el('style');css.textContent=`.fx24go{position:fixed;right:10px;z-index
 #go{display:none!important}
 .fx24go[data-off]{background:#3a4560;color:#aab}
 @media(max-width:899px){.fx24go{bottom:128px}}@media(min-width:900px){.fx24go{bottom:78px}}`;document.head.append(css);
-const b=el('button',null,'▶ Go');b.className='fx24go';b.style.display='none';document.body.append(b);
+const b=el('button',null,'Go');b.className='fx24go';b.style.display='none';document.body.append(b);
 const toast=el('div','position:fixed;right:10px;z-index:9996;background:#e8b04a;color:#000;padding:8px 12px;border-radius:8px;font-size:13px;display:none;max-width:70vw');
 document.body.append(toast);
 function say(t){toast.textContent=t;toast.style.bottom=(innerWidth<900?'184px':'134px');toast.style.display='block';setTimeout(()=>{toast.style.display='none'},4500)}
@@ -14,7 +14,7 @@ b.onclick=()=>{if(g.disabled){const m=$('gmsg');say(m&&m.textContent&&/\w/.test(
  g.click();say('Started. Watch progress on the Video tab, or here on the button.')};
 function sync(){const on=nav&&nav.querySelector('button.on'),video=!nav||on===nav.children[0],st=F.studio&&F.studio.S.style.display==='block';
  b.style.display=st?'none':'block';const m=$('gmsg'),run=g.disabled&&g.textContent.trim()!=='Go'&&m&&/\w/.test(m.textContent||'');
- b.textContent=run?('⏳ '+m.textContent.trim().slice(0,28)):'▶ Go';if(g.disabled&&!run)b.setAttribute('data-off','1');else b.removeAttribute('data-off')}
+ b.textContent=run?('⏳ '+m.textContent.trim().slice(0,28)):'Go';if(g.disabled&&!run)b.setAttribute('data-off','1');else b.removeAttribute('data-off')}
 setInterval(sync,600);sync();
 })();
 

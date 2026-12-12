@@ -1,4 +1,4 @@
-/* Video Cockpit: audio dip options */
+/* Hal Video: audio dip options */
 (function(){
 const I=window.FXI;if(!I)return;
 const {h,S,rng,persist,root,stageBox}=I;
@@ -10,7 +10,7 @@ function build(){d.querySelectorAll('.fxbody').forEach(e=>e.remove());const b=h(
  const P=E().dip=E().dip||{ratio:12,attack:30,release:600,threshold:0.02};
  const sel=(t,k,opts)=>{const s=h('select');opts.forEach(([v,n])=>s.append(h('option',{value:v,textContent:n})));s.value=String(P[k]);if(s.value!==String(P[k]))s.value=opts[2>opts.length-1?0:(k==='ratio'?2:1)][0];s.onchange=()=>{P[k]=Number(s.value);persist()};return h('label',{className:'fxr'},h('span',{textContent:t}),s)};
  const sl=(t,k,mn,mx,st)=>{const o={v:P[k]};const r=rng(t,P,k,mn,mx,st,P[k]);return r};
- b.append(h('div',{className:'mut',textContent:'Controls how background music and the video sound lower themselves while someone talks or a voice-over plays. Applies to every track, the Background music box, and voice-overs that have Dip turned on. Turn Dip on or off for each one in its own folder.'}),
+ b.append(HLP('Controls how background music and the video sound lower themselves while someone talks or a voice-over plays. Applies to every track, the Background music box, and voice-overs that have Dip turned on. Turn Dip on or off for each one in its own folder.'),
   sel('How much it dips','ratio',STR),sel('What counts as talking','threshold',SEN),
   rng('How fast it dips (milliseconds, lower is faster)',P,'attack',5,500,5,30),rng('How long before it comes back (milliseconds)',P,'release',100,3000,50,600),
   h('button',{textContent:'Back to the usual settings',onclick:()=>{delete E().dip;persist();build()}}));d.append(b)}
