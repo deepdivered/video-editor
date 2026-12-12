@@ -1,0 +1,9 @@
+.env
+models/
+work/
+*.mp4
+*.mkv
+*.wav
+bak-*
+*.bak*
+__pycache__/
