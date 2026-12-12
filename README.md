@@ -15,7 +15,9 @@ Ed's home video editor, running as the `video-editor` Docker container on hal900
 - `n8n/`: the webhook workflow.
 - `handoff.md`: full state, test list and undo commands.
 
-Not in this repo on purpose: `notify.json` (email password), `subs.json`, whisper and voice models, backups (`bak-before-fx*`).
+Live location of the work folder is `/srv/mergerfs/storage/storage/videos/library/editor/work` (see `docker/compose.yml`).
+
+Not in this repo on purpose: `pylibs_tts/` (a `pip install --target` folder for the Kokoro voice-over: kokoro-onnx, onnxruntime, numpy, soundfile, phonemizer; `fx.py` adds it to the path), one-off edit working folders (`en/`, `ext/`, `ext2/`, `tools/`, `finds/`), the icon PNG files on the server are newer than the ones here, `hal-video-icon.png`, `notify.json` (email password), `subs.json`, whisper and voice models, backups (`bak-before-fx*`).
 
 To restore on the server, copy `cockpit/` into the work folder and run `sudo docker restart video-editor`.
 
