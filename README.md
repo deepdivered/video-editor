@@ -29,3 +29,9 @@ sudo docker exec n8n n8n import:workflow --input=/tmp/wf.json
 sudo docker exec n8n n8n publish:workflow --id=videojob1
 sudo docker restart n8n
 ```
+
+## Installing this for someone else (own accounts, own names)
+Built for one owner's server. The repo holds no secrets. For a new owner:
+- Replace the original owner's hostnames and LAN address (`docker/compose.yml`, `cockpit/`) with your own server name and your own Tailscale machine name (create your own Tailscale account and auth key; type the key on the server only).
+- **No paid accounts are required** for the editor itself (FFmpeg, Blender, Whisper and Kokoro run locally). Optional: a Tailscale account if you want the Cockpit page reachable from your phone, and your own n8n instance for the webhook workflow.
+- Use the ops connector (`hal9000-ops-connector`, see its `INSTALL_WITH_CLAUDE.md`) if you want Claude to install and run it with phone approval.
