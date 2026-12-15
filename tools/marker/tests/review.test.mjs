@@ -255,8 +255,26 @@ test('viewWindow keeps the playhead in view and pages forward/back', () => {
 });
 
 test('timeline zoom steps', () => {
-  assert.deepEqual(RV.SPANS, [0, 1800, 600, 120, 30, 10]);
-  assert.equal(RV.spanLabel(0), 'Full'); assert.equal(RV.spanLabel(600), '10 min'); assert.equal(RV.spanLabel(30), '30 s');
+  assert.deepEqual(RV.SPANS, [0, 3600, 1800, 600, 300, 120, 60, 30, 10, 5]);
+  assert.equal(RV.spanLabel(0), 'Full'); assert.equal(RV.spanLabel(3600), '1 h'); assert.equal(RV.spanLabel(600), '10 min'); assert.equal(RV.spanLabel(30), '30 s');
+});
+
+test('centerWindow zooms around the playhead, kept inside the clip', () => {
+  assert.equal(RV.centerWindow(1000, 100, 500), 450);
+  assert.equal(RV.centerWindow(1000, 100, 20), 0);
+  assert.equal(RV.centerWindow(1000, 100, 990), 900);
+  assert.equal(RV.centerWindow(1000, 0, 500), 0);
+});
+
+test('rulerTicks gives 3 to 8 evenly spaced labels on round times', () => {
+  const a = RV.rulerTicks(0, 600);           // 10 min view
+  assert.ok(a.length >= 3 && a.length <= 8, a.length);
+  assert.deepEqual(a.slice(0, 3), [0, 120, 240]);
+  const b = RV.rulerTicks(2863.4, 10);       // 10 s view
+  assert.ok(b.every(t => t >= 2863.4 && t <= 2873.4));
+  assert.equal(b[0], 2864);
+  assert.ok(b.length >= 3 && b.length <= 8, b.length);
+  assert.deepEqual(RV.rulerTicks(0, 0), []);
 });
 
 test('clockOffset maps preview clips to the v10 movie clock', () => {

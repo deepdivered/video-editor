@@ -113,8 +113,23 @@ var RV = (function () {
     return null;
   }
   // timeline zoom: seconds shown (0 = whole clip)
-  var SPANS = [0, 1800, 600, 120, 30, 10];
-  function spanLabel(s) { return !s ? 'Full' : s >= 60 ? (s / 60) + ' min' : s + ' s'; }
+  var SPANS = [0, 3600, 1800, 600, 300, 120, 60, 30, 10, 5];
+  function spanLabel(s) { return !s ? 'Full' : s >= 3600 ? (s / 3600) + ' h' : s >= 60 ? (s / 60) + ' min' : s + ' s'; }
+  // window start for a zoom centred on the playhead
+  function centerWindow(dur, span, t) {
+    if (!(span > 0) || !(dur > span)) return 0;
+    return Math.round(Math.min(dur - span, Math.max(0, t - span / 2)) * 1000) / 1000;
+  }
+  // ruler labels: round times, at most 7 steps across the view
+  var TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  function rulerTicks(w0, span) {
+    if (!(span > 0)) return [];
+    var st = TICK_STEPS[TICK_STEPS.length - 1];
+    for (var i = 0; i < TICK_STEPS.length; i++) if (span / TICK_STEPS[i] <= 7) { st = TICK_STEPS[i]; break; }
+    var out = [];
+    for (var t = Math.ceil(w0 / st - 1e-9) * st; t <= w0 + span + 1e-9; t += st) out.push(t + 0);
+    return out;
+  }
   // start of the visible window: keep w0 while t is in view, else page so t sits at 10%
   function viewWindow(dur, span, t, w0) {
     if (!(span > 0) || !(dur > span)) return 0;
@@ -132,7 +147,7 @@ var RV = (function () {
   }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

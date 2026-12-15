@@ -315,54 +315,61 @@ var RVUI = (function () {
   }
 
   // Timeline strip under the seek bar: one block per mark; tap = pause + go to its start (B: select it).
+  function tickLabel(t) { return fmtc(t).replace(/\.00$/, ''); }
   function drawStrip() {
     var S = document.getElementById('strip');
     if (!S) return;
     S.textContent = '';
     var dur = v.duration;
     if (!(dur > 0)) return;
-    var V = window.TVIEW || {}, span = V.span > 0 ? V.span : dur, w0 = V.span > 0 ? V.w0 : 0;
+    var V = window.TVIEW || {}, span = V.span > 0 ? V.span : dur, w0 = V.span > 0 ? V.w0 || 0 : 0;
+    var off = typeof clkOff === 'function' ? clkOff() : 0;
+    window.RV.rulerTicks(w0 + off, span).forEach(function (tc) {
+      var t = tc - off, k = el('div', 'rv-tk', tickLabel(t));
+      k.style.left = ((t - w0) / span * 100) + '%';
+      S.appendChild(k);
+    });
     var ms = marks.slice();
     window.RV.blocks(ms, span, w0).forEach(function (b, i) {
       var l = Math.max(0, b.left), rr = Math.min(100, b.left + b.width);
-      if (rr < 0 || l > 100 || b.left + b.width < 0) return;
+      if (rr < 0 || l > 100) return;
       var m = ms[i], d = el('div', 'rv-blk' + (b.dim ? ' dim' : ''));
       d.style.left = l + '%';
       d.style.width = Math.max(0, rr - l) + '%';
       d.style.background = b.color;
       d.title = (TAGS[m.mode] || m.mode) + ' ' + fmtc(m.start) + (m.end !== m.start ? ' - ' + fmtc(m.end) : '');
-      d.onclick = function (e) {
-        e.stopPropagation();
-        v.pause();
-        v.currentTime = m.start;
-        if (m.mode === 'B' && marks.indexOf(m) >= 0) {
-          if (!cur) setMode('B');
-          var ids = (m.pts || []).filter(function (q) { return q.w; }).map(function (q) { return q.id || 0; });
-          if (ids.length) sel = {m: m, id: Math.min.apply(null, ids)};
-        }
-        draw();
-      };
+      d.onpointerdown = function (e) { e.stopPropagation(); };
+      d.onclick = function (e) { e.stopPropagation(); if (window.pickMark) window.pickMark(m); };
       S.appendChild(d);
     });
     S.appendChild(el('div', 'rv-ph'));
     stripHead(v.currentTime);
   }
-  // playhead line on the strip
+  // playhead line on the strip (hidden when out of view)
   function stripHead(t) {
     var S = document.getElementById('strip'), h = S && S.querySelector('.rv-ph'), V = window.TVIEW || {};
     if (!h || !(V.span > 0)) return;
-    var x = (t - V.w0) / V.span * 100;
-    h.style.left = Math.max(0, Math.min(100, x)) + '%';
+    var x = (t - (V.w0 || 0)) / V.span * 100;
+    h.style.display = x < 0 || x > 100 ? 'none' : '';
+    h.style.left = x + '%';
   }
-  // tap an empty part of the strip: jump there
-  function stripTap(e) {
+  // press or drag on an empty part of the strip: move the playhead there
+  var scrub = false;
+  function stripAt(e) {
     var S = document.getElementById('strip'), V = window.TVIEW || {};
-    if (e.target !== S && !(e.target.classList && e.target.classList.contains('rv-ph'))) return;
     if (!(V.span > 0)) return;
-    var r = S.getBoundingClientRect();
-    v.currentTime = Math.max(0, V.w0 + V.span * (e.clientX - r.left) / r.width);
+    var r = S.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    v.pause();
+    v.currentTime = (V.w0 || 0) + V.span * f;
     draw();
   }
+  function stripDown(e) {
+    scrub = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    stripAt(e);
+  }
+  function stripMove(e) { if (scrub) stripAt(e); }
+  function stripUp() { scrub = false; }
 
   function init() {
     op = cutOpacity(lsGet('mk_cutop'));
@@ -380,7 +387,8 @@ var RVUI = (function () {
     v.addEventListener('play', function () { if (!raf) raf = requestAnimationFrame(loop); });
     v.addEventListener('seeking', draw);
     v.addEventListener('seeked', function () { skipping = false; clearTimeout(skipT); draw(); });
-    var stp = document.getElementById('strip'); if (stp) stp.addEventListener('click', stripTap);
+    var stp = document.getElementById('strip');
+    if (stp) { stp.addEventListener('pointerdown', stripDown); stp.addEventListener('pointermove', stripMove); ['pointerup', 'pointercancel'].forEach(function (ev) { stp.addEventListener(ev, stripUp); }); }
     v.addEventListener('durationchange', drawStrip);
     v.addEventListener('loadedmetadata', drawStrip);
     // the page re-sizes the canvas 200 ms after a full-screen change; also do it on the next frame so the overlay covers the new size at once
