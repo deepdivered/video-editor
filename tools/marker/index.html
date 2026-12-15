@@ -32,7 +32,7 @@ function say(t){$('msg').textContent=t;clearTimeout(msgT);msgT=setTimeout(()=>$(
 function clkOff(){return RV.clockOffset(file)}
 function fmtc(t){return fmt(t+clkOff())}
 function fmt(t){t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(2)}
-async function fillList(){const L=await (await fetch('/api/list')).json();$('sel').innerHTML=L.map(x=>`<option value="${RV.esc(x.id)}">${RV.esc(x.name)} (${RV.esc(x.mb)} MB)</option>`).join('')}
+async function fillList(){const L=await (await fetch('/api/list')).json();$('sel').innerHTML=L.map(x=>`<option value="${RV.esc(x.id)}">${RV.esc(x.name)}${x.root==='proj'?(x.state?' · '+RV.esc(x.state):''):' ('+RV.esc(x.mb)+' MB)'}</option>`).join('')}
 let LOADED=null;function pick(){file=$('sel').value;marks=[];LOADED=null;cur=null;sel=null;navM=null;selDot=null;HIST.reset('[]');if(window.RVUI)RVUI.loading(true);v.src='/v/'+file;load()}
 async function openId(id){try{await fillList()}catch(e){}$('sel').value=id;if($('sel').value!==id){say('Job queued, but it is not in the list yet');return}lastOK=true;pick()}
 async function init(){await fillList();$('sel').onchange=pick;
@@ -42,7 +42,7 @@ async function init(){await fillList();$('sel').onchange=pick;
  v.addEventListener('loadedmetadata',()=>{if(T)v.currentTime=+T;lastOK=true},{once:true});setTimeout(()=>{lastOK=true},5000);try{history.replaceState(null,'',location.pathname)}catch(e){}
  setInterval(saveLast,1500);addEventListener('pagehide',saveLast);document.addEventListener('visibilitychange',saveLast);v.addEventListener('seeked',saveLast)}
 let lastOK=false;function saveLast(){try{if(lastOK&&file&&isFinite(v.currentTime))localStorage.setItem('mk_last',JSON.stringify({file,t:+v.currentTime.toFixed(3)}))}catch(e){}}
-async function load(){const lf=file;let r;try{const x=await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')));if(!x.ok)throw 0;r=await x.json()}catch(e){if(file===lf){if(window.RVUI)RVUI.loading(false);say('Could not load the marks for this clip: nothing will be saved. Reload to try again.')}return}if(file!==lf)return;LOADED=lf;window.PROJ=file.startsWith('proj/')?{file,rev:r.rev,words:r.words,guide_items:r.guide_items,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];AUTOF=!!r.auto_loaded;LEGACY=!r.v&&!r.auto_loaded&&(r.marks||[]).length>0;cur=null;navM=null;TW0=0;lastVT=null;window.TVIEW={};HIST.reset(JSON.stringify(marks));selDot=null;
+async function load(){const lf=file;let r;try{const x=await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')));if(!x.ok)throw 0;r=await x.json()}catch(e){if(file===lf){if(window.RVUI)RVUI.loading(false);say('Could not load the marks for this clip: nothing will be saved. Reload to try again.')}return}if(file!==lf)return;LOADED=lf;window.PROJ=file.startsWith('proj/')?{file,rev:typeof r.rev==='number'?r.rev:0,words:r.words,guide_items:r.guide_items,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];sel=null;AUTOF=!!r.auto_loaded;LEGACY=!r.v&&!r.auto_loaded&&(r.marks||[]).length>0;cur=null;navM=null;TW0=0;lastVT=null;window.TVIEW={};HIST.reset(JSON.stringify(marks));selDot=null;
 
  if(window.RVUI)RVUI.loading(false);render();autoOpen(lf)}
 let AUTOF=false,LEGACY=false;async function autoOpen(lf){if(lf.startsWith('proj/')||AUTOF)return;let A=[];try{A=(await(await fetch('/api/auto?file='+encodeURIComponent(lf))).json()).marks||[]}catch(e){return}if(file!==lf)return;const R=RV.autoFirstOpen(marks,A,AUTOF,LEGACY);if(R.done&&!AUTOF){AUTOF=true;marks=R.marks;save();render();if(R.added)say('Loaded '+R.added+' detector blurs');else if(R.skipped&&A.length)say('Detector blurs not added: this clip was marked in the old tool. Use Reset detector blurs to add them.')}}
@@ -63,7 +63,7 @@ async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u
  if(!S.pj){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:S.body});if(r.status>=400&&r.status<500){say('Save refused by the server ('+r.status+')');continue}if(!r.ok)throw 0;savedNow()}catch(e){say('Save failed, trying again');if(!saveSnap)saveSnap=S;await new Promise(z=>setTimeout(z,3000))}continue}
  if(!window.PROJ||PROJ.file!==S.file){say('Not loaded yet, not saved');continue}
  let r,j={};try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"marks":'+S.m+',"rev":'+JSON.stringify(PROJ.rev)+'}'});j=await r.json().catch(()=>({}))}catch(e){say('Save failed');continue}
- if(r.status==409){saveSnap=null;if(file===S.file){await load();saveSnap=null;say('Changed elsewhere, reloaded')}continue}
+ if(r.status==409){saveSnap=null;if(file===S.file){const keep=cur;await load();saveSnap=null;if(keep){cur=keep;draw();say('Changed elsewhere, reloaded. Your recording is kept: press End to save it.')}else say('Changed elsewhere, reloaded')}continue}
  if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file)PROJ.rev=j.rev;savedNow()}}
 function setMode(m){mode=m;for(const k of 'CPBDSN')if($('m'+k))$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m}
 function start(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t>sel.m.end){say('Start must be before the end');return}sel.m.start=t;marks.sort((a,b)=>a.start-b.start);save();say('Start moved to '+fmtc(t));render();return}

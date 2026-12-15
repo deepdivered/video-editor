@@ -66,7 +66,7 @@
 - Test: `tools/marker/tests/test_projects.py`
 
 **Interfaces:**
-- Produces: `projects.job_update(root, slug, state=None, step=None, log=None, needs=None)`. It runs under the project lock, appends log lines (keeping the last 200), sets fields, and **does not change rev**. `projects.merge_claude_marks(root, slug, new_marks)` runs under the lock: it replaces all `by:"claude"` marks whose `status` is `open`, keeps every `by:"ed"` mark and every claude mark Ed touched (`status` ok/done or note edited), and bumps rev once.
+- Produces: `projects.job_update(root, slug, state=None, step=None, log=None, needs=None)`. It runs under the project lock, appends log lines (keeping the last 200), sets fields, and **does not change rev**. `projects.merge_claude_marks(root, slug, new_marks)` runs under the lock: it replaces all `by:"claude"` marks whose `status` is `open`, keeps every `by:"ed"` mark and every claude mark Ed touched (`touched: true`, set by the mark tool when Ed adds or edits a note or pins on a Claude mark, or `status` ok/done), and bumps rev once.
 - `set_job_state` now calls `job_update` (no rev bump). The Plan 1 notes-job guard: `_job_post` refuses a new request while `job.state` is running (409 "a job is running").
 
 - [ ] **Step 1: Write the failing tests:**

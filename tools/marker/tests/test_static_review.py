@@ -15,7 +15,7 @@ class StaticReview(unittest.TestCase):
             code, hd, body = req(self.base + '/' + name)
             self.assertEqual(code, 200, name)
             self.assertEqual(hd['Content-Type'], ct, name)
-            self.assertEqual(body, open(os.path.join(MARKER, name), 'rb').read(), name)
+            with open(os.path.join(MARKER, name), 'rb') as f: self.assertEqual(body, f.read(), name)
 
     def test_index_loads_review_files(self):
         html = req(self.base + '/')[2].decode()

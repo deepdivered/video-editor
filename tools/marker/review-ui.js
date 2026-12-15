@@ -12,7 +12,8 @@ var RVUI = (function () {
     var noteMode = mode === 'S' || mode === 'N';
     if (note || noteMode) {
       if (note) m.note = note; else delete m.note;
-      m.by = 'ed';
+      // a Claude mark stays Claude's (its reason still shows); touched tells the job Ed has weighed in
+      if (m.by === 'claude') m.touched = true; else m.by = 'ed';
       m.status = 'open';
     } else {
       delete m.note;
@@ -191,7 +192,7 @@ var RVUI = (function () {
     if (!m) return close();
     if (marks.indexOf(m) < 0) { close(); say('That mark is gone, note not saved'); return; }
     applyNote(m, box.querySelector('textarea').value, chip, m.mode);
-    if (m.pins && m.pins.length && !m.status) { m.by = 'ed'; m.status = 'open'; }
+    if (m.pins && m.pins.length && !m.status) { if (m.by !== 'claude') m.by = 'ed'; m.status = 'open'; }
     close();
     save(); render(); say(m.note ? 'Note saved' : 'Saved');
   }
@@ -238,6 +239,7 @@ var RVUI = (function () {
   function cutLabel(ms, t) {
     var c = cutOf(ms, t);
     if (!c) return null;
+    if (c.end - c.start < 1) return 'CUT 0:00.' + Math.max(0, Math.round((c.end - c.start) * 10));
     var s = Math.round(c.end - c.start), mm = Math.floor(s / 60), ss = s - mm * 60;
     return 'CUT ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
   }
@@ -271,7 +273,15 @@ var RVUI = (function () {
   var op = 0.85, skip = false, muting = false, prevMuted = false, lastCut = false, lastLabel = '', skipping = false, skipT = null, raf = 0;
   function lead() { return 0.15 * Math.max(1, v.playbackRate || 1); }
   // While playing, also darken a moment before a cut starts so its first frames never show raw.
-  function cutNow(t) { return cutOf(marks, t) || (!v.paused && !v.seeking ? cutOf(marks, t + lead()) : null); }
+  // Pure: a cut still being recorded (Start pressed, no End yet) darkens from its start to the playhead.
+  function recCut(c, t) {
+    if (!c || c.mode !== 'C' || !isFinite(c.start) || !(t >= c.start)) return null;
+    return {mode: 'C', start: c.start, end: t, rec: true};
+  }
+  function cutNow(t) {
+    var r = recCut(typeof cur !== 'undefined' ? cur : null, t);
+    return cutOf(marks, t) || r || (!v.paused && !v.seeking ? cutOf(marks, t + lead()) : null);
+  }
 
   // Called first in draw(), before shapes and dots. Darkens the whole picture, mutes, and skips (if on).
   function drawOverlay(ctx, cv, t) {
@@ -291,7 +301,7 @@ var RVUI = (function () {
     else if (!dark && muting) { v.muted = prevMuted; muting = false; }
     lastCut = dark;
     if (!dark) return;
-    if (c) lastLabel = cutLabel([c], c.start);
+    if (c) lastLabel = c.rec ? 'CUT (recording)' : cutLabel([c], c.start);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = 'rgba(0,0,0,' + overlayAlpha({loading: loadingMarks, inCut: true, op: op}) + ')';
@@ -459,9 +469,15 @@ var RVUI = (function () {
       drawJob();
     }).catch(function () { jobErr('Could not load the movie list'); });
   }
+  // Pure: the music folder to use, and the saved one if it no longer exists (shown to Ed, never swapped silently).
+  function pickFolder(saved, list) {
+    list = list || [];
+    if (!list.length || list.indexOf(saved) >= 0) return {folder: saved, missing: null};
+    return {folder: list[0], missing: saved};
+  }
   function fixFolder() {
-    var F = (J.data && J.data.music_folders) || [];
-    if (F.length && F.indexOf(J.prof.music.folder) < 0) J.prof.music.folder = F[0];
+    var r = pickFolder(J.prof.music.folder, J.data && J.data.music_folders);
+    J.prof.music.folder = r.folder; J.missing = r.missing;
   }
   function closeJob() {
     if (J.box) J.box.hidden = true;
@@ -567,6 +583,7 @@ var RVUI = (function () {
       s.onchange = function () { P.music.folder = s.value; };
       fl.appendChild(el('span', null, 'Folder')); fl.appendChild(s);
       ms.appendChild(fl);
+      if (J.missing && P.music.folder !== J.missing) ms.appendChild(el('div', 'rvj-warn', 'Your saved folder "' + J.missing + '" is gone, so this uses "' + P.music.folder + '". Pick one and Save as default to keep it.'));
     }
     var bb = el('div', 'rvj-row');
     var rs = el('button', null, "Reset to Ed's rule");
@@ -686,11 +703,19 @@ var RVUI = (function () {
 
   // Words found: word (count) rows that open to times; tap time = play 3 s from t-1; Mute/Unmute = M mark on or off.
   var wOpen = {}, wStop = null;
+  // Plays a found word for 3 s. Ed seeking elsewhere or pausing cancels the stop, so it never pauses later playback.
+  var wAt = null, wHooked = false;
   function playAt(t) {
     clearTimeout(wStop);
-    v.currentTime = Math.max(0, t - 1);
+    if (!wHooked) {
+      wHooked = true;
+      v.addEventListener('seeking', function () { if (wAt != null && Math.abs(v.currentTime - wAt) > 0.05) { clearTimeout(wStop); wAt = null; } });
+      v.addEventListener('pause', function () { clearTimeout(wStop); wAt = null; });
+    }
+    wAt = Math.max(0, t - 1);
+    v.currentTime = wAt;
     var p = v.play(); if (p && p.catch) p.catch(function () {});
-    wStop = setTimeout(function () { if (!v.paused) v.pause(); }, 3000);
+    wStop = setTimeout(function () { wAt = null; if (!v.paused) v.pause(); }, 3000);
   }
   function renderWords() {
     var b = $id('words');
@@ -734,7 +759,7 @@ var RVUI = (function () {
     setInterval(poll, 10000);
   }
 
-  return {TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
+  return {pickFolder:pickFolder, recCut:recCut, TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
     cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, stripHead:stripHead, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;

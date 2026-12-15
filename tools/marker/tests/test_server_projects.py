@@ -1,5 +1,5 @@
 import os, json, tempfile, unittest
-from helpers import start, req
+from helpers import start, req, rj, wj, wb
 
 class ProjectRoutes(unittest.TestCase):
     def setUp(self):
@@ -37,6 +37,12 @@ class ProjectRoutes(unittest.TestCase):
         self.assertEqual(d['file'], 'proj/' + self.slug)
         for k in ('marks', 'rev', 'words', 'guide_items', 'job', 'music_tools'): self.assertIn(k, d)
         self.assertEqual(d['rev'], 0)
+
+    def test_project_without_rev_reads_0_and_saves(self):
+        f = os.path.join(self.PROJ, self.slug, 'project.json')
+        d = rj(f); del d['rev']; wj(f, d)
+        self.assertEqual(json.loads(req(self.marks_url())[2])['rev'], 0)
+        self.assertEqual(req(self.marks_url(), {'marks': [], 'rev': 0})[0], 200)
 
     def test_marks_post_project_bumps_rev(self):
         m = [{'mode': 'C', 'start': 1, 'end': 2, 'pts': []}]

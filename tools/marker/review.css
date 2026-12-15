@@ -81,3 +81,4 @@ body.rvj-on{overflow:hidden}
 #blp .blx-s input[type=range]{flex:1}
 #blp .blx-s span{flex:0 0 34px;text-align:right;color:#9aa3af}
 #blp .blx-s[hidden]{display:none}
+.rvj-warn{color:#ffb347;font-size:13px;margin:4px 0}

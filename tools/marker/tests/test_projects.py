@@ -1,4 +1,5 @@
 import os, json, tempfile, unittest
+from unittest import mock
 import helpers  # sets sys.path
 import projects as P
 
@@ -6,6 +7,21 @@ class T(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.root = self.tmp.name
     def tearDown(self): self.tmp.cleanup()
+
+    def test_atomic_write_failure_keeps_old_file_and_no_temp(self):
+        f = os.path.join(self.root, 'x.json')
+        P._atomic_write(f, {'a': 1})
+        with mock.patch('json.dump', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                P._atomic_write(f, {'a': 2})
+        with open(f) as fh: self.assertEqual(json.load(fh), {'a': 1})
+        self.assertEqual(os.listdir(self.root), ['x.json'])
+
+    def test_new_project_removes_folder_if_first_write_fails(self):
+        with mock.patch.object(P, '_write', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                P.new_project(self.root, 'Movie.mp4', {})
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'movie')))
 
     def test_slugify_brackets(self):
         self.assertEqual(P.slugify('Halloween (2007) [Bluray-1080p]'), 'halloween-2007-bluray-1080p')

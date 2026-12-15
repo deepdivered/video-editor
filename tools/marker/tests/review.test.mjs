@@ -59,17 +59,17 @@ test('wordsToggle removal tolerance 0.05 and ignores other modes', () => {
   const marks = [{mode:'M', start:10.02, end:10.5}, {mode:'C', start:10, end:10.5}];
   const out = RV.wordsToggle(marks, {t:10, end:10.52, word:'x', muted:true});
   assert.deepEqual(out, [{mode:'C', start:10, end:10.5}]);
-  // no M mark within 0.05 s: the word is not muted (stored flag ignored), so the toggle adds one
-  const far = RV.wordsToggle(marks, {t:10.2, end:10.5, word:'x', muted:true});
+  // no M mark covers it: the word is not muted (stored flag ignored), so the toggle adds one
+  const far = RV.wordsToggle(marks, {t:10.6, end:10.9, word:'x', muted:true});
   assert.equal(far.length, 3);
   assert.equal(far[2].mode, 'M');
-  assert.equal(far[2].start, 10.2);
+  assert.equal(far[2].start, 10.6);
 });
 
-test('isMuted: from M marks within 0.05 s, stored flag ignored', () => {
+test('isMuted: from M marks covering the word (0.05 s slack), stored flag ignored', () => {
   const marks = [{mode:'M', start:10.02, end:10.5}, {mode:'C', start:20, end:20.5}];
   assert.equal(RV.isMuted(marks, {t:10, end:10.52, muted:false}), true);
-  assert.equal(RV.isMuted(marks, {t:10.2, end:10.5, muted:true}), false);
+  assert.equal(RV.isMuted(marks, {t:10.6, end:10.9, muted:true}), false);
   assert.equal(RV.isMuted(marks, {t:20, end:20.5, muted:true}), false);
   assert.equal(RV.isMuted([], {t:1, end:2, muted:true}), false);
   assert.equal(RV.isMuted(null, {t:1, end:2}), false);
@@ -381,4 +381,33 @@ test('autoFirstOpen leaves an old-tool clip alone', () => {
   assert.equal(R.added, 0); assert.equal(R.done, true); assert.equal(R.skipped, true);
   assert.equal(R.marks.length, 1);
   assert.equal(RV.autoFirstOpen([], det, false, false).added, 1);
+});
+
+test('statusLabel is safe on a missing mark or missing status', () => {
+  assert.equal(RV.statusLabel(null), '');
+  assert.equal(RV.statusLabel({}), '');
+  assert.equal(RV.statusLabel({status:'done'}), 'done ✓ ');
+});
+
+test('a word counts as muted when an M mark covers it, margins included', () => {
+  const w = {word:'fuck', t:10.0, end:10.3};
+  assert.equal(RV.isMuted([{mode:'M', start:9.92, end:10.42}], w), true);       // job margins (0.08 / 0.12)
+  assert.equal(RV.isMuted([{mode:'M', start:9.5, end:11}], w), true);           // a longer hand-made mute
+  assert.equal(RV.isMuted([{mode:'M', start:10.1, end:10.3}], w), false);       // misses the start of the word
+  assert.equal(RV.isMuted([{mode:'C', start:9, end:11}], w), false);
+});
+
+test('un-muting a word removes only one mute, the tightest one covering it', () => {
+  const w = {word:'fuck', t:10.0, end:10.3};
+  const near = {mode:'M', start:10.32, end:10.6, note:'next word'};
+  const tight = {mode:'M', start:9.95, end:10.35}, wide = {mode:'M', start:9, end:12};
+  const out = RV.wordsToggle([wide, tight, near], w);
+  assert.deepEqual(out, [wide, near]);
+});
+
+test('blocks: zero or unknown duration gives safe positions', () => {
+  const [b] = RV.blocks([{mode:'C', start:10, end:20}], 0);
+  assert.equal(b.left, 0); assert.equal(b.width, 0.4);
+  const [c] = RV.blocks([{mode:'N', start:5, end:5}], 100);
+  assert.equal(c.width, 0.4);
 });

@@ -1,4 +1,4 @@
-import os, sys, json, threading, importlib, urllib.request, urllib.error
+import json, os, sys, threading, importlib, urllib.request, urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
@@ -32,3 +32,13 @@ def req(url, data=None, headers=None, method=None):
             return f.status, dict(f.headers), f.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
+
+
+def rj(path):
+    with open(path) as f: return json.load(f)
+
+def wj(path, obj):
+    with open(path, 'w') as f: json.dump(obj, f)
+
+def wb(path, data=b'x'):
+    with open(path, 'wb') as f: f.write(data)

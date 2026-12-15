@@ -10,6 +10,8 @@ VID=os.environ.get('MARK_VIDEOS','/srv/mergerfs/storage/storage/videos')
 ROOTS={'out':VID+'/out','prev':W+'/zz_music/previews','in':VID+'/in'}
 LIB=os.environ.get('MARK_LIBRARY','/srv/mergerfs/storage/storage/videos/library')
 MARKS=W+'/marks'; PROJ=W+'/projects'; HERE=os.path.dirname(os.path.abspath(__file__))
+def readb(path):
+    with open(path,'rb') as f: return f.read()
 def real_in(path,*bases):
     r=os.path.realpath(path)
     return any(r.startswith(os.path.realpath(b)+os.sep) for b in bases)
@@ -83,22 +85,22 @@ class H(BaseHTTPRequestHandler):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query); p=urllib.parse.unquote(u.path)
         if p in('/manifest.json','/sw.js','/icon-192.png','/icon-512.png','/review.js','/review-ui.js','/blurlook.js','/review.css'):
             ct={'json':'application/manifest+json','js':'application/javascript','png':'image/png','css':'text/css'}[p.rsplit('.',1)[1]]
-            return self.send(200,open(HERE+p,'rb').read(),ct)
-        if p=='/': return self.send(200,open(HERE+'/index.html','rb').read(),'text/html; charset=utf-8')
+            return self.send(200,readb(HERE+p),ct)
+        if p=='/': return self.send(200,readb(HERE+'/index.html'),'text/html; charset=utf-8')
         if p=='/api/style':
             f=MARKS+'/blur_style.json'
-            return self.send(200,open(f,'rb').read() if os.path.exists(f) else b'{}')
+            return self.send(200,readb(f) if os.path.exists(f) else b'{}')
         if p=='/api/auto':
             n=q.get('file',[''])[0]; k='K4' if 'K4' in n else 'K3' if 'K3' in n else ''
             f=MARKS+'/auto_'+k+'.json'
-            return self.send(200,open(f,'rb').read() if k and os.path.exists(f) else b'{"marks":[]}')
+            return self.send(200,readb(f) if k and os.path.exists(f) else b'{"marks":[]}')
         if p=='/api/hit':
             try: t=float(q.get('t',['0'])[0])
             except ValueError: return self.send(400,b'{"error":"bad t"}')
             if not math.isfinite(t): return self.send(400,b'{"error":"bad t"}')
             best=None
             try:
-                D=json.load(open(W+'/tools/nudescan/k4_low.json'))
+                D=json.loads(readb(W+'/tools/nudescan/k4_low.json'))
                 for h in D['hits']:
                     if best is None or abs(h['t']-t)<abs(best['t']-t): best=h
             except Exception: pass
@@ -124,6 +126,7 @@ class H(BaseHTTPRequestHandler):
             try: P=projects.load(PROJ,slug)
             except (ValueError,OSError): return self.send(404,b'no')
             o={k:P.get(k) for k in ('marks','rev','words','guide_items','job','music_tools')}; o['file']='proj/'+slug
+            if type(o['rev']) is not int: o['rev']=0
             return self.send(200,json.dumps(o).encode())
         if p=='/api/marks':
             f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'

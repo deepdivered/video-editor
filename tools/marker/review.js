@@ -22,9 +22,10 @@ var RV = (function () {
     return (marks || []).some(function (m) { return m.mode === 'C' && m.start <= t && t <= m.end; });
   }
 
-  // The M marks are the truth: a word is muted when an M mark matches its t/end within 0.05 s (word.muted is ignored).
+  // The M marks are the truth (word.muted is ignored).
+  // A word is muted when an M mark covers it (0.05 s slack each side), so job margins and longer hand-made mutes count.
   function mutes(m, word) {
-    return m.mode === 'M' && Math.abs(m.start - word.t) <= 0.05 && Math.abs(m.end - word.end) <= 0.05;
+    return m.mode === 'M' && m.start <= word.t + 0.05 && m.end >= word.end - 0.05;
   }
   function isMuted(marks, word) {
     return (marks || []).some(function (m) { return mutes(m, word); });
@@ -33,13 +34,17 @@ var RV = (function () {
   function wordsToggle(marks, word) {
     var out = (marks || []).slice();
     if (isMuted(out, word)) {
-      return out.filter(function (m) { return !mutes(m, word); });
+      // remove only the tightest mute covering this word, so mutes of nearby words stay
+      var best = null;
+      out.forEach(function (m) { if (mutes(m, word) && (!best || m.end - m.start < best.end - best.start)) best = m; });
+      return out.filter(function (m) { return m !== best; });
     }
     out.push({mode:'M', start:word.t, end:word.end, note:word.word, by:'ed', status:'open'});
     return out;
   }
 
   function statusLabel(m) {
+    if (!m) return '';
     if (m.status === 'open') return 'open';
     if (m.status === 'done') return 'done ✓ ' + (m.reply || '');
     if (m.status === 'ok') return 'OK';

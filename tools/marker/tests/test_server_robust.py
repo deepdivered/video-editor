@@ -1,5 +1,5 @@
 import os, json, shutil, socket, tempfile, unittest
-from helpers import start, req
+from helpers import start, req, rj, wj, wb
 
 
 class Robust(unittest.TestCase):
@@ -28,7 +28,7 @@ class Robust(unittest.TestCase):
         ino = os.stat(f).st_ino
         req(self.base + '/api/marks?file=prev_a.mp4', {'marks': [2]})
         self.assertNotEqual(os.stat(f).st_ino, ino)
-        self.assertEqual(json.load(open(f)), {'marks': [2]})
+        self.assertEqual(rj(f), {'marks': [2]})
         self.assertEqual([n for n in os.listdir(os.path.dirname(f)) if n.endswith('.tmp')], [])
 
     def test_marks_bad_json_400_and_file_kept(self):
@@ -39,9 +39,9 @@ class Robust(unittest.TestCase):
     # M11: one bad project or a missing folder does not break the list
     def test_list_survives_bad_project_and_missing_root(self):
         d = os.path.join(self.W, 'projects', 'bad'); os.makedirs(d)
-        json.dump({'title': 5, 'job': None}, open(os.path.join(d, 'project.json'), 'w'))
+        wj(os.path.join(d, 'project.json'), {'title': 5, 'job': None})
         shutil.rmtree(os.path.join(self.W, 'zz_music', 'previews'))
-        open(os.path.join(self.root, 'videos', 'out', 'a.mp4'), 'wb').write(b'x')
+        wb(os.path.join(self.root, 'videos', 'out', 'a.mp4'), b'x')
         s, _, b = req(self.base + '/api/list')
         self.assertEqual(s, 200)
         ids = [x['id'] for x in json.loads(b)]

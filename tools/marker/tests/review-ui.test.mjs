@@ -139,3 +139,36 @@ test('groupWords: ties by word, empty input', () => {
   assert.deepEqual(RVUI.groupWords([]), []);
   assert.deepEqual(RVUI.groupWords(null), []);
 });
+
+test('a note on a Claude mark keeps it Claude\'s (reason shown) and marks it touched', () => {
+  const m = {mode:'C', start:1, end:4, by:'claude', reason:'nudity 0:01', status:'open'};
+  RVUI.applyNote(m, 'end later', null, 'C');
+  assert.equal(m.by, 'claude'); assert.equal(m.reason, 'nudity 0:01');
+  assert.equal(m.touched, true); assert.equal(m.note, 'end later'); assert.equal(m.status, 'open');
+  RVUI.applyNote(m, '', null, 'C');                       // note cleared: still Claude's, status kept
+  assert.equal(m.by, 'claude'); assert.equal(m.status, 'open'); assert.equal(m.note, undefined);
+});
+
+test('a note on Ed\'s own unlabelled mark makes it Ed\'s', () => {
+  const m = {mode:'C', start:1, end:4};
+  RVUI.applyNote(m, 'check', null, 'C');
+  assert.equal(m.by, 'ed'); assert.equal(m.touched, undefined);
+});
+
+test('cutLabel shows tenths for a cut under a second', () => {
+  assert.equal(RVUI.cutLabel([{mode:'C', start:10, end:10.4}], 10.1), 'CUT 0:00.4');
+  assert.equal(RVUI.cutLabel([{mode:'C', start:10, end:11.4}], 10.1), 'CUT 0:01');
+});
+
+test('recCut: a cut being recorded counts as a cut from its start to now', () => {
+  assert.deepEqual(RVUI.recCut({mode:'C', start:5, pts:[]}, 8), {mode:'C', start:5, end:8, rec:true});
+  assert.equal(RVUI.recCut({mode:'C', start:5, pts:[]}, 4), null);
+  assert.equal(RVUI.recCut({mode:'B', start:5, pts:[]}, 8), null);
+  assert.equal(RVUI.recCut(null, 8), null);
+});
+
+test('pickFolder keeps a saved folder that exists, and says when it is gone', () => {
+  assert.deepEqual(RVUI.pickFolder('music/halloween', ['music', 'music/halloween']), {folder:'music/halloween', missing:null});
+  assert.deepEqual(RVUI.pickFolder('music/old', ['music', 'music/halloween']), {folder:'music', missing:'music/old'});
+  assert.deepEqual(RVUI.pickFolder('music', []), {folder:'music', missing:null});
+});

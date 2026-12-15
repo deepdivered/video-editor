@@ -9,7 +9,9 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
     def put(self, rel, data=b'0123456789'):
-        p = os.path.join(self.root, rel); open(p, 'wb').write(data); return p
+        p = os.path.join(self.root, rel)
+        with open(p, 'wb') as f: f.write(data)
+        return p
 
     def test_list_includes_out_and_prev(self):
         self.put('videos/out/a.mp4'); self.put('work/zz_music/previews/b.mp4')
