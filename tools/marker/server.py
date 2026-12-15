@@ -1,8 +1,9 @@
 # Mark tool server: serves index.html, videos (with Range) from out/ and previews/, saves marks JSON to work/marks
 import os,json,re,urllib.parse
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
-W='/srv/mergerfs/storage/storage/videos/library/editor/work'
-ROOTS={'out':'/srv/mergerfs/storage/storage/videos/out','prev':W+'/zz_music/previews'}
+W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
+VID=os.environ.get('MARK_VIDEOS','/srv/mergerfs/storage/storage/videos')
+ROOTS={'out':VID+'/out','prev':W+'/zz_music/previews','in':VID+'/in'}
 MARKS=W+'/marks'; HERE=os.path.dirname(os.path.abspath(__file__))
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -35,6 +36,7 @@ class H(BaseHTTPRequestHandler):
         if p=='/api/list':
             L=[]
             for r,d in ROOTS.items():
+                if r=='in': continue
                 for n in sorted(os.listdir(d)):
                     if n.lower().endswith(('.mp4','.m4v')): L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
             return self.send(200,json.dumps(L).encode())
@@ -75,4 +77,10 @@ class H(BaseHTTPRequestHandler):
             f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
             open(f,'wb').write(body); return self.send(200,b'{"ok":true}')
         self.send(404,b'no')
-ThreadingHTTPServer((os.environ.get('MARK_BIND','192.168.1.111'),8797),H).serve_forever()
+def make_server(host,port):
+    return ThreadingHTTPServer((host,port),H)
+if __name__=='__main__':
+    import threading
+    port=int(os.environ.get('MARK_PORT','8797'))
+    loc=make_server('127.0.0.1',port); threading.Thread(target=loc.serve_forever,daemon=True).start()
+    make_server(os.environ.get('MARK_BIND','192.168.1.111'),port).serve_forever()
