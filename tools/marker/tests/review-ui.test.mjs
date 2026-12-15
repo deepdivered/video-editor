@@ -101,3 +101,11 @@ test('cutOpacity: default 0.85, clamps to 0..1, keeps 0', () => {
   assert.equal(RVUI.cutOpacity('7'), 1);
   assert.equal(RVUI.cutOpacity('-1'), 0);
 });
+
+test('overlayAlpha: opaque while marks load, op inside a cut, 0 otherwise', () => {
+  assert.equal(RVUI.overlayAlpha({loading:true, inCut:false, op:0.85}), 1);
+  assert.equal(RVUI.overlayAlpha({loading:true, inCut:true, op:0.3}), 1);
+  assert.equal(RVUI.overlayAlpha({loading:false, inCut:true, op:0.85}), 0.85);
+  assert.equal(RVUI.overlayAlpha({loading:false, inCut:true, op:0}), 0);
+  assert.equal(RVUI.overlayAlpha({loading:false, inCut:false, op:0.85}), 0);
+});

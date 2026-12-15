@@ -1,15 +1,15 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mark tool</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/review.css">
 <style>
 body{margin:0;background:#14161a;color:#e8eaed;font:15px system-ui,sans-serif}
-#top{display:flex;gap:8px;padding:8px;align-items:center}select,button{background:#1d2026;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:8px 10px;font:inherit}
+#top{display:flex;flex-wrap:wrap;gap:8px;padding:8px;align-items:center}select,button{background:#1d2026;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:8px 10px;font:inherit}
 button{cursor:pointer}button.on{background:#4f8cff;border-color:#4f8cff;color:#fff}
 #stage{position:relative;background:#000;width:100%;max-width:1400px;margin:auto}
 video{width:100%;display:block;background:#000}canvas{touch-action:none;position:absolute;left:0;top:0;width:100%;cursor:crosshair}
 #bar{position:absolute;left:0;right:0;bottom:0;background:#000c;padding:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 #bar button{padding:7px 9px;font-size:14px}#seek{flex:1 1 100%;height:26px}
-#ml{width:100%;max-width:1400px;margin:8px auto;padding:0 8px}.seg{display:flex;gap:8px;align-items:center;padding:5px;border-bottom:1px solid #2c313a}
+#ml{width:100%;max-width:1400px;margin:8px auto;padding:0 8px;box-sizing:border-box}.seg{display:flex;gap:8px;align-items:center;padding:5px;border-bottom:1px solid #2c313a}
 .tag{padding:2px 8px;border-radius:4px;font-weight:700;color:#000}.C{background:#ff6b6b}.P{background:#6bb6ff}.B{background:#ffd23f}.D{background:#c58bff}
-#stage:not(:fullscreen) #bar{position:static;background:#14161a;padding:8px 6px}#stage:not(:fullscreen){background:#000}video{aspect-ratio:16/9;height:auto}#top select{flex:1;min-width:0;max-width:100%}#bar button{min-height:42px}#tm{flex:1 1 100%;font-size:14px}#msg:empty{display:none}#msg{position:absolute;top:8px;left:8px;background:#000a;padding:6px 10px;border-radius:6px;pointer-events:none}
+#stage:not(:fullscreen) #bar{position:static;background:#14161a;padding:8px 6px}#stage:not(:fullscreen){background:#000}video{aspect-ratio:16/9;height:auto}#top select{flex:1 1 0;width:0;min-width:0;max-width:100%;text-overflow:ellipsis}#saved{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:#9aa3af}#labbtn{flex:0 0 auto}#bar button{min-height:42px}#tm{flex:1 1 100%;font-size:14px}#msg:empty{display:none}#msg{position:absolute;top:8px;left:8px;background:#000a;padding:6px 10px;border-radius:6px;pointer-events:none}
 #stage:fullscreen{max-width:none;display:flex;align-items:center;background:#000}
 body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}input,select,textarea{-webkit-user-select:text;user-select:text}button{touch-action:manipulation}#vp{position:relative;overflow:hidden;width:100%;touch-action:none}#zoom{position:relative;transform-origin:0 0;will-change:transform}
 @media (orientation:landscape) and (max-height:700px){#top{padding:4px 8px}#stage:not(:fullscreen){display:flex;flex-direction:row;align-items:flex-start;max-width:none;height:calc(100vh - 52px)}#stage:not(:fullscreen) #vp{flex:1 1 0;min-width:0;align-self:center}#stage:not(:fullscreen) #bar{flex:0 0 40%;max-height:calc(100vh - 52px);overflow-y:auto;box-sizing:border-box}#stage:fullscreen{flex-direction:row}#stage:fullscreen #vp{width:60%}#stage:fullscreen #bar{position:static;width:40%;max-height:100vh;overflow-y:auto;background:#14161a;box-sizing:border-box}}
@@ -33,16 +33,16 @@ function clkOff(){return /K4/.test(file)?2769.29:/K3/.test(file)?3542.31:0}
 function fmtc(t){return fmt(t+clkOff())}
 function fmt(t){t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(2)}
 async function init(){const L=await (await fetch('/api/list')).json();$('sel').innerHTML=L.map(x=>`<option value="${x.id}">${x.name} (${x.mb} MB)</option>`).join('');
- const pick=()=>{file=$('sel').value;v.src='/v/'+file;load()};$('sel').onchange=pick;
+ const pick=()=>{file=$('sel').value;marks=[];if(window.RVUI)RVUI.loading(true);v.src='/v/'+file;load()};$('sel').onchange=pick;
  const U=new URLSearchParams(location.search);let LS=null;try{LS=JSON.parse(localStorage.getItem('mk_last')||'null')}catch(e){}
  const q=U.get('f')||(LS&&LS.file);if(q)$('sel').value=q;if(LS&&$('sel').value!=LS.file)LS=null;pick();
  const T=U.get('t')||(LS&&LS.file==$('sel').value?LS.t:null);
  v.addEventListener('loadedmetadata',()=>{if(T)v.currentTime=+T;lastOK=true},{once:true});setTimeout(()=>{lastOK=true},5000);try{history.replaceState(null,'',location.pathname)}catch(e){}
  setInterval(saveLast,1500);addEventListener('pagehide',saveLast);document.addEventListener('visibilitychange',saveLast);v.addEventListener('seeked',saveLast)}
 let lastOK=false;function saveLast(){try{if(lastOK&&file&&isFinite(v.currentTime))localStorage.setItem('mk_last',JSON.stringify({file,t:+v.currentTime.toFixed(3)}))}catch(e){}}
-async function load(){const r=await (await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')))).json();window.PROJ=file.startsWith('proj/')?{file,rev:r.rev,words:r.words,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];cur=null;try{const K=JSON.parse(sessionStorage.getItem('mk_keep')||'null');if(K&&K.file===file){sessionStorage.removeItem('mk_keep');if(K.cur)cur=K.cur;if(K.sel){const m=K.sel.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==K.sel.start);if(m)sel={m,id:K.sel.id}}}}catch(e){}
+async function load(){const lf=file,r=await (await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')))).json();if(file!==lf)return;window.PROJ=file.startsWith('proj/')?{file,rev:r.rev,words:r.words,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];cur=null;try{const K=JSON.parse(sessionStorage.getItem('mk_keep')||'null');if(K&&K.file===file){sessionStorage.removeItem('mk_keep');if(K.cur)cur=K.cur;if(K.sel){const m=K.sel.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==K.sel.start);if(m)sel={m,id:K.sel.id}}}}catch(e){}
  try{const O=JSON.parse(sessionStorage.getItem('mk_lab_out')||'null');if(O&&O.file===file){sessionStorage.removeItem('mk_lab_out');const m=O.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==O.start);if(m){m.pts=(m.pts||[]).filter(r=>!(r.w&&(r.id||0)==O.id)).concat(O.pts);m.pts.sort((a,b)=>a.t-b.t);m.shape=O.shape||m.shape;if(m!==cur)save()}}}catch(e){}
- render()}
+ if(window.RVUI)RVUI.loading(false);render()}
 let saving=null,saveSnap=null;const savedNow=()=>$('saved').textContent='saved '+new Date().toLocaleTimeString();
 function save(){saveSnap=file.startsWith('proj/')?{file,pj:1,m:JSON.stringify(marks)}:{file,body:JSON.stringify({file,marks})};if(!saving)saving=saveLoop().finally(()=>{saving=null});return saving}
 async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u='/api/marks?file='+encodeURIComponent(S.file.replace('/','_'));

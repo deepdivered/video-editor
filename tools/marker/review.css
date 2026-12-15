@@ -16,4 +16,4 @@
 /* Timeline strip under the seek bar, Skip cuts, Settings */
 #strip{flex:1 1 100%;position:relative;height:24px;background:#0b0c0f;border:1px solid #2c313a;border-radius:4px;overflow:hidden;box-sizing:border-box}
 .rv-blk{position:absolute;top:2px;bottom:2px;min-width:5px;border-radius:2px;cursor:pointer;opacity:.9}.rv-blk.dim{opacity:.35}
-.rvs-row{display:flex;align-items:center;gap:10px}.rvs-row input{flex:1;min-height:36px}
+.rvs-row{display:flex;align-items:center;gap:10px}.rvs-row input{flex:1;min-width:0;min-height:36px}

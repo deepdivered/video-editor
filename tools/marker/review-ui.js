@@ -48,7 +48,8 @@ var RVUI = (function () {
     return box;
   }
   function open(m) {
-    var b = panel(), mode = m.mode;
+    var b = panel(), mode = m.mode, sp = document.getElementById('setp');
+    if (sp) sp.hidden = true;
     pm = m; chip = null;
     var h = b.querySelector('.rvp-h');
     h.textContent = '';
@@ -139,6 +140,15 @@ var RVUI = (function () {
     return Math.min(1, Math.max(0, n));
   }
 
+  // Pure: overlay alpha. While a clip's marks are still loading the picture is fully covered (cuts unknown yet).
+  function overlayAlpha(o) {
+    if (o.loading) return 1;
+    return o.inCut ? o.op : 0;
+  }
+  var loadingMarks = false;
+  // index.html: loading(true) in pick() when v.src changes, loading(false) in load() once marks arrived.
+  function loading(b) { loadingMarks = !!b; }
+
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, x) { try { localStorage.setItem(k, x); } catch (e) {} }
   var op = 0.85, skip = false, muting = false, prevMuted = false, lastCut = false, lastLabel = '', skipping = false, skipT = null, raf = 0;
@@ -149,7 +159,7 @@ var RVUI = (function () {
   // Called first in draw(), before shapes and dots. Darkens the whole picture, mutes, and skips (if on).
   function drawOverlay(ctx, cv, t) {
     var c = cutNow(t);
-    if (c && skip && !v.paused && !skipping && cutOf(marks, t)) {
+    if (c && skip && !loadingMarks && !v.paused && !skipping && cutOf(marks, t)) {
       var to = skipTarget(marks, t);
       if (to != null && v.duration) to = Math.min(to, v.duration);
       if (to != null && to > t) {
@@ -159,7 +169,7 @@ var RVUI = (function () {
       }
     }
     // Keep it dark while a seek away from a cut (or a skip) has not shown its new frame yet.
-    var dark = !!c || skipping || (v.seeking && lastCut);
+    var dark = !!c || skipping || (v.seeking && lastCut) || loadingMarks;
     if (dark && !muting) { prevMuted = v.muted; v.muted = true; muting = true; }
     else if (!dark && muting) { v.muted = prevMuted; muting = false; }
     lastCut = dark;
@@ -167,8 +177,9 @@ var RVUI = (function () {
     if (c) lastLabel = cutLabel([c], c.start);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = 'rgba(0,0,0,' + op + ')';
+    ctx.fillStyle = 'rgba(0,0,0,' + overlayAlpha({loading: loadingMarks, inCut: true, op: op}) + ')';
     ctx.fillRect(0, 0, cv.width, cv.height);
+    if (loadingMarks) { ctx.restore(); return; }
     // label at the visible top-left, same size at any zoom (#zoom is scaled by Z and moved by PX/PY)
     var z = typeof Z === 'number' && Z > 0 ? Z : 1, x0 = typeof PX === 'number' ? -PX / z : 0, y0 = typeof PY === 'number' ? -PY / z : 0;
     ctx.font = 'bold ' + (20 / z) + 'px sans-serif';
@@ -182,7 +193,7 @@ var RVUI = (function () {
   function loop() {
     raf = 0;
     if (v.paused) return;
-    if (!!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
+    if (loadingMarks || !!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
     raf = requestAnimationFrame(loop);
   }
 
@@ -223,7 +234,7 @@ var RVUI = (function () {
     var showOp = function () { if (r) r.value = op; if (rv) rv.textContent = Math.round(op * 100) + '%'; };
     showSkip(); showOp();
     if (sb) sb.onclick = function () { skip = !skip; lsSet('mk_skipc', skip ? '1' : '0'); showSkip(); say('Skip cuts ' + (skip ? 'on' : 'off')); draw(); };
-    if (gb && sp) gb.onclick = function () { sp.hidden = !sp.hidden; };
+    if (gb && sp) gb.onclick = function () { if (sp.hidden) close(); sp.hidden = !sp.hidden; };
     if (sx && sp) sx.onclick = function () { sp.hidden = true; };
     if (sp) sp.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') sp.hidden = true; });
     if (r) r.oninput = function () { op = cutOpacity(r.value); lsSet('mk_cutop', String(op)); showOp(); draw(); };
@@ -237,7 +248,7 @@ var RVUI = (function () {
   }
 
   return {TAGS:TAGS, applyNote:applyNote, afterEnd:afterEnd, noteHere:noteHere, open:open, close:close, decorate:decorate,
-    cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, drawOverlay:drawOverlay, drawStrip:drawStrip, init:init};
+    cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;
 if (typeof module !== 'undefined') module.exports = RVUI;
