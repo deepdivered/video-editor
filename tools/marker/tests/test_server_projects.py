@@ -45,6 +45,19 @@ class ProjectRoutes(unittest.TestCase):
         d = json.loads(req(self.marks_url())[2])
         self.assertEqual(d['marks'], m); self.assertEqual(d['rev'], 1)
 
+    def test_marks_post_project_without_rev_400(self):
+        for body in ({'marks': [{'mode': 'C'}]}, {'marks': [], 'rev': None}):
+            s, _, b = req(self.marks_url(), body)
+            self.assertEqual(s, 400); self.assertEqual(json.loads(b), {'error': 'rev required'})
+        d = json.loads(req(self.marks_url())[2])
+        self.assertEqual((d['marks'], d['rev']), ([], 0))
+
+    def test_marks_post_project_bad_rev_400(self):
+        for rev in ('1', True, 1.5):
+            s, _, b = req(self.marks_url(), {'marks': [], 'rev': rev})
+            self.assertEqual(s, 400, rev)
+        self.assertEqual(json.loads(req(self.marks_url())[2])['rev'], 0)
+
     def test_marks_post_stale_rev_conflict(self):
         self.projects.update(self.PROJ, self.slug, words=['a'])
         s, _, b = req(self.marks_url(), {'marks': [], 'rev': 0})

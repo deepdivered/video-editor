@@ -108,6 +108,7 @@ class H(BaseHTTPRequestHandler):
                 D=json.loads(body); marks=D['marks']; rev=D.get('rev')
                 if not isinstance(D,dict) or not isinstance(marks,list): raise ValueError
             except (ValueError,KeyError,TypeError): return self.send(400,b'{"error":"bad body"}')
+            if type(rev) is not int: return self.send(400,b'{"error":"rev required"}')
             try: new=projects.save_marks(PROJ,q['file'][0][5:],marks,rev)
             except projects.StaleRev as e: return self.send(409,json.dumps({'error':'stale','rev':e.rev}).encode())
             except (ValueError,OSError): return self.send(404,b'no')
