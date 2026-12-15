@@ -3,7 +3,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 def tree(tmp):
-    for d in ('work/marks', 'work/zz_music/previews', 'work/projects/queue', 'videos/in', 'videos/out'):
+    for d in ('work/marks', 'work/zz_music/previews', 'work/projects/queue', 'videos/in', 'videos/out', 'library/music'):
         os.makedirs(os.path.join(tmp, d), exist_ok=True)
 
 def start(tmp):
@@ -11,6 +11,7 @@ def start(tmp):
     tree(tmp)
     os.environ['MARK_WORK'] = os.path.join(tmp, 'work')
     os.environ['MARK_VIDEOS'] = os.path.join(tmp, 'videos')
+    os.environ['MARK_LIBRARY'] = os.path.join(tmp, 'library')
     for m in ('server', 'projects'):
         if m in sys.modules:
             importlib.reload(sys.modules[m])

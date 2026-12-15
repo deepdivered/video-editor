@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
 VID=os.environ.get('MARK_VIDEOS','/srv/mergerfs/storage/storage/videos')
 ROOTS={'out':VID+'/out','prev':W+'/zz_music/previews','in':VID+'/in'}
+LIB=os.environ.get('MARK_LIBRARY','/srv/mergerfs/storage/storage/videos/library')
 MARKS=W+'/marks'; PROJ=W+'/projects'; HERE=os.path.dirname(os.path.abspath(__file__))
 def real_in(path,*bases):
     r=os.path.realpath(path)
@@ -14,6 +15,16 @@ def map_vid(p):
     if not isinstance(p,str) or not p.startswith('/videos/'): return None
     f=os.path.normpath(VID+p[len('/videos'):])
     return f if real_in(f,VID,W) else None
+def trusted(h):
+    # only the local Tailscale-serve proxy (connection arrives on 127.0.0.1) with a login header; never client-supplied forwarding headers
+    try: local=h.connection.getsockname()[0]=='127.0.0.1'
+    except Exception: return False
+    return local and bool((h.headers.get('Tailscale-User-Login') or '').strip())
+MOVIE_EXT=('.mp4','.mkv','.m4v')
+def movies():
+    d=VID+'/in'
+    try: return sorted(n for n in os.listdir(d) if n.lower().endswith(MOVIE_EXT) and os.path.isfile(os.path.join(d,n)))
+    except OSError: return []
 def proj_video(slug):
     try: P=projects.load(PROJ,slug)
     except (ValueError,OSError): return None
@@ -75,6 +86,8 @@ class H(BaseHTTPRequestHandler):
                 for n in sorted(os.listdir(d)):
                     if n.lower().endswith(('.mp4','.m4v')): L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
             return self.send(200,json.dumps(L).encode())
+        if p=='/api/filters':
+            return self.send(200,json.dumps({'profile':projects.load_profile(PROJ),'defaults':projects.defaults(),'music_folders':projects.music_folders(LIB),'movies':movies()}).encode())
         if p=='/api/project':
             try: return self.send(200,json.dumps(projects.load(PROJ,q.get('slug',[''])[0])).encode())
             except (ValueError,OSError): return self.send(404,b'no')
@@ -97,8 +110,17 @@ class H(BaseHTTPRequestHandler):
             if not d or not os.path.isfile(f): return self.send(404,b'no')
             return self.send_file(f)
         self.send(404,b'no')
+    def body_json(self):
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<=n<=262144: return None
+            return json.loads(self.rfile.read(n))
+        except (ValueError,TypeError): return None
     def do_POST(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
+        if u.path in('/api/filters','/api/job','/api/notes-job'):
+            if not trusted(self): return self.send(403,json.dumps({'error':'Use the Tailscale address to start jobs'}).encode())
+            return self.job_post(u.path,q)
         if u.path=='/api/style':
             n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
             open(MARKS+'/blur_style.json','wb').write(body); return self.send(200,b'{"ok":true}')
@@ -120,6 +142,32 @@ class H(BaseHTTPRequestHandler):
             with open(f,'wb') as fh: fh.write(body)
             return self.send(200,b'{"ok":true}')
         self.send(404,b'no')
+def _profile_ok(prof):
+    prof=projects.validate_profile(prof)
+    if prof['music']['folder'] not in projects.music_folders(LIB): raise ValueError('unknown music folder')
+    return prof
+def _job_post(self,path,q):
+    bad=lambda m: self.send(400,json.dumps({'error':m}).encode())
+    D=self.body_json()
+    if not isinstance(D,dict): return bad('bad body')
+    try:
+        if path=='/api/filters':
+            projects.save_profile(PROJ,_profile_ok(D)); return self.send(200,b'{"ok":true}')
+        if path=='/api/job':
+            m=D.get('movie')
+            if not isinstance(m,str) or m not in movies(): return bad('unknown movie')
+            prof=_profile_ok(D.get('filters'))
+            projects.save_profile(PROJ,prof)
+            slug=projects.new_project(PROJ,m,prof)['slug']
+            projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof})
+            return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
+        slug=q.get('slug',[''])[0]; projects.load(PROJ,slug)
+        projects.queue_request(PROJ,'notes',slug,{}); projects.set_job_state(PROJ,slug,'notes queued')
+        return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
+    except ValueError as e:
+        return bad(str(e)) if path!='/api/notes-job' else self.send(404,b'no')
+    except OSError: return self.send(404,b'no')
+H.job_post=_job_post
 def make_server(host,port):
     return ThreadingHTTPServer((host,port),H)
 if __name__=='__main__':

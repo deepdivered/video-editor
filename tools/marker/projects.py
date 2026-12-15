@@ -1,5 +1,9 @@
 """Project files: one work/projects/<slug>/project.json per movie."""
-import contextlib, fcntl, json, os, re, shutil, tempfile
+import contextlib, datetime, fcntl, json, os, re, shutil, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SLUG_RE = r'[a-z0-9-]{1,60}'
+DIR_MODE = 0o2775
 
 
 class StaleRev(Exception):
@@ -21,7 +25,7 @@ def title_from_file(name):
 
 
 def _path(root, slug):
-    if not re.fullmatch(r'[a-z0-9-]{1,60}', slug) or slug.startswith('-'):
+    if not isinstance(slug, str) or not re.fullmatch(SLUG_RE, slug) or slug.startswith('-'):
         raise ValueError("bad slug")
     return os.path.join(root, slug, 'project.json')
 
@@ -62,13 +66,14 @@ def load(root, slug):
 def new_project(root, movie, filters):
     title = title_from_file(movie)
     base = slugify(title)
-    os.makedirs(root, exist_ok=True)
+    _mkdir(root)
     n = 1
     while True:
         suffix = '' if n == 1 else '-%d' % n
         slug = base[:60 - len(suffix)].rstrip('-') + suffix
         try:
             os.mkdir(os.path.join(root, slug))
+            os.chmod(os.path.join(root, slug), DIR_MODE)
             break
         except FileExistsError:
             n += 1
@@ -82,6 +87,13 @@ def new_project(root, movie, filters):
         shutil.rmtree(os.path.join(root, slug), ignore_errors=True)
         raise
     return proj
+
+
+def _mkdir(path):
+    """Create path if missing, always mode 2775 (umask-proof) when we create it."""
+    if not os.path.isdir(path):
+        os.makedirs(path, exist_ok=True)
+        os.chmod(path, DIR_MODE)
 
 
 def list_projects(root):
@@ -117,3 +129,140 @@ def save_marks(root, slug, marks, rev):
         if rev is not None and rev != stored:
             raise StaleRev(stored)
         return _update(root, slug, {'marks': marks})['rev']
+
+
+def set_job_state(root, slug, state):
+    """Set project.job.state under the project lock, keeping the rest of job; bumps rev."""
+    with _lock(root, slug):
+        job = dict(load(root, slug).get('job') or {})
+        job['state'] = state
+        return _update(root, slug, {'job': job})
+
+
+# ---- filter profile ----
+
+def defaults():
+    with open(os.path.join(HERE, 'filters.json')) as f:
+        return json.load(f)
+
+
+_WORD_RE = r"[a-z][a-z' -]{0,38}[a-z]|[a-z]"
+
+
+def validate_profile(prof, base=None):
+    """Return a normalised copy of prof (shape of the defaults) or raise ValueError."""
+    base = base or defaults()
+    if not isinstance(prof, dict):
+        raise ValueError('profile must be an object')
+    out = {'words': {}, 'forms_note': base['forms_note'], 'scenes': {}, 'music': {}}
+    words = prof.get('words')
+    if not isinstance(words, dict) or set(words) != set(base['words']):
+        raise ValueError('word categories must match defaults')
+    for cat, bc in base['words'].items():
+        c = words[cat]
+        if not isinstance(c, dict) or not isinstance(c.get('words'), dict):
+            raise ValueError('bad category ' + cat)
+        ws = {}
+        for w, v in c['words'].items():
+            if not isinstance(w, str) or not re.fullmatch(_WORD_RE, w.strip().lower()):
+                raise ValueError('bad word')
+            if type(v) is not bool:
+                raise ValueError('word value must be true/false')
+            ws[w.strip().lower()] = v
+        if len(ws) > 200:
+            raise ValueError('too many words')
+        out['words'][cat] = {'label': bc['label'], 'words': ws}
+    scenes = prof.get('scenes')
+    if not isinstance(scenes, dict) or set(scenes) != set(base['scenes']):
+        raise ValueError('scenes must match defaults')
+    for k, bs in base['scenes'].items():
+        v = scenes[k].get('value') if isinstance(scenes[k], dict) else None
+        if not isinstance(v, str) or v not in bs['choices']:
+            raise ValueError('bad scene value for ' + k)
+        out['scenes'][k] = {'label': bs['label'], 'choices': list(bs['choices']), 'value': v}
+    m = prof.get('music')
+    if not isinstance(m, dict) or set(m) != set(base['music']):
+        raise ValueError('music must match defaults')
+    for k in ('change_music', 'no_repeats'):
+        if type(m[k]) is not bool:
+            raise ValueError(k + ' must be true/false')
+    f = m['folder']
+    if not isinstance(f, str) or not re.fullmatch(r'music(/[A-Za-z0-9][A-Za-z0-9 ._-]{0,80})?', f) or '..' in f:
+        raise ValueError('bad music folder')
+    out['music'] = {'change_music': m['change_music'], 'no_repeats': m['no_repeats'], 'folder': f}
+    return out
+
+
+def _profile_path(root):
+    return os.path.join(root, 'filter_profile.json')
+
+
+def load_profile(root):
+    try:
+        with open(_profile_path(root)) as f:
+            return validate_profile(json.load(f))
+    except (OSError, ValueError):
+        return defaults()
+
+
+def _atomic_write(path, obj):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def save_profile(root, prof):
+    clean = validate_profile(prof)
+    _mkdir(root)
+    _atomic_write(_profile_path(root), clean)
+
+
+def music_folders(library):
+    out = ['music']
+    d = os.path.join(library, 'music')
+    try:
+        names = sorted(n for n in os.listdir(d) if not n.startswith('.') and os.path.isdir(os.path.join(d, n)))
+    except OSError:
+        names = []
+    return out + ['music/' + n for n in names]
+
+
+def queue_request(root, kind, slug, extra):
+    """Write root/queue/<UTC stamp>-<slug>-<kind>.json (mode 0664, appears complete or not at all)."""
+    if kind not in ('clean', 'notes'):
+        raise ValueError('bad kind')
+    _path(root, slug)
+    qd = os.path.join(root, 'queue')
+    _mkdir(root)
+    _mkdir(qd)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    body = dict(extra or {})
+    body.update({'kind': kind, 'slug': slug, 'made_at': now.strftime('%Y-%m-%dT%H:%M:%SZ')})
+    fd, tmp = tempfile.mkstemp(dir=qd, prefix='.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(body, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o664)
+        stamp = now.strftime('%Y%m%dT%H%M%S')
+        n = 1
+        while True:
+            name = '%s-%s-%s%s.json' % (stamp, slug, kind, '' if n == 1 else '-%d' % n)
+            path = os.path.join(qd, name)
+            try:
+                os.link(tmp, path)  # fails if it exists: never overwrite a request
+                return path
+            except FileExistsError:
+                n += 1
+    finally:
+        os.unlink(tmp)
