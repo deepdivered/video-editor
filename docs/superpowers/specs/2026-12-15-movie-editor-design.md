@@ -108,7 +108,7 @@ Off unless Ed ticks **Change music** in step 2 of Start job (or turns it on late
 2. **Find the music.** Scan the music stem (speech band filtered out, see below) for where music is playing and where it is not → a list of music blocks with start/end, plus a **level curve** for each block (loudness every fraction of a second, so every rise, fall and fade is captured).
 3. **Measure each block**: loudness, key, tempo, plus brightness/bass/energy (audio_measure.py).
 4. **Measure the music library** the same way. Results are cached, so each library track is listened to once; only new files get measured on later jobs.
-5. **Match** a library track to each block (music_match.py: key, tempo, mood/energy, length; no repeats unless Ed allows repeats). Keep the next 2 best as alternates.
+5. **Match** a library track to each block (music_match.py: key, tempo, mood/energy, length). Repeats allowed by default (`--reuse`, like the original film); a **No repeats** tick under Change music in the pre-job picker switches to one track per block. Keep the next 2 best as alternates.
 6. **Place** each chosen track only inside its original music block, trimmed to fit with short fades; no music where the film had none.
 7. **Follow the original level**: the new track's volume is shaped to the block's level curve, so it rises and falls exactly where the original did.
 8. **Mix**: dialog + effects + new music for those blocks; the rest of the film keeps its original audio.
