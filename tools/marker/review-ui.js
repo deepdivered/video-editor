@@ -310,7 +310,7 @@ var RVUI = (function () {
   function loop() {
     raf = 0;
     if (v.paused) return;
-    if (loadingMarks || !!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
+    if ((window.BLX && BLX.live()) || loadingMarks || !!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
     raf = requestAnimationFrame(loop);
   }
 

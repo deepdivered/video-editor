@@ -310,3 +310,29 @@ test('applyLabOuts puts back every blur edited in the lab (one or many)', () => 
   assert.equal(c.pts.length, 1);
   assert.equal(RV.applyLabOuts([c], null, null, 'f'), 0);
 });
+
+test('effStyle: a blur\'s own look overrides the default, key by key', () => {
+  const def = {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20, shape:'oval'};
+  assert.deepEqual(RV.effStyle(def, {mode:'B'}), {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20});
+  assert.deepEqual(RV.effStyle(def, {mode:'B', style:{cell:60, effect:'b'}}), {effect:'b', cell:60, sigma:15, darken:0, pad:0.5, feather:20});
+  assert.deepEqual(RV.effStyle({}, null), {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20});
+});
+
+test('ownLook keeps only the looks keys that differ from the default', () => {
+  const def = {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20};
+  assert.deepEqual(RV.ownLook(def, {effect:'mb', cell:60, sigma:15, darken:0.2, pad:0.5, feather:20}), {cell:60, darken:0.2});
+  assert.equal(RV.ownLook(def, {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20}), null);
+});
+
+test('fxRegion: canvas box a shape covers, rotated shapes use their bounding box, clamped to the picture', () => {
+  assert.deepEqual(RV.fxRegion({x:0.5, y:0.5, w:0.2, h:0.1}, 1000, 500), {x:400, y:225, w:200, h:50, X:500, Y:250, W:200, H:50, a:0});
+  const r = RV.fxRegion({x:0.5, y:0.5, w:0.2, h:0.1, a:Math.PI/2}, 1000, 500, 'rect');
+  assert.equal(r.w, 50); assert.equal(r.h, 200);
+  const e = RV.fxRegion({x:0.02, y:0.5, w:0.2, h:0.1}, 1000, 500);
+  assert.equal(e.x, 0); assert.equal(e.w, 120);
+});
+
+test('blurSegment plays from 1 s before to 1 s after the blur', () => {
+  assert.deepEqual(RV.blurSegment({start:10, end:12}), [9, 13]);
+  assert.deepEqual(RV.blurSegment({start:0.5, end:2}, 1), [0, 3]);
+});

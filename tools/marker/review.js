@@ -160,9 +160,38 @@ var RV = (function () {
     });
     return n;
   }
+  // ---- blur look (preview matches tools/auto_blur.py for hand-drawn shapes: no pad, sizes in 1080p pixels) ----
+  var LOOK_KEYS = ['effect', 'cell', 'sigma', 'darken', 'pad', 'feather'];
+  var LOOK_DEF = {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20};
+  function effStyle(def, m) {
+    var o = {}, own = (m && m.style) || {};
+    LOOK_KEYS.forEach(function (k) { o[k] = own[k] != null ? own[k] : def && def[k] != null ? def[k] : LOOK_DEF[k]; });
+    return o;
+  }
+  // the keys of look that differ from def (null if none) - stored as m.style
+  function ownLook(def, look) {
+    var o = {}, n = 0, d = effStyle(def, null);
+    LOOK_KEYS.forEach(function (k) { if (look[k] != null && look[k] !== d[k]) { o[k] = look[k]; n++; } });
+    return n ? o : null;
+  }
+  function r6(v) { return Math.round(v * 1e6) / 1e6; }
+  // canvas-pixel box covered by shape q (centre x,y, size w,h as fractions, angle a), clamped to the picture
+  function fxRegion(q, cw, ch, shape) {
+    var X = q.x * cw, Y = q.y * ch, W = q.w * cw, H = q.h * ch, a = q.a || 0, c = Math.cos(a), s = Math.sin(a), hx, hy;
+    if (shape === 'rect') { hx = Math.abs(W / 2 * c) + Math.abs(H / 2 * s); hy = Math.abs(W / 2 * s) + Math.abs(H / 2 * c); }
+    else { hx = Math.hypot(W / 2 * c, H / 2 * s); hy = Math.hypot(W / 2 * s, H / 2 * c); }
+    hx = r6(hx); hy = r6(hy);
+    var x = Math.max(0, Math.floor(r6(X - hx))), y = Math.max(0, Math.floor(r6(Y - hy)));
+    var x1 = Math.min(cw, Math.ceil(r6(X + hx))), y1 = Math.min(ch, Math.ceil(r6(Y + hy)));
+    return {x: x, y: y, w: x1 - x, h: y1 - y, X: X, Y: Y, W: W, H: H, a: a};
+  }
+  function blurSegment(m, lead) {
+    lead = lead == null ? 1 : lead;
+    return [Math.max(0, m.start - lead), m.end + lead];
+  }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, applyLabOuts:applyLabOuts, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, applyLabOuts:applyLabOuts, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

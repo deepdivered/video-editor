@@ -70,7 +70,7 @@ class H(BaseHTTPRequestHandler):
         except Exception: pass
     def do_GET(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query); p=urllib.parse.unquote(u.path)
-        if p in('/manifest.json','/sw.js','/icon-192.png','/icon-512.png','/review.js','/review-ui.js','/review.css'):
+        if p in('/manifest.json','/sw.js','/icon-192.png','/icon-512.png','/review.js','/review-ui.js','/blurlook.js','/review.css'):
             ct={'json':'application/manifest+json','js':'application/javascript','png':'image/png','css':'text/css'}[p.rsplit('.',1)[1]]
             return self.send(200,open(HERE+p,'rb').read(),ct)
         if p=='/': return self.send(200,open(HERE+'/index.html','rb').read(),'text/html; charset=utf-8')

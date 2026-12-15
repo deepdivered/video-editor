@@ -71,3 +71,13 @@ body.rvj-on{overflow:hidden}
 #bigt:empty{display:none}
 .rv-tk{position:absolute;top:0;bottom:0;padding-left:3px;border-left:1px solid #3a404c;font-size:11px;line-height:15px;color:#9aa3af;pointer-events:none;white-space:nowrap}
 #tscroll{flex:1 1 100%;height:16px;accent-color:#7a8290;opacity:.85}#tscroll[hidden]{display:none}
+/* Blur look panel */
+#blp .blx-tabs{display:flex;gap:6px;margin:4px 0}
+#blp .blx-tabs button.on,#blp .blx-r button.on{background:#2d5a8a;border-color:#4a8ad0;color:#fff}
+#blp .blx-who{font-size:13px;color:#b9c2cf;margin:4px 0 6px}
+#blp .blx-r{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+#blp .blx-s{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:14px}
+#blp .blx-s b{flex:0 0 92px;font-weight:600}
+#blp .blx-s input[type=range]{flex:1}
+#blp .blx-s span{flex:0 0 34px;text-align:right;color:#9aa3af}
+#blp .blx-s[hidden]{display:none}

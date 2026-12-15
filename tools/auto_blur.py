@@ -47,7 +47,7 @@ for m in MK:
             else:
                 i=max(j for j in range(len(K)-1) if K[j]['t']<=t); w=(t-K[i]['t'])/(K[i+1]['t']-K[i]['t'])
                 q={k:K[i][k]*(1-w)+K[i+1][k]*w for k in 'xywh'}; q['a']=K[i].get('a',0)*(1-w)+K[i+1].get('a',0)*w
-            manual.setdefault(fi,[]).append((int((q['x']-q['w']/2)*W0),int((q['y']-q['h']/2)*H0),int(q['w']*W0),int(q['h']*H0),m.get('shape','oval'),q.get('a',0)))
+            manual.setdefault(fi,[]).append((int((q['x']-q['w']/2)*W0),int((q['y']-q['h']/2)*H0),int(q['w']*W0),int(q['h']*H0),m.get('shape','oval'),q.get('a',0),m.get('style') or None))
 print('manual shape frames',len(manual),flush=True)
 def dot_hits(e):
     for m in dm:
@@ -119,16 +119,18 @@ try: ST.update(json.load(open('/work/marks/blur_style.json')))
 except Exception: pass
 PAD=ST['pad']
 print('style',ST,flush=True)
-def style_blur(r,shape=None,rot=None):
-    h,w=r.shape[:2]; k=ST['effect']; o=r; shape=shape or ST['shape']
+def style_blur(r,shape=None,rot=None,own=None):
+    # own = a blur's own look from the Mark tool (Blur look > This blur); missing keys use the default ST
+    S=dict(ST,**{k:v for k,v in (own or {}).items() if k in('effect','cell','sigma','darken','feather')})
+    h,w=r.shape[:2]; k=S['effect']; o=r; shape=shape or S['shape']
     if k=='k': o=np.zeros_like(r)
     else:
         if k in('mb','m'):
-            sm=cv2.resize(r,(max(1,int(w//ST['cell'])),max(1,int(h//ST['cell']))),interpolation=cv2.INTER_AREA)
+            sm=cv2.resize(r,(max(1,int(w//S['cell'])),max(1,int(h//S['cell']))),interpolation=cv2.INTER_AREA)
             o=cv2.resize(sm,(w,h),interpolation=cv2.INTER_NEAREST)
-        if k in('mb','b') and ST['sigma']>0: o=cv2.GaussianBlur(o,(0,0),ST['sigma'])
-    if ST['darken']>0: o=(o*(1-ST['darken'])).astype(np.uint8)
-    fe=int(ST.get('feather',0)); m=np.zeros((h,w),np.uint8)
+        if k in('mb','b') and S['sigma']>0: o=cv2.GaussianBlur(o,(0,0),S['sigma'])
+    if S['darken']>0: o=(o*(1-S['darken'])).astype(np.uint8)
+    fe=int(S.get('feather',0)); m=np.zeros((h,w),np.uint8)
     if rot:
         Wd,Hd,ang,cxm,cym=rot; hw,hh=max(1,Wd/2-fe),max(1,Hd/2-fe)
         if shape=='oval': cv2.ellipse(m,(int(cxm),int(cym)),(int(hw),int(hh)),math.degrees(ang),0,360,255,-1)
@@ -166,16 +168,16 @@ for k in range(int(dur*fps)):
         x0,y0,x1,y1=int(max(0,x-px)),int(max(0,y-py)),int(min(W0,x+w+px)),int(min(H0,y+h+py))
         if x1-x0<4 or y1-y0<4: continue
         f[y0:y1,x0:x1]=style_blur(f[y0:y1,x0:x1])
-    for x,y,w,h,shp,ang in manual.get(fi,[]):
+    for x,y,w,h,shp,ang,own in manual.get(fi,[]):
         if abs(ang)>0.004:
             cxr,cyr=x+w/2,y+h/2; ca,sa=math.cos(ang),math.sin(ang)
             if shp=='oval': hx=math.hypot(w/2*ca,h/2*sa); hy=math.hypot(w/2*sa,h/2*ca)
             else: hx=abs(w/2*ca)+abs(h/2*sa); hy=abs(w/2*sa)+abs(h/2*ca)
             x0,y0,x1,y1=int(max(0,cxr-hx)),int(max(0,cyr-hy)),int(min(W0,cxr+hx)),int(min(H0,cyr+hy))
-            if x1-x0>=4 and y1-y0>=4: f[y0:y1,x0:x1]=style_blur(f[y0:y1,x0:x1],shp,(w,h,ang,cxr-x0,cyr-y0))
+            if x1-x0>=4 and y1-y0>=4: f[y0:y1,x0:x1]=style_blur(f[y0:y1,x0:x1],shp,(w,h,ang,cxr-x0,cyr-y0),own)
             continue
         x0,y0,x1,y1=max(0,x),max(0,y),min(W0,x+w),min(H0,y+h)
-        if x1-x0>=4 and y1-y0>=4: f[y0:y1,x0:x1]=style_blur(f[y0:y1,x0:x1],shp)
+        if x1-x0>=4 and y1-y0>=4: f[y0:y1,x0:x1]=style_blur(f[y0:y1,x0:x1],shp,None,own)
     if fi in manual: boxes=list(boxes)+[0]
     f=cv2.resize(f,(Wo,Ho))
     OFF=float(os.environ.get('CLOCK_OFF','0')); tt=t+OFF
