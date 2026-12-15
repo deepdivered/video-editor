@@ -103,3 +103,9 @@ test('openCount', () => {
   assert.equal(RV.openCount([{status:'open'},{status:'done'},{},{status:'open'},{status:'ok'}]), 2);
   assert.equal(RV.openCount([]), 0);
 });
+
+test('note box opens by itself only after S and N', () => {
+  assert.equal(RV.autoNote('S'), true);
+  assert.equal(RV.autoNote('N'), true);
+  for (const m of ['C','P','B','D','M']) assert.equal(RV.autoNote(m), false);
+});

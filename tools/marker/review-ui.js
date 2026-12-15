@@ -84,7 +84,7 @@ var RVUI = (function () {
     close();
     save(); render(); say(m.note ? 'Note saved' : 'Saved');
   }
-  function afterEnd(m) { open(m); }
+  function afterEnd(m) { if (window.RV.autoNote(m.mode)) open(m); }
   function noteHere() {
     var t = +v.currentTime.toFixed(3), m = {mode:'N', start:t, end:t, pts:[]};
     marks.push(m);

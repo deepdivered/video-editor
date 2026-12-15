@@ -48,7 +48,9 @@ var RV = (function () {
     return (marks || []).filter(function (m) { return m.status === 'open'; }).length;
   }
 
-  return {COL:COL, S_CHIPS:S_CHIPS, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  // the note box opens by itself only after S and N; other marks get a note from the list
+  function autoNote(mode) { return mode === 'S' || mode === 'N'; }
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
