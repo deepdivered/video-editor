@@ -1,7 +1,10 @@
 /* Review UI for the mark tool (note panel, note status). Same dark style as index.html. */
 .S{background:#4dd0e1}.N{background:#ffffff}.M{background:#ff9f43}
-.seg{flex-wrap:wrap}
-.rv-note{flex:1 1 12em;min-width:0;color:#e8eaed;font-style:italic;overflow-wrap:anywhere}
+/* one line per mark: tag, times, buttons, delete at the right end; the note text goes on its own line under it */
+.seg{flex-wrap:wrap;row-gap:4px;column-gap:6px}.seg button{padding:5px 9px;min-height:34px}.seg a{white-space:nowrap}
+.seg .rv-dots{color:#9aa3af;font-size:13px}.seg .tag{padding:2px 6px;font-size:13px}.seg a{font-size:14px}.seg{padding:5px 2px}.seg .rv-nb,.seg .rv-pinb{order:2}.seg>button:last-child{order:3;margin-left:auto}
+.seg .rv-br{order:4;flex:0 0 100%;height:0}.seg .rv-st,.seg .rv-okbtn,.seg .rv-rebtn{order:5}
+.rv-note{order:6;flex:1 1 100%;min-width:0;color:#e8eaed;font-style:italic;overflow-wrap:anywhere}
 .rv-st{padding:2px 8px;border-radius:4px;font-size:13px;background:#2c313a;color:#e8eaed}
 .rv-open{background:#5a4a12;color:#ffd23f}.rv-done{background:#1e4630;color:#4dff88}.rv-ok{color:#9aa3af}
 .rvp{position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:65vh;overflow-y:auto;box-sizing:border-box;background:#1d2026;border-top:2px solid #4f8cff;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -4px 16px #000a}

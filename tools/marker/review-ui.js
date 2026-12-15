@@ -222,9 +222,10 @@ var RVUI = (function () {
       pb.onclick = function () { v.pause(); v.currentTime = p.t; draw(); };
       add(pb);
     });
-    var nb = el('button', 'rv-nb', m.note || (m.pins && m.pins.length) ? 'Edit note' : 'Note');
+    var nb = el('button', 'rv-nb', 'Note');
     nb.onclick = function () { open(m); };
     add(nb);
+    if (txt || st) add(el('span', 'rv-br'));   // second line: status, OK / Reopen, note text
   }
   // ---- Cut overlay, skip cuts, timeline strip, settings ----
   // Pure: the C mark containing t (edges inclusive); with overlaps, the one ending last.
