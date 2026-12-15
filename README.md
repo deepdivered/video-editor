@@ -11,6 +11,7 @@ Ed's home video editor, running as the `video-editor` Docker container on hal900
 ## Layout
 
 - `cockpit/`: the code that runs inside the container (Cockpit page and server, runner, Blender title and Whisper scripts). On the server this is `/portainer/Files/AppData/Config/video-editor/work` (mounted as `/work`).
+- `tools/`: helper scripts that run inside the container (on the server `/work/tools`): `audio_measure.py` (tempo, key, loudness of a track), `music_match.py` (match replacement music to original-film music blocks, uses audio_measure), `music_preview.py` (short A/B preview clips with replacement music), `openverse.py` (free CC0 audio/image search), `nude_scan.py` (NudeNet frame scan, reports times only), `match.py` (match shots between two versions of a film by picture). Paths inside are server paths (`/work`, `/videos`); one heavy job at a time, run with `nice -n 19`. Not included: the `venv`, `pylibs`, `alass` and `mkvtoolnix` installs, and the generated `.json`/`.srt` results.
 - `docker/Dockerfile`: how the `video-editor:1` image is built. `docker/compose.yml`: the OMV Compose entry.
 - `n8n/`: the webhook workflow.
 - `handoff.md`: full state, test list and undo commands.
