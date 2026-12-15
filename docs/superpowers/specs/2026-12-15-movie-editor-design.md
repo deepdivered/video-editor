@@ -48,7 +48,7 @@ Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Dr
 ## The design
 
 ### Project file
-`work/projects/<slug>/project.json` (slug from the movie title), plus the folder holds that job's scratch (finds, sheets, draft previews, logs). Shape:
+`work/projects/<slug>/project.json` (slug from the movie title), plus the folder holds that job's scratch (finds, sheets, stems, logs). Shape:
 ```
 { "title", "kind": "movie",
   "source": {"file": "/videos/in/<movie>", "dur", "fps"},
@@ -99,7 +99,7 @@ Modeled on VidAngel-style filter categories. Step 2 of Start job (decided before
   7. tracked blur (auto_blur.py) on detector hits inside blur scenes, added as B marks with `by: claude`;
   8. swear mutes (mute-swearing rules) as M marks — a standard step in every clean-edit job, Ed uses it often;
   9. low-res draft preview (e.g. 640 wide, fast preset; plus stems only if Music tools are on), saved in `/videos/out/drafts/` (see Draft preview).
-- Safety: one job at a time; the runner refuses to start while another heavy job runs and waits instead; heavy container work gets memory/CPU caps and `nice -n 19`. The headless run gets an allow-list limited to `docker exec video-editor`, the work tools, web lookups and writing inside the project folder; no deletes outside its own scratch, no edits to compose files, Jellyfin, or the library.
+- Safety: one job at a time; the runner refuses to start while another heavy job runs and waits instead; heavy container work gets memory/CPU caps and `nice -n 19`. The headless run gets an allow-list limited to `docker exec video-editor`, the work tools, web lookups and writing inside the project folder and `/videos/out/drafts/`; reading `/videos/in` and the editor library `/videos/library`; no deletes outside its own scratch, no edits to compose files, and never touching Jellyfin or its media library.
 - **Check my notes**: Ed tells Claude (chat, or a "Send notes to Claude" button that queues a notes job the same way). Claude handles each open note, sets status done with a one-line reply, bumps `rev`, makes a new draft.
 - **Final render**: only after Ed's OK on a plain-words plan (plan-for-approval). Renders to a new file name in `/videos/out`, then join checks (render-and-check-joins) and a nude_scan rescan.
 
