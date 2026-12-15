@@ -5,7 +5,7 @@ import sys,json,subprocess
 sys.path.insert(0,'/work/tools/pylibs_contrib'); sys.path.insert(1,'/work/tools/pylibs')
 import cv2,numpy as np
 import os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-from blur_rules import skip_own_tracking
+from blur_rules import skip_own_tracking, clean_style, merge_style
 src,hj,ss,dur,out=sys.argv[1],sys.argv[2],float(sys.argv[3]),float(sys.argv[4]),sys.argv[5]
 mj=sys.argv[6] if len(sys.argv)>6 and sys.argv[6]!='-' else None
 EXT=int(sys.argv[7]) if len(sys.argv)>7 else 12
@@ -117,13 +117,13 @@ print('events kept',len(summary),flush=True)
 # blur style from the Blur lab (Mark tool /lab), saved at /work/marks/blur_style.json
 import os
 ST={'effect':'mb','cell':28,'sigma':15,'darken':0,'pad':0.5,'feather':20,'shape':'rect'}
-try: ST.update(json.load(open('/work/marks/blur_style.json')))
+try: ST.update(clean_style(json.load(open('/work/marks/blur_style.json'))))
 except Exception: pass
 PAD=ST['pad']
 print('style',ST,flush=True)
 def style_blur(r,shape=None,rot=None,own=None):
     # own = a blur's own look from the Mark tool (Blur look > This blur); missing keys use the default ST
-    S=dict(ST,**{k:v for k,v in (own or {}).items() if k in('effect','cell','sigma','darken','feather')})
+    S=merge_style(ST,own)
     h,w=r.shape[:2]; k=S['effect']; o=r; shape=shape or S['shape']
     if k=='k': o=np.zeros_like(r)
     else:

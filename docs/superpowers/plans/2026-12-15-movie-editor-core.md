@@ -30,7 +30,7 @@
 2. **Opening a project with no draft yet** → plays the source movie from `/videos/in` (not a 404), and the cut overlay still darkens proposed cuts. (Task 3 `test_video_proj_falls_back_to_source`, Task 5 `cutOverlayAt` tests.)
 3. **Request forged from the LAN with a fake Tailscale header** → refused; only connections arriving on 127.0.0.1 with `Tailscale-User-Login` are trusted. (Task 4 `test_job_refused_from_lan_even_with_header`.)
 4. **Movie names with spaces, brackets, quotes or `../`** → job accepted only for an exact basename that exists in `/videos/in`; slug is safe; path traversal refused. (Task 4 `test_job_rejects_traversal`, Task 2 `test_slugify_brackets`.)
-5. **Old per-clip marks files and Blur lab still work after the upgrade** → regression tests on `/api/marks` for `prev_…` ids and `/api/style`. (Task 1 tests.)
+5. **Old per-clip marks files and Blur lab still work after the upgrade** (superseded 2026-12-15: Ed had the Blur lab removed; its Box from detector moved to Blur look. Old per-clip marks files still apply.) → regression tests on `/api/marks` for `prev_…` ids and `/api/style`. (Task 1 tests.)
 
 ---
 

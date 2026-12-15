@@ -350,3 +350,35 @@ test('esc escapes HTML special characters', () => {
   assert.equal(RV.esc('<a href="x">&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;');
   assert.equal(RV.esc(12), '12');
 });
+
+test('blurSegment is null for a blur still being recorded (no end)', () => {
+  assert.equal(RV.blurSegment({start: 5}), null);
+  assert.equal(RV.blurSegment({start: 5, end: NaN}), null);
+  assert.deepEqual(RV.blurSegment({start: 5, end: 7}), [4, 8]);
+});
+
+test('sameBlur tells apart two blurs with the same start', () => {
+  const a = {mode:'B', start:3, end:5, pts:[{t:3, x:.2, y:.3}]};
+  const b = {mode:'B', start:3, end:5, pts:[{t:3, x:.7, y:.3}]};
+  const c = {mode:'B', start:3, end:6, pts:[{t:3, x:.2, y:.3}]};
+  assert.equal(RV.sameBlur(a, JSON.parse(JSON.stringify(a))), true);
+  assert.equal(RV.sameBlur(a, b), false);
+  assert.equal(RV.sameBlur(a, c), false);
+  assert.equal(RV.sameBlur(a, {mode:'C', start:3, end:5, pts:a.pts}), false);
+  assert.equal(RV.sameBlur(null, a), false);
+});
+
+test('editOwnLook stores against the saved default, so the render matches the preview', () => {
+  const saved = Object.assign({}, RV.LOOK_DEF);
+  const live = Object.assign({}, RV.LOOK_DEF, {effect:'k'});   // Default tab changed, not saved yet
+  assert.deepEqual(RV.editOwnLook(saved, live, {}, 'cell', 50), {effect:'k', cell:50});
+  assert.equal(RV.editOwnLook(saved, saved, {style:{cell:50}}, 'cell', saved.cell), null);
+});
+
+test('autoFirstOpen leaves an old-tool clip alone', () => {
+  const det = [{mode:'B', auto:true, start:2, end:3}];
+  const R = RV.autoFirstOpen([{mode:'C', start:1, end:2}], det, false, true);
+  assert.equal(R.added, 0); assert.equal(R.done, true); assert.equal(R.skipped, true);
+  assert.equal(R.marks.length, 1);
+  assert.equal(RV.autoFirstOpen([], det, false, false).added, 1);
+});

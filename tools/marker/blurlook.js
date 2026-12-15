@@ -4,6 +4,7 @@
 var BLX = (function () {
   var RV = window.RV;
   var DEF = Object.assign({}, RV.LOOK_DEF, {shape: 'oval'}), defDirty = false;
+  var SAVED = Object.assign({}, DEF);   // the default the render uses (last loaded or saved)
   var on = localStorage.getItem('mk_blurfx') !== '0', hold = false, hideLines = false, tab = 'this';
   var seg = null, loop = false, segRaf = 0;
   var T = document.createElement('canvas'), Sm = document.createElement('canvas'), E = document.createElement('canvas'), M = document.createElement('canvas');
@@ -70,7 +71,7 @@ var BLX = (function () {
   function live(m) {
     if (!m || m.mode !== 'B') return null;
     if (marks.indexOf(m) >= 0 || (typeof cur !== 'undefined' && m === cur)) return m;
-    return marks.filter(function (x) { return x.mode === 'B' && x.start === m.start; })[0] || null;
+    return marks.filter(function (x) { return RV.sameBlur(x, m); })[0] || null;
   }
   function target() {
     var t = live(sel && sel.m) || live(typeof navM !== 'undefined' ? navM : null);
@@ -120,16 +121,14 @@ var BLX = (function () {
     if (tab === 'def') { DEF[k] = val; defDirty = true; show(); draw(); return; }
     var m = target();
     if (!m) { say('Pick a blur first (tap it, or use Mark ▶)'); show(); return; }
-    var look = lookFor(m);
-    look[k] = val;
-    var own = RV.ownLook(DEF, look);
+    var own = RV.editOwnLook(SAVED, DEF, m, k, val);
     if (own) m.style = own; else delete m.style;
     save(); show(); draw();
   }
   function saveDefault() {
     var body = {effect: DEF.effect, cell: DEF.cell, sigma: DEF.sigma, darken: DEF.darken, pad: DEF.pad, feather: DEF.feather, shape: DEF.shape || 'oval'};
     fetch('/api/style', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
-      .then(function (r) { if (!r.ok) throw 0; defDirty = false; say('Default blur look saved'); show(); })
+      .then(function (r) { if (!r.ok) throw 0; SAVED = Object.assign({}, DEF); defDirty = false; say('Default blur look saved'); show(); })
       .catch(function () { say('Could not save the default look'); });
   }
   function show() {
@@ -190,6 +189,7 @@ var BLX = (function () {
     var m = target();
     if (!m) { say('Pick a blur first'); return; }
     var s = RV.blurSegment(m);
+    if (!s) { say('Press End on this blur first, then play it'); return; }
     seg = {a: s[0], b: Math.min(s[1], v.duration || s[1])};
     v.currentTime = seg.a;
     v.play();
@@ -209,7 +209,7 @@ var BLX = (function () {
 
   function init() {
     fetch('/api/style').then(function (r) { return r.json(); }).then(function (s) {
-      if (s && s.effect) { DEF = Object.assign({}, RV.LOOK_DEF, s); defDirty = false; show(); draw(); }
+      if (s && s.effect) { DEF = Object.assign({}, RV.LOOK_DEF, s); SAVED = Object.assign({}, DEF); defDirty = false; show(); draw(); }
     }).catch(function () {});
     fetch('/api/hit?t=0').then(function (r) { return r.json(); }).then(function (h) { hasHits = !!(h && h.d); show(); }).catch(function () {});
     var b = $('blook');

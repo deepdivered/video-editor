@@ -105,8 +105,12 @@ def list_projects(root):
             p = load(root, slug)
         except (ValueError, OSError):
             continue
-        out.append({'slug': slug, 'title': p.get('title', slug),
-                    'state': p.get('job', {}).get('state', ''), 'rev': p.get('rev', 0)})
+        if not isinstance(p, dict):
+            continue
+        job = p.get('job') if isinstance(p.get('job'), dict) else {}
+        title = p.get('title') if isinstance(p.get('title'), str) else slug
+        state = job.get('state') if isinstance(job.get('state'), str) else ''
+        out.append({'slug': slug, 'title': title, 'state': state, 'rev': p.get('rev', 0)})
     return sorted(out, key=lambda x: x['title'].lower())
 
 

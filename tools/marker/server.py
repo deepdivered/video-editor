@@ -1,6 +1,9 @@
 # Mark tool server: serves index.html, videos (with Range) from out/ and previews/, saves marks JSON to work/marks
-import os,json,re,shutil,urllib.parse
+import os,sys,json,math,re,shutil,urllib.parse
 import projects
+sys.path.insert(1,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from blur_rules import clean_style
+MAX_MARKS=16*1024*1024
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
 VID=os.environ.get('MARK_VIDEOS','/srv/mergerfs/storage/storage/videos')
@@ -90,7 +93,10 @@ class H(BaseHTTPRequestHandler):
             f=MARKS+'/auto_'+k+'.json'
             return self.send(200,open(f,'rb').read() if k and os.path.exists(f) else b'{"marks":[]}')
         if p=='/api/hit':
-            t=float(q.get('t',['0'])[0]); best=None
+            try: t=float(q.get('t',['0'])[0])
+            except ValueError: return self.send(400,b'{"error":"bad t"}')
+            if not math.isfinite(t): return self.send(400,b'{"error":"bad t"}')
+            best=None
             try:
                 D=json.load(open(W+'/tools/nudescan/k4_low.json'))
                 for h in D['hits']:
@@ -101,8 +107,12 @@ class H(BaseHTTPRequestHandler):
             L=[{'id':'proj/'+x['slug'],'name':'\u2605 '+x['title'],'root':'proj','mb':0,'state':x['state']} for x in projects.list_projects(PROJ)]
             for r,d in ROOTS.items():
                 if r=='in': continue
-                for n in sorted(os.listdir(d)):
-                    if n.lower().endswith(('.mp4','.m4v')): L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
+                try: names=sorted(os.listdir(d))
+                except OSError: continue
+                for n in names:
+                    if not n.lower().endswith(('.mp4','.m4v')): continue
+                    try: L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
+                    except OSError: pass
             return self.send(200,json.dumps(L).encode())
         if p=='/api/filters':
             return self.send(200,json.dumps({'profile':projects.load_profile(PROJ),'defaults':projects.defaults(),'music_folders':projects.music_folders(LIB),'movies':movies()}).encode())
@@ -134,6 +144,14 @@ class H(BaseHTTPRequestHandler):
             if not 0<=n<=262144: return None
             return json.loads(self.rfile.read(n))
         except (ValueError,TypeError): return None
+    def read_json(self,limit):
+        # (0,obj) or (code,None): 400 bad length/JSON, 413 too big
+        try: n=int(self.headers.get('Content-Length',''))
+        except ValueError: return 400,None
+        if n<0: return 400,None
+        if n>limit: return 413,None
+        try: return 0,json.loads(self.rfile.read(n))
+        except ValueError: return 400,None
     def do_POST(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
         if u.path in('/api/filters','/api/job','/api/notes-job'):
@@ -144,13 +162,15 @@ class H(BaseHTTPRequestHandler):
         if u.path in('/api/style','/api/marks'):
             e=same_site_error(self)
             if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
+        if u.path in('/api/style','/api/marks'):
+            code,D=self.read_json(MAX_MARKS)
+            if code: return self.send(code,b'{"error":"bad body"}')
         if u.path=='/api/style':
-            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
-            open(MARKS+'/blur_style.json','wb').write(body); return self.send(200,b'{"ok":true}')
+            if not isinstance(D,dict): return self.send(400,b'{"error":"bad body"}')
+            projects._atomic_write(MARKS+'/blur_style.json',clean_style(D)); return self.send(200,b'{"ok":true}')
         if u.path=='/api/marks' and q.get('file',[''])[0].startswith('proj_'):
-            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n)
             try:
-                D=json.loads(body); marks=D['marks']; rev=D.get('rev')
+                marks=D['marks']; rev=D.get('rev')
                 if not isinstance(D,dict) or not isinstance(marks,list): raise ValueError
             except (ValueError,KeyError,TypeError): return self.send(400,b'{"error":"bad body"}')
             if type(rev) is not int: return self.send(400,b'{"error":"rev required"}')
@@ -159,10 +179,9 @@ class H(BaseHTTPRequestHandler):
             except (ValueError,OSError): return self.send(404,b'no')
             return self.send(200,json.dumps({'ok':True,'rev':new}).encode())
         if u.path=='/api/marks':
-            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n)
-            json.loads(body)
+            if not isinstance(D,dict): return self.send(400,b'{"error":"bad body"}')
             f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
-            with open(f,'wb') as fh: fh.write(body)
+            projects._atomic_write(f,D)
             return self.send(200,b'{"ok":true}')
         self.send(404,b'no')
 def _profile_ok(prof):

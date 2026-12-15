@@ -172,6 +172,7 @@ var RV = (function () {
   }
   function blurSegment(m, lead) {
     lead = lead == null ? 1 : lead;
+    if (!m || !isFinite(m.start) || !isFinite(m.end)) return null;   // still being recorded
     return [Math.max(0, m.start - lead), m.end + lead];
   }
   // Box from detector: /api/hit answer -> shape {x,y,w,h,a} (fractions, centre), or null if no box within 1 s
@@ -182,15 +183,31 @@ var RV = (function () {
   }
   // Detector blurs load by themselves the first time a clip is opened; after that they live in the
   // marks file (done flag), so a blur Ed deleted does not come back.
-  function autoFirstOpen(ms, det, done) {
+  // legacy: a clip marked in the old tool (no flag): Ed may have deleted its detector blurs there, so leave it.
+  function autoFirstOpen(ms, det, done, legacy) {
     ms = ms || [];
     if (done || ms.some(function (m) { return m.auto; })) return {marks: ms, added: 0, done: true};
+    if (legacy) return {marks: ms, added: 0, done: true, skipped: true};
     if (!det || !det.length) return {marks: ms, added: 0, done: false};
     var out = ms.concat(det).sort(function (a, b) { return a.start - b.start; });
     return {marks: out, added: det.length, done: true};
   }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
+  // Undo/Redo rebuild marks from JSON: re-find the same blur by start, end and first keyframe
+  function sameBlur(a, b) {
+    if (!a || !b || a.mode !== 'B' || b.mode !== 'B' || a.start !== b.start || a.end !== b.end) return false;
+    var p = (a.pts || [])[0], q = (b.pts || [])[0];
+    if (!p || !q) return !p && !q;
+    return p.t === q.t && p.x === q.x && p.y === q.y && (p.id || 0) === (q.id || 0);
+  }
+  // Blur look > This blur: what the edited blur's own look should be. Diffed against the SAVED default,
+  // because the render only knows the saved one; unsaved Default-tab values the preview shows get stored too.
+  function editOwnLook(saved, live, m, k, val) {
+    var look = effStyle(live, m);
+    look[k] = val;
+    return ownLook(saved, look);
+  }
   var TAG = {C:'CUT', P:'PAN', D:'DELETE BLUR', S:'SOUND', N:'NOTE', M:'MUTE', B:'BLUR'};
   // A mark's mode comes from a file anyone on the LAN can save: only known modes reach a class name.
   function modeTag(mode) {
@@ -199,7 +216,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
