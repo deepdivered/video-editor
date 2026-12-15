@@ -246,13 +246,6 @@ var RV = (function () {
     var f = F.length ? glide(F, t) : q;
     return {x: r6(q.x), y: r6(q.y), dir: dir, fx: r6(f.x), fy: r6(f.y)};
   }
-  // A tap on a pan dot's frame (dot = the edge dot, tap away from it): on the kept side once there is an arrow it
-  // sets the centre; otherwise it (re)sets the arrow.
-  function panTapKind(dot, tap, aspect) {
-    if (!dot.dir) return 'arrow';
-    var kept = dot.dir === 'u' ? tap.y < dot.y : dot.dir === 'd' ? tap.y > dot.y : dot.dir === 'l' ? tap.x < dot.x : tap.x > dot.x;
-    return kept ? 'centre' : 'arrow';
-  }
   // The picture inside black bars: rows/cols = brightest value seen in each row/column over many frames.
   function pictureArea(rows, cols, thr) {
     thr = thr == null ? 30 : thr;
@@ -303,7 +296,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panTapKind:panTapKind, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

@@ -479,11 +479,3 @@ test('panCrop centres on the centre dot but never crosses the edge or leaves the
   // centre on the top: window stops at the top of the picture
   assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.2, fy:0}, .5, full)), {x:0, y:0, w:.5, h:.5});
 });
-
-test('panTapKind: kept side sets the centre once there is an arrow, the other side re-aims the arrow', () => {
-  assert.equal(RV.panTapKind({x:.5, y:.7}, {x:.5, y:.3}, 16/9), 'arrow');             // no arrow yet
-  assert.equal(RV.panTapKind({x:.5, y:.7, dir:'u'}, {x:.3, y:.3}, 16/9), 'centre');
-  assert.equal(RV.panTapKind({x:.5, y:.7, dir:'u'}, {x:.5, y:.9}, 16/9), 'arrow');
-  assert.equal(RV.panTapKind({x:.6, y:.5, dir:'l'}, {x:.2, y:.9}, 16/9), 'centre');
-  assert.equal(RV.panTapKind({x:.6, y:.5, dir:'l'}, {x:.8, y:.5}, 16/9), 'arrow');
-});

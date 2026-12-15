@@ -20,7 +20,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webki
 <div class="row" id="rtr"><button data-s="-1">-1s</button><button data-f="-1">-1f</button><button id="pp" class="big">Play</button><button data-f="1">+1f</button><button data-s="1">+1s</button></div>
 <div class="row" id="rmode"><button id="mC" class="on">C cut</button><button id="mP">P pan</button><button id="mB">B blur</button><button id="mS">S sound</button><button id="mN">N note</button></div>
 <div class="row" id="tools"><span class="thelp" data-m="C">Cut: Start, play to the end, End.</span><button id="skipc" data-m="C">Skip cuts: off</button>
-<span class="thelp" data-m="P">Pan: tap the edge, tap the side to keep, then tap what goes in the centre.</span><button id="panpv" data-m="P">Pan preview: on</button>
+<span class="thelp" data-m="P">Pan: tap the edge you don't want seen, then tap what goes in the centre.</span><button id="panpv" data-m="P">Pan preview: on</button>
 <button id="blook" data-m="B">Blur look</button><button id="shp" data-m="B">Shape: oval</button><span id="dpad" data-m="B"><button data-n="-1,0,0,0">&#9664;</button><button data-n="0,-1,0,0">&#9650;</button><button data-n="0,1,0,0">&#9660;</button><button data-n="1,0,0,0">&#9654;</button><button data-n="0,0,-1,-1">&minus; size</button><button data-n="0,0,1,1">+ size</button></span>
 <button id="dsel" data-m="BP">Deselect</button><button id="auto" data-m="B" title="Put the detector blurs back as they first came, dropping changes to them">Reset detector blurs</button>
 <button id="nhere" data-m="SN">Note here</button></div>
@@ -83,11 +83,10 @@ const ptsOf=(m,id)=>(m.pts||[]).filter(q=>q.w&&(q.id||0)==id).sort((a,b)=>a.t-b.
 function shapeAt(m,t,id=0){const K=ptsOf(m,id);if(!K.length)return null;if(t<=K[0].t)return K[0];const z=K[K.length-1];if(t>=z.t)return z;for(let i=0;i<K.length-1;i++)if(t>=K[i].t&&t<K[i+1].t){const w=(t-K[i].t)/(K[i+1].t-K[i].t),o={};for(const k of 'xywh')o[k]=K[i][k]*(1-w)+K[i+1][k]*w;o.a=(K[i].a||0)*(1-w)+(K[i+1].a||0)*w;return o}return z}
 function dotPos(m,t){const K=(m.pts||[]).filter(p=>!p.w).sort((a,b)=>a.t-b.t);if(!K.length)return null;if(t<=K[0].t)return K[0];const z=K[K.length-1];if(t>=z.t)return z;for(let i=0;i<K.length-1;i++)if(t>=K[i].t&&t<K[i+1].t){const w=(t-K[i].t)/(K[i+1].t-K[i].t);return{x:K[i].x*(1-w)+K[i+1].x*w,y:K[i].y*(1-w)+K[i+1].y*w}}return z}
 function panTarget(){return cur&&cur.mode=='P'?cur:selDot&&selDot.m.mode=='P'&&marks.indexOf(selDot.m)>=0?selDot.m:null}
-// Pan: tap 1 = edge dot, tap 2 (same frame, away from the dot) = arrow to the side that stays on screen
+// Pan: tap 1 = edge dot, tap 2 (same frame, away from the dot) = centre; the arrow points from the edge toward it
 function panTap(p,t){const m=panTarget();if(!m)return false;const d=(m.pts||[]).find(q=>!q.w&&Math.abs(q.t-t)<0.03);if(!d)return false;
  const tap={x:p.x/cv.width,y:p.y/cv.height};if(Math.hypot((tap.x-d.x)*cv.width,(tap.y-d.y)*cv.height)<40/Z)return false;
- if(RV.panTapKind(d,tap,cv.width/cv.height)=='centre'){d.fx=+tap.x.toFixed(4);d.fy=+tap.y.toFixed(4);if(m!==cur)save();say('Centre set: the view centres here as far as it can');draw();return true}
- d.dir=RV.panDir(d,tap,cv.width/cv.height);if(m!==cur)save();say('Arrow '+{u:'up',d:'down',l:'left',r:'right'}[d.dir]+': the picture stays on that side. Now tap what you want in the centre');draw();return true}
+ d.dir=RV.panDir(d,tap,cv.width/cv.height);d.fx=+tap.x.toFixed(4);d.fy=+tap.y.toFixed(4);if(m!==cur)save();say('Centre set, arrow '+{u:'up',d:'down',l:'left',r:'right'}[d.dir]+': the view keeps that side of the edge and centres here as far as it can');draw();return true}
 function panPv(){return localStorage.getItem('mk_panpv')!=='0'}
 // The picture inside the clip's black bars (found once per clip from 16 frames, kept in localStorage): pans zoom only
 // inside it, so the bars stay the same size.
