@@ -216,3 +216,59 @@ test('reset clears redo', () => {
   h.reset('X');
   assert.equal(h.redo(), null);
 });
+
+test('nextMark jumps to the next / previous mark start from the playhead', () => {
+  const ms = [{mode:'C', start:10, end:12}, {mode:'B', start:20, end:25}, {mode:'S', start:40, end:41}];
+  assert.equal(RV.nextMark(ms, 0, 1), ms[0]);
+  assert.equal(RV.nextMark(ms, 15, 1), ms[1]);
+  assert.equal(RV.nextMark(ms, 22, -1), ms[1]);   // inside a mark: back to its start
+  assert.equal(RV.nextMark(ms, 20, -1), ms[0]);   // at a start: the one before
+  assert.equal(RV.nextMark(ms, 40, 1), null);
+  assert.equal(RV.nextMark(ms, 5, -1), null);
+  assert.equal(RV.nextMark([], 5, 1), null);
+});
+
+test('nextMark steps through marks that share a start time one by one', () => {
+  const a = {mode:'B', start:20, end:21}, b = {mode:'B', start:20, end:22}, c = {mode:'C', start:30, end:31};
+  const ms = [a, b, c];
+  assert.equal(RV.nextMark(ms, 10, 1), a);
+  assert.equal(RV.nextMark(ms, 20, 1, a), b);
+  assert.equal(RV.nextMark(ms, 20, 1, b), c);
+  assert.equal(RV.nextMark(ms, 20, -1, b), a);
+});
+
+test('blocks are placed inside a zoomed window', () => {
+  const [b] = RV.blocks([{mode:'C', start:110, end:120}], 100, 100);
+  assert.equal(b.left, 10);
+  assert.equal(b.width, 10);
+  assert.equal(RV.blocks([{mode:'C', start:10, end:20}], 100)[0].left, 10); // old call still works
+});
+
+test('viewWindow keeps the playhead in view and pages forward/back', () => {
+  assert.equal(RV.viewWindow(1000, 0, 500, 0), 0);        // full view
+  assert.equal(RV.viewWindow(1000, 2000, 500, 0), 0);     // span longer than clip
+  assert.equal(RV.viewWindow(1000, 100, 50, 0), 0);       // inside: keep
+  assert.equal(RV.viewWindow(1000, 100, 99.5, 0), 89.5);  // near the right edge: page so it sits at 10%
+  assert.equal(RV.viewWindow(1000, 100, 300, 0), 290);    // jumped far ahead
+  assert.equal(RV.viewWindow(1000, 100, 250, 290), 240);  // jumped back
+  assert.equal(RV.viewWindow(1000, 100, 995, 800), 900);  // clamped at the end
+});
+
+test('timeline zoom steps', () => {
+  assert.deepEqual(RV.SPANS, [0, 1800, 600, 120, 30, 10]);
+  assert.equal(RV.spanLabel(0), 'Full'); assert.equal(RV.spanLabel(600), '10 min'); assert.equal(RV.spanLabel(30), '30 s');
+});
+
+test('clockOffset maps preview clips to the v10 movie clock', () => {
+  assert.equal(RV.clockOffset('prev/K4 NO BOXES AUTO BLUR to check.mp4'), 2769.29);
+  assert.equal(RV.clockOffset('prev/K3 NO BOXES with v10 clock.mp4'), 3542.31);
+  assert.equal(RV.clockOffset('out/Some Movie.mp4'), 0);
+  assert.equal(RV.clockOffset(null), 0);
+});
+
+test('bigTime shows m:ss.ss, or h:mm:ss.s past an hour', () => {
+  assert.equal(RV.bigTime(94.08), '1:34.08');
+  assert.equal(RV.bigTime(2863.37), '47:43.37');
+  assert.equal(RV.bigTime(3725.5), '1:02:05.5');
+  assert.equal(RV.bigTime(-3), '0:00.00');
+});

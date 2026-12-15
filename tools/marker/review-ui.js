@@ -321,14 +321,18 @@ var RVUI = (function () {
     S.textContent = '';
     var dur = v.duration;
     if (!(dur > 0)) return;
+    var V = window.TVIEW || {}, span = V.span > 0 ? V.span : dur, w0 = V.span > 0 ? V.w0 : 0;
     var ms = marks.slice();
-    window.RV.blocks(ms, dur).forEach(function (b, i) {
+    window.RV.blocks(ms, span, w0).forEach(function (b, i) {
+      var l = Math.max(0, b.left), rr = Math.min(100, b.left + b.width);
+      if (rr < 0 || l > 100 || b.left + b.width < 0) return;
       var m = ms[i], d = el('div', 'rv-blk' + (b.dim ? ' dim' : ''));
-      d.style.left = Math.max(0, Math.min(100, b.left)) + '%';
-      d.style.width = Math.max(0, b.width) + '%';
+      d.style.left = l + '%';
+      d.style.width = Math.max(0, rr - l) + '%';
       d.style.background = b.color;
       d.title = (TAGS[m.mode] || m.mode) + ' ' + fmtc(m.start) + (m.end !== m.start ? ' - ' + fmtc(m.end) : '');
-      d.onclick = function () {
+      d.onclick = function (e) {
+        e.stopPropagation();
         v.pause();
         v.currentTime = m.start;
         if (m.mode === 'B' && marks.indexOf(m) >= 0) {
@@ -340,6 +344,24 @@ var RVUI = (function () {
       };
       S.appendChild(d);
     });
+    S.appendChild(el('div', 'rv-ph'));
+    stripHead(v.currentTime);
+  }
+  // playhead line on the strip
+  function stripHead(t) {
+    var S = document.getElementById('strip'), h = S && S.querySelector('.rv-ph'), V = window.TVIEW || {};
+    if (!h || !(V.span > 0)) return;
+    var x = (t - V.w0) / V.span * 100;
+    h.style.left = Math.max(0, Math.min(100, x)) + '%';
+  }
+  // tap an empty part of the strip: jump there
+  function stripTap(e) {
+    var S = document.getElementById('strip'), V = window.TVIEW || {};
+    if (e.target !== S && !(e.target.classList && e.target.classList.contains('rv-ph'))) return;
+    if (!(V.span > 0)) return;
+    var r = S.getBoundingClientRect();
+    v.currentTime = Math.max(0, V.w0 + V.span * (e.clientX - r.left) / r.width);
+    draw();
   }
 
   function init() {
@@ -358,6 +380,7 @@ var RVUI = (function () {
     v.addEventListener('play', function () { if (!raf) raf = requestAnimationFrame(loop); });
     v.addEventListener('seeking', draw);
     v.addEventListener('seeked', function () { skipping = false; clearTimeout(skipT); draw(); });
+    var stp = document.getElementById('strip'); if (stp) stp.addEventListener('click', stripTap);
     v.addEventListener('durationchange', drawStrip);
     v.addEventListener('loadedmetadata', drawStrip);
     // the page re-sizes the canvas 200 ms after a full-screen change; also do it on the next frame so the overlay covers the new size at once
@@ -704,7 +727,7 @@ var RVUI = (function () {
   }
 
   return {TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
-    cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, init:init};
+    cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, stripHead:stripHead, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;
 if (typeof module !== 'undefined') module.exports = RVUI;

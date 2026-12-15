@@ -3,12 +3,14 @@ var RV = (function () {
   var COL = {C:'#ff6b6b',P:'#6bb6ff',B:'#ffd23f',D:'#c58bff',S:'#4dd0e1',N:'#ffffff',M:'#ff9f43',music:'#3ecf6e',piece:'#666'};
   var S_CHIPS = ['music too loud','music too quiet','change track','mute this','dialog hard to hear','swear missed'];
 
-  function blocks(marks, dur) {
+  // strip blocks as % of a window [w0, w0+dur] (w0 defaults to 0 = whole clip)
+  function blocks(marks, dur, w0) {
+    w0 = w0 || 0;
     return (marks || []).map(function (m) {
       var len = m.end - m.start;
       return {
         mode: m.mode, start: m.start, end: m.end,
-        left: dur > 0 ? m.start / dur * 100 : 0,
+        left: dur > 0 ? (m.start - w0) / dur * 100 : 0,
         width: len > 0 && dur > 0 ? len / dur * 100 : 0.4,
         color: COL[m.mode] || COL.piece,
         dim: m.status === 'done' || m.status === 'ok'
@@ -97,9 +99,40 @@ var RV = (function () {
       size: function () { return stack.length; }
     };
   }
+  // ◀ Mark / Mark ▶: next (dir 1) or previous (dir -1) mark start from t; `last` = mark jumped to before,
+  // so marks sharing a start time are visited one by one
+  function nextMark(ms, t, dir, last) {
+    var L = (ms || []).filter(function (m) { return isFinite(m.start); })
+      .map(function (m, i) { return {m: m, i: i}; })
+      .sort(function (a, b) { return a.m.start - b.m.start || a.i - b.i; })
+      .map(function (x) { return x.m; });
+    var k = last ? L.indexOf(last) : -1;
+    if (k >= 0 && Math.abs(t - last.start) < 0.05) return L[k + dir] || null;
+    if (dir > 0) { for (var i = 0; i < L.length; i++) if (L[i].start > t + 0.05) return L[i]; return null; }
+    for (var j = L.length - 1; j >= 0; j--) if (L[j].start < t - 0.05) return L[j];
+    return null;
+  }
+  // timeline zoom: seconds shown (0 = whole clip)
+  var SPANS = [0, 1800, 600, 120, 30, 10];
+  function spanLabel(s) { return !s ? 'Full' : s >= 60 ? (s / 60) + ' min' : s + ' s'; }
+  // start of the visible window: keep w0 while t is in view, else page so t sits at 10%
+  function viewWindow(dur, span, t, w0) {
+    if (!(span > 0) || !(dur > span)) return 0;
+    var max = dur - span;
+    if (!(t >= w0 && t <= w0 + 0.98 * span)) w0 = t - 0.1 * span;
+    return Math.round(Math.min(max, Math.max(0, w0)) * 1000) / 1000;
+  }
+  // preview clips cut from Halloween v10: show v10 movie time (same table the mark tool always used)
+  function clockOffset(file) { file = String(file || ''); return /K4/.test(file) ? 2769.29 : /K3/.test(file) ? 3542.31 : 0; }
+  function bigTime(t) {
+    t = Math.max(0, +t || 0);
+    var h = Math.floor(t / 3600), m = Math.floor((t - h * 3600) / 60), s = t - h * 3600 - m * 60;
+    if (h) return h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
+  }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

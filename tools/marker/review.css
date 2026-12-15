@@ -63,3 +63,9 @@ body.rvj-on{overflow:hidden}
 .rvp-pin{min-height:36px}.rvp-pin.on{outline:2px solid #ffd400}
 .rvp-pn{display:flex;gap:6px}.rvp-pn button{min-height:40px;min-width:44px}.rvp-pn .rvp-undo{flex:1}
 .rv-pinb{font-size:12px}
+#tnav{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}#tview{font-size:13px;color:#aab}
+.rv-ph{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;pointer-events:none}
+#vp{position:relative}
+#bigt{position:absolute;top:8px;right:8px;z-index:6;pointer-events:none;font:700 26px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#fff;background:rgba(0,0,0,.65);padding:6px 10px;border-radius:6px;text-shadow:0 1px 2px #000}
+@media (max-width:500px){#bigt{font-size:22px}}
+#bigt:empty{display:none}
