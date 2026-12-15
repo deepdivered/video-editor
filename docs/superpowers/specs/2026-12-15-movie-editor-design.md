@@ -95,12 +95,12 @@ Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Dr
 - **Check my notes**: Ed tells Claude (chat, or a "Send notes to Claude" button that queues a notes job the same way). Claude handles each open note, sets status done with a one-line reply, bumps `rev`, makes a new draft.
 - **Final render**: only after Ed's OK on a plain-words plan (plan-for-approval). Renders to a new file name in `/videos/out`, then join checks (render-and-check-joins) and a nude_scan rescan.
 
-### Audio: keeping dialog clear (Ed, 2026-12-15)
-Problem Ed hears: music cues (replacement or kept) end up as loud as the words during dialog, even after following the original music's loudness. Rules for every mix, draft and final:
-- **Dialog pocket on music.** Whenever dialog is present, the music track gets an EQ dip where speech lives (main cut about 1–4 kHz for word clarity, a smaller dip about 300 Hz–1 kHz), plus ducking. It applies only while someone talks (dialog timing from the dialog stem / Whisper word times), so music stays full between lines. Ed's idea; also helps where separation left dialog bleeding into the music stem.
-- **Measured, not guessed.** After mixing, Claude measures dialog-to-music level line by line from the stems and fixes any line where music is not clearly under the words (target: music about 10–12 dB below dialog during speech; builder tunes). Lines it could not fix get an S mark "music may be too loud" for Ed.
+### Audio: matching the original music level (Ed, 2026-12-15)
+Replacement music is leveled to follow the original film's music loudness (music_match / match-look-and-loudness). That works except during dialog, where replacement music comes out as loud as the words. Ed's diagnosis: the separated original *music* stem has dialog bleeding into it, so the level measurement sees speech peaks and thinks the music is loud there.
+- **Speech-band filter for measuring only.** Before measuring the original music stem's loudness envelope, filter out the band where speech lives (about 300 Hz–4 kHz, main weight 1–4 kHz; builder tunes). The filter is used only to get the true music level; it is never applied to any audio that is heard or rendered.
+- **Check after mixing.** Claude compares the replacement-music level against the filtered original-music level stretch by stretch, and during dialog lines; stretches that still look off get an S mark "music may be too loud" for Ed.
 - **Levels carry into the final.** Where music is replaced or re-leveled, the final audio is rebuilt from stems (dialog + effects + processed music); elsewhere the original mix is kept and only gain/mutes are applied. Stems are made only for stretches that need them, not the whole film.
-- Ed's sliders and S-mark gains apply on top of these rules and are saved per stretch.
+- Ed's sliders and S-mark gains apply on top of the matched level and are saved per stretch.
 
 ### Decisions made without Ed's answer (tell Ed, he can change them)
 - Stuck steps (subtitles need clicks, no guide has the title): the job keeps going with what it has, flags the affected marks "unsure, needs subtitles", and shows a "needs you" item at the top of the tool.
