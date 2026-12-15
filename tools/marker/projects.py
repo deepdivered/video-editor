@@ -255,6 +255,7 @@ def queue_request(root, kind, slug, extra):
             os.fsync(f.fileno())
         os.chmod(tmp, 0o664)
         stamp = now.strftime('%Y%m%dT%H%M%S')
+        data = json.dumps(body, indent=1).encode()
         n = 1
         while True:
             name = '%s-%s-%s%s.json' % (stamp, slug, kind, '' if n == 1 else '-%d' % n)
@@ -264,5 +265,23 @@ def queue_request(root, kind, slug, extra):
                 return path
             except FileExistsError:
                 n += 1
+            except OSError:
+                # no hard links here (e.g. mergerfs): create the final name directly, O_EXCL.
+                # A reader may briefly see it empty.
+                try:
+                    ffd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o664)
+                except FileExistsError:
+                    n += 1
+                    continue
+                try:
+                    os.fchmod(ffd, 0o664)
+                    os.write(ffd, data)
+                    os.fsync(ffd)
+                except BaseException:
+                    os.close(ffd)
+                    os.unlink(path)
+                    raise
+                os.close(ffd)
+                return path
     finally:
         os.unlink(tmp)

@@ -1,5 +1,5 @@
 # Mark tool server: serves index.html, videos (with Range) from out/ and previews/, saves marks JSON to work/marks
-import os,json,re,urllib.parse
+import os,json,re,shutil,urllib.parse
 import projects
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
@@ -20,6 +20,17 @@ def trusted(h):
     try: local=h.connection.getsockname()[0]=='127.0.0.1'
     except Exception: return False
     return local and bool((h.headers.get('Tailscale-User-Login') or '').strip())
+HOSTS=[h.strip().lower() for h in os.environ.get('MARK_HOSTS','hal9000-admin.tailf9328.ts.net:8797').split(',') if h.strip()]
+def csrf_error(h):
+    # trusted POSTs: refuse cross-site/rebinding requests; returns (code,msg) or None
+    host=(h.headers.get('Host') or '').strip().lower()
+    if host not in HOSTS: return 403,'bad host'
+    sf=h.headers.get('Sec-Fetch-Site')
+    if sf is not None and sf!='same-origin': return 403,'cross-site request refused'
+    o=h.headers.get('Origin')
+    if o is not None and o.strip().lower()!='https://'+host: return 403,'bad origin'
+    if (h.headers.get('Content-Type') or '').split(';')[0].strip().lower()!='application/json': return 415,'json only'
+    return None
 MOVIE_EXT=('.mp4','.mkv','.m4v')
 def movies():
     d=VID+'/in'
@@ -120,6 +131,8 @@ class H(BaseHTTPRequestHandler):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
         if u.path in('/api/filters','/api/job','/api/notes-job'):
             if not trusted(self): return self.send(403,json.dumps({'error':'Use the Tailscale address to start jobs'}).encode())
+            e=csrf_error(self)
+            if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
             return self.job_post(u.path,q)
         if u.path=='/api/style':
             n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
@@ -159,7 +172,10 @@ def _job_post(self,path,q):
             prof=_profile_ok(D.get('filters'))
             projects.save_profile(PROJ,prof)
             slug=projects.new_project(PROJ,m,prof)['slug']
-            projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof})
+            try: projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof})
+            except Exception:
+                shutil.rmtree(PROJ+'/'+slug,ignore_errors=True)
+                return self.send(500,b'{"error":"could not queue job"}')
             return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
         slug=q.get('slug',[''])[0]; projects.load(PROJ,slug)
         projects.queue_request(PROJ,'notes',slug,{}); projects.set_job_state(PROJ,slug,'notes queued')

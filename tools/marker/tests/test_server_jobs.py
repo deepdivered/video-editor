@@ -1,7 +1,7 @@
-import os, json, copy, tempfile, unittest
+import os, json, copy, errno, tempfile, unittest
 from helpers import start, req
 
-TS = {'Tailscale-User-Login': 'ed@example.com'}
+TS = {'Tailscale-User-Login': 'ed@example.com', 'Host': 'testhost'}
 
 class Fake:
     def __init__(self, addr, hdr):
@@ -21,7 +21,7 @@ class Jobs(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
     def post(self, path, body, hdr=TS):
-        return req(self.base + path, body, dict(hdr, **{'Content-Type': 'application/json'}) if hdr else None, 'POST')
+        return req(self.base + path, body, dict({'Content-Type': 'application/json'}, **hdr), 'POST')
     def rj(self, p):
         with open(p) as f: return json.load(f)
     def queue(self):
@@ -96,7 +96,7 @@ class Jobs(unittest.TestCase):
     def test_job_refused_without_header(self):
         for path, body in (('/api/job', {'movie': 'b.MP4', 'filters': self.defaults}), ('/api/filters', self.defaults),
                            ('/api/notes-job?slug=x', {})):
-            for hdr in (None, {'Tailscale-User-Login': ''}):
+            for hdr in ({'Host': 'testhost'}, {'Tailscale-User-Login': '', 'Host': 'testhost'}):
                 s, _, b = self.post(path, body, hdr)
                 self.assertEqual(s, 403); self.assertEqual(json.loads(b), {'error': 'Use the Tailscale address to start jobs'})
         self.assertEqual(self.queue(), []); self.assertEqual(self.projects.list_projects(self.PROJ), [])
@@ -123,6 +123,51 @@ class Jobs(unittest.TestCase):
             self.assertIn(self.post('/api/notes-job?slug=' + bad, {})[0], (400, 404))
         self.assertEqual(len([x for x in self.queue() if x.endswith('-notes.json')]), 1)
 
+    def csrf(self, hdr, ctype='application/json'):
+        h = dict(TS, **hdr)
+        if ctype: h['Content-Type'] = ctype
+        return req(self.base + '/api/job', json.dumps({'movie': 'b.MP4', 'filters': self.defaults}).encode(), h, 'POST')
+    def nothing_happened(self):
+        self.assertEqual(self.queue(), []); self.assertEqual(self.projects.list_projects(self.PROJ), [])
+
+    def test_job_rejects_text_plain_415(self):
+        for ct in ('text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonx', ''):
+            s, _, b = self.csrf({}, ct)
+            self.assertEqual(s, 415, ct); self.assertEqual(json.loads(b), {'error': 'json only'})
+        self.assertEqual(self.csrf({}, 'application/json; charset=utf-8')[0], 200)
+        self.assertEqual(self.csrf({}, 'Application/JSON')[0], 200)
+    def test_job_rejects_foreign_origin_403(self):
+        for o in ('https://evil.example', 'http://testhost', 'null', 'https://testhost.evil.example'):
+            self.assertEqual(self.csrf({'Origin': o})[0], 403, o)
+        self.nothing_happened()
+        self.assertEqual(self.csrf({'Origin': 'https://testhost'})[0], 200)
+    def test_job_rejects_cross_site_fetch_403(self):
+        for v in ('cross-site', 'same-site', 'none', ''):
+            self.assertEqual(self.csrf({'Sec-Fetch-Site': v})[0], 403, v)
+        self.nothing_happened()
+        self.assertEqual(self.csrf({'Sec-Fetch-Site': 'same-origin'})[0], 200)
+    def test_job_rejects_unknown_host_403(self):
+        for h in ('127.0.0.1:8797', 'evil.example', 'testhost.evil.example'):
+            self.assertEqual(self.csrf({'Host': h})[0], 403, h)
+        self.nothing_happened()
+    def test_other_trusted_posts_have_same_checks(self):
+        for path in ('/api/filters', '/api/notes-job?slug=x'):
+            h = dict(TS, Host='evil.example'); h['Content-Type'] = 'application/json'
+            self.assertEqual(req(self.base + path, b'{}', h, 'POST')[0], 403)
+            h = dict(TS); h['Content-Type'] = 'text/plain'
+            self.assertEqual(req(self.base + path, b'{}', h, 'POST')[0], 415)
+            h = dict(TS, Origin='https://evil.example'); h['Content-Type'] = 'application/json'
+            self.assertEqual(req(self.base + path, b'{}', h, 'POST')[0], 403)
+
+    def test_job_queue_failure_removes_project(self):
+        def boom(*a, **k): raise OSError(errno.EIO, 'boom')
+        orig = self.projects.queue_request; self.projects.queue_request = boom
+        try: s, _, b = self.post('/api/job', {'movie': 'b.MP4', 'filters': self.defaults})
+        finally: self.projects.queue_request = orig
+        self.assertEqual(s, 500); self.assertEqual(json.loads(b), {'error': 'could not queue job'})
+        self.nothing_happened()
+        self.assertEqual([d for d in os.listdir(self.PROJ) if d != 'queue' and not d.endswith('.json')], [])
+
 class Units(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.root = self.tmp.name
@@ -141,6 +186,15 @@ class Units(unittest.TestCase):
         a = q(self.root, 'notes', 'abc', {}); b = q(self.root, 'notes', 'abc', {})
         self.assertNotEqual(a, b); self.assertTrue(os.path.isfile(a) and os.path.isfile(b))
         self.assertEqual([x for x in os.listdir(os.path.join(self.root, 'queue')) if x.startswith('.')], [])
+    def test_queue_request_link_fallback(self):
+        def nolink(*a, **k): raise OSError(errno.EXDEV, 'no hard links')
+        orig = os.link; os.link = nolink
+        try: path = self.projects.queue_request(self.root, 'clean', 'abc', {'movie': 'm.mkv'})
+        finally: os.link = orig
+        with open(path) as f: j = json.load(f)
+        self.assertEqual((j['kind'], j['slug'], j['movie']), ('clean', 'abc', 'm.mkv'))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o664)
+        self.assertEqual(os.listdir(os.path.join(self.root, 'queue')), [os.path.basename(path)])
     def test_load_profile_falls_back_on_corrupt_file(self):
         with open(os.path.join(self.root, 'filter_profile.json'), 'w') as f: f.write('{bad')
         self.assertEqual(self.projects.load_profile(self.root)['scenes']['sex_heard']['value'], 'mute')

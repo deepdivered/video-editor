@@ -11,6 +11,7 @@ def start(tmp):
     tree(tmp)
     os.environ['MARK_WORK'] = os.path.join(tmp, 'work')
     os.environ['MARK_VIDEOS'] = os.path.join(tmp, 'videos')
+    os.environ['MARK_HOSTS'] = 'testhost'
     os.environ['MARK_LIBRARY'] = os.path.join(tmp, 'library')
     for m in ('server', 'projects'):
         if m in sys.modules:
