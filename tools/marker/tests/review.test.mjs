@@ -147,3 +147,43 @@ test('movePin sets a clamped position and keeps its frame', () => {
   RV.movePin(p, 0.99999, -0.1);
   assert.deepEqual(p, {n:1, t:10, x:1, y:0});
 });
+
+test('undo history steps back one change at a time', () => {
+  const h = RV.history(100);
+  h.reset('A');
+  h.record('B', 10000);
+  h.record('C', 20000);
+  assert.equal(h.undo(), 'B');
+  assert.equal(h.undo(), 'A');
+  assert.equal(h.undo(), null);
+});
+
+test('undo history groups a burst of changes (held nudge) into one step', () => {
+  const h = RV.history(100);
+  h.reset('A');
+  h.record('B1', 10000); h.record('B2', 10200); h.record('B3', 10400);
+  h.record('C', 20000);
+  assert.equal(h.undo(), 'B3');
+  assert.equal(h.undo(), 'A');
+});
+
+test('undo history ignores saves that change nothing, keeps a limit, and reset clears it', () => {
+  const h = RV.history(2);
+  h.reset('A');
+  h.record('A', 10000);
+  assert.equal(h.size(), 0);
+  h.record('B', 20000); h.record('C', 30000); h.record('D', 40000);
+  assert.equal(h.size(), 2);
+  assert.equal(h.undo(), 'C');
+  h.reset('X');
+  assert.equal(h.undo(), null);
+});
+
+test('a change right after an undo is its own step', () => {
+  const h = RV.history(100);
+  h.reset('A');
+  h.record('B', 10000);
+  assert.equal(h.undo(), 'A');
+  h.record('Z', 10100);
+  assert.equal(h.undo(), 'A');
+});

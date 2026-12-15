@@ -69,9 +69,29 @@ var RV = (function () {
     return best;
   }
   function movePin(p, x, y) { p.x = clamp01(x); p.y = clamp01(y); return p; }
+  // Undo history of whole-marks snapshots (JSON strings). Changes less than 1 s apart
+  // (a held nudge, a drag) are one step. reset() on clip load.
+  function history(limit) {
+    var stack = [], last = null, lastAt = 0;
+    return {
+      reset: function (j) { stack = []; last = j; lastAt = 0; },
+      record: function (j, now) {
+        if (last === null) { last = j; return; }
+        if (j === last) return;
+        if (!lastAt || now - lastAt > 1000) { stack.push(last); if (stack.length > limit) stack.shift(); }
+        lastAt = now; last = j;
+      },
+      undo: function () {
+        if (!stack.length) return null;
+        last = stack.pop(); lastAt = 0;
+        return last;
+      },
+      size: function () { return stack.length; }
+    };
+  }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
