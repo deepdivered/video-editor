@@ -65,6 +65,13 @@ Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Dr
 - B/P/D/C keep the current marks format exactly (pts keyframes, shape, rotation), so `auto_blur.py` and existing marks files keep working. `M` = mute (sound-only removal, e.g. a swear or moan).
 - Existing per-clip marks files in `work/marks/` stay readable; opening a plain clip (no project) works exactly like today.
 
+### Filter picker: words and scene types (Ed, 2026-12-15)
+Modeled on VidAngel-style filter categories. Shown when starting a job and editable on any project afterwards; Ed's choices are saved as his default profile and can be changed per project.
+- **Words.** Categories with a checkbox each, and each opens to a list of single words (all forms of a word count, e.g. fuck/fucking/motherfucker): Profanity, Blasphemy (God's name in vain, Jesus Christ, goddamn), Crude (ass, bitch, piss, crap…), Sexual words, Slurs, Mild (hell, damn). Ticked = muted. Default profile = Ed's current rule: mute fuck, shit, bitch, ass (all forms); leave dick, pussy, hell, damn, goddamn, slut, queer, balls.
+- Words are found from Whisper word times plus the subtitles (mute-swearing rules); muted words become M marks. A **Words found** list shows each word with its count and times; tapping a time plays it, and any single one can be un-muted or a missed one added.
+- **Scene types**, each with an action chosen from Cut / Mute / Blur / Leave: Nudity (default Cut; Blur/pan when the scene matters to the story), Sex seen (Cut), Hot and heavy (Cut), **Sex heard but not seen** (default Mute: keep the scene, mute only the sex sounds; Cut is the alternative). The job follows these choices when it proposes marks.
+- Changing a choice on an existing project re-applies it to that project's marks (e.g. switching heard-not-seen from Mute to Cut turns those M marks into C marks) and makes a new draft.
+
 ### Draft preview (Ed, 2026-12-15)
 - Full length, in source time (so marks made on the draft need no time conversion). Blurs and pans are baked in.
 - Proposed CUT stretches: covered by a dark, slightly see-through layer (default about 85% black, adjustable in Settings) with a red "CUT m:ss" label and no sound, so Ed can tell which shot is being cut without seeing it clearly. Playback can skip cuts (toggle). Ed moves a cut's edges with the frame buttons, watching the clean shots either side.
