@@ -56,5 +56,29 @@ class T(unittest.TestCase):
         self.assertEqual([x['title'] for x in L], ['Alpha', 'Zed'])
         self.assertEqual(set(L[0]), {'slug', 'title', 'state', 'rev'})
 
+    def test_new_project_long_title_unique(self):
+        name = ('Very Long Movie Title ' * 4)[:70] + '.mkv'
+        a = P.new_project(self.root, name, {})
+        b = P.new_project(self.root, name, {})
+        self.assertLessEqual(len(a['slug']), 60)
+        self.assertTrue(b['slug'].endswith('-2')); self.assertLessEqual(len(b['slug']), 60)
+        self.assertNotEqual(a['slug'], b['slug'])
+        for p in (a, b): self.assertEqual(P.load(self.root, p['slug'])['slug'], p['slug'])
+        self.assertEqual(sorted(os.listdir(self.root)), sorted([a['slug'], b['slug']]))
+
+    def test_save_marks_concurrent_one_wins(self):
+        import threading
+        for _ in range(15):
+            p = P.new_project(self.root, 'Race%d.mp4' % _, {})
+            n = 8; bar = threading.Barrier(n); res = []
+            def go(i):
+                bar.wait()
+                try: res.append(('ok', P.save_marks(self.root, p['slug'], [{'mode': 'C', 'start': i, 'end': i + 1}], 0)))
+                except P.StaleRev as e: res.append(('stale', e.rev))
+            ts = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+            [t.start() for t in ts]; [t.join() for t in ts]
+            self.assertEqual([r for r in res if r[0] == 'ok'], [('ok', 1)], res)
+            self.assertEqual(P.load(self.root, p['slug'])['rev'], 1)
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,5 @@
 """Project files: one work/projects/<slug>/project.json per movie."""
-import json, os, re, tempfile
+import contextlib, fcntl, json, os, re, shutil, tempfile
 
 
 class StaleRev(Exception):
@@ -21,7 +21,7 @@ def title_from_file(name):
 
 
 def _path(root, slug):
-    if slug != slugify(slug):
+    if not re.fullmatch(r'[a-z0-9-]{1,60}', slug) or slug.startswith('-'):
         raise ValueError("bad slug")
     return os.path.join(root, slug, 'project.json')
 
@@ -43,6 +43,17 @@ def _write(root, slug, proj):
         raise
 
 
+@contextlib.contextmanager
+def _lock(root, slug):
+    _path(root, slug)
+    fd = os.open(os.path.join(root, slug, '.lock'), os.O_CREAT | os.O_RDWR, 0o664)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def load(root, slug):
     with open(_path(root, slug)) as f:
         return json.load(f)
@@ -52,19 +63,24 @@ def new_project(root, movie, filters):
     title = title_from_file(movie)
     base = slugify(title)
     os.makedirs(root, exist_ok=True)
-    slug, n = base, 1
+    n = 1
     while True:
+        suffix = '' if n == 1 else '-%d' % n
+        slug = base[:60 - len(suffix)].rstrip('-') + suffix
         try:
             os.mkdir(os.path.join(root, slug))
             break
         except FileExistsError:
             n += 1
-            slug = "%s-%d" % (base, n)
     proj = {'title': title, 'kind': 'movie', 'slug': slug,
             'source': {'file': '/videos/in/' + movie}, 'filters': filters,
             'marks': [], 'words': [], 'guide_items': [], 'drafts': [], 'rev': 0,
             'job': {'state': 'queued', 'step': '', 'log': []}, 'music_tools': False}
-    _write(root, slug, proj)
+    try:
+        _write(root, slug, proj)
+    except BaseException:
+        shutil.rmtree(os.path.join(root, slug), ignore_errors=True)
+        raise
     return proj
 
 
@@ -83,6 +99,11 @@ def list_projects(root):
 
 
 def update(root, slug, **fields):
+    with _lock(root, slug):
+        return _update(root, slug, fields)
+
+
+def _update(root, slug, fields):
     proj = load(root, slug)
     proj.update(fields)
     proj['rev'] = proj.get('rev', 0) + 1
@@ -91,8 +112,8 @@ def update(root, slug, **fields):
 
 
 def save_marks(root, slug, marks, rev):
-    proj = load(root, slug)
-    stored = proj.get('rev', 0)
-    if rev is not None and rev != stored:
-        raise StaleRev(stored)
-    return update(root, slug, marks=marks)['rev']
+    with _lock(root, slug):
+        stored = load(root, slug).get('rev', 0)
+        if rev is not None and rev != stored:
+            raise StaleRev(stored)
+        return _update(root, slug, {'marks': marks})['rev']
