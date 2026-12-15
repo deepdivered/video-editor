@@ -30,5 +30,15 @@ class StaticReview(unittest.TestCase):
         # overlay is drawn before shapes and dots
         self.assertLess(html.index('RVUI.drawOverlay(ctx,cv,t)'), html.index('drawShapes();\n'))
 
+    def test_index_has_job_words_needs(self):
+        html = req(self.base + '/')[2].decode()
+        for frag in ('id="startjob"', '<span id="jobst"></span>', 'id="sendn"', 'Send notes to Claude',
+                     '<div id="needs" hidden></div>', '<div id="words" hidden></div>', 'RVUI.renderReview()',
+                     'guide_items:r.guide_items', 'async function openId('):
+            self.assertIn(frag, html)
+        # Needs you sits above the marks list, Words found under it
+        self.assertLess(html.index('id="needs"'), html.index('<div id="list">'))
+        self.assertLess(html.index('<div id="list">'), html.index('<div id="words"'))
+
 if __name__ == '__main__':
     unittest.main()

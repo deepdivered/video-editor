@@ -109,3 +109,33 @@ test('overlayAlpha: opaque while marks load, op inside a cut, 0 otherwise', () =
   assert.equal(RVUI.overlayAlpha({loading:false, inCut:true, op:0}), 0);
   assert.equal(RVUI.overlayAlpha({loading:false, inCut:false, op:0.85}), 0);
 });
+
+test('catState: on when all true, off when none, some when mixed', () => {
+  assert.equal(RVUI.catState({fuck:true, shit:true}), 'on');
+  assert.equal(RVUI.catState({hell:false, damn:false}), 'off');
+  assert.equal(RVUI.catState({ass:true, crap:false}), 'some');
+  assert.equal(RVUI.catState({}), 'off');
+  assert.equal(RVUI.catState(null), 'off');
+});
+
+test('groupWords: one row per word, count desc, items by time', () => {
+  const w = [
+    {word:'shit', cat:'profanity', t:50, end:50.4, muted:true},
+    {word:'fuck', cat:'profanity', t:30, end:30.3, muted:true},
+    {word:'fuck', cat:'profanity', t:10, end:10.3, muted:false},
+    {word:'ass', cat:'crude', t:5, end:5.2, muted:true},
+    {word:'fuck', cat:'profanity', t:20, end:20.3, muted:true},
+    {word:'shit', cat:'profanity', t:40, end:40.4, muted:false},
+  ];
+  const g = RVUI.groupWords(w);
+  assert.deepEqual(g.map(x => [x.word, x.count]), [['fuck', 3], ['shit', 2], ['ass', 1]]);
+  assert.deepEqual(g[0].items.map(x => x.t), [10, 20, 30]);
+  assert.equal(g[0].items[0], w[2]);
+});
+
+test('groupWords: ties by word, empty input', () => {
+  const g = RVUI.groupWords([{word:'b', t:1, end:2}, {word:'a', t:3, end:4}]);
+  assert.deepEqual(g.map(x => x.word), ['a', 'b']);
+  assert.deepEqual(RVUI.groupWords([]), []);
+  assert.deepEqual(RVUI.groupWords(null), []);
+});

@@ -1,7 +1,7 @@
 // Review UI for the mark tool: note panel, Note here, note/status in the marks list,
 // cut overlay (dark + mute + skip), timeline strip, settings.
-// Browser: window.RVUI (uses index.html globals marks, save, render, say, v, fmtc and window.RV).
-// Node: module.exports (only the pure functions applyNote, cutOf, cutLabel, skipTarget, cutOpacity are meant for tests).
+// Browser: window.RVUI (uses index.html globals marks, file, save, saving, saveSnap, render, say, v, fmtc, openId and window.RV, window.PROJ).
+// Node: module.exports (only the pure functions applyNote, cutOf, cutLabel, skipTarget, cutOpacity, overlayAlpha, catState, groupWords are meant for tests).
 var RVUI = (function () {
   var TAGS = {C:'CUT', P:'PAN', B:'BLUR', D:'DELETE BLUR', S:'SOUND', N:'NOTE', M:'MUTE'};
 
@@ -50,6 +50,7 @@ var RVUI = (function () {
   function open(m) {
     var b = panel(), mode = m.mode, sp = document.getElementById('setp');
     if (sp) sp.hidden = true;
+    if (J.box && !J.box.hidden) closeJob();
     pm = m; chip = null;
     var h = b.querySelector('.rvp-h');
     h.textContent = '';
@@ -245,9 +246,346 @@ var RVUI = (function () {
     v.addEventListener('loadedmetadata', drawStrip);
     // the page re-sizes the canvas 200 ms after a full-screen change; also do it on the next frame so the overlay covers the new size at once
     document.addEventListener('fullscreenchange', function () { if (typeof size === 'function') requestAnimationFrame(size); });
+    initJobs();
   }
 
-  return {TAGS:TAGS, applyNote:applyNote, afterEnd:afterEnd, noteHere:noteHere, open:open, close:close, decorate:decorate,
+  // ---- Start job panel, Send notes, job status, Needs you, Words found ----
+  // Pure: state of a word category's checkbox.
+  function catState(words) {
+    var k = Object.keys(words || {}), on = k.filter(function (w) { return words[w]; }).length;
+    return on === 0 ? 'off' : on === k.length ? 'on' : 'some';
+  }
+  // Pure: Words found rows, most found first (ties by word), each with its items by time.
+  function groupWords(words) {
+    var by = {};
+    (words || []).forEach(function (x) { (by[x.word] = by[x.word] || []).push(x); });
+    return Object.keys(by).map(function (w) {
+      return {word: w, count: by[w].length, items: by[w].slice().sort(function (a, b) { return a.t - b.t; })};
+    }).sort(function (a, b) { return b.count - a.count || (a.word < b.word ? -1 : a.word > b.word ? 1 : 0); });
+  }
+
+  function $id(i) { return document.getElementById(i); }
+  function isProj() { return !!(window.PROJ && window.PROJ.file === file); }
+  // POST JSON (the server needs Content-Type: application/json); returns {ok, status, j}; the error text is j.error.
+  function postJSON(url, body) {
+    return fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return {ok: r.ok && j.ok !== false, status: r.status, j: j}; }); })
+      .catch(function () { return {ok: false, status: 0, j: {error: 'Network error'}}; });
+  }
+  function errText(r) { return (r.j && r.j.error) || ('Error ' + r.status); }
+
+  // Start job: full-screen, 3 steps (Movie -> What to do -> Go).
+  var J = {box: null, step: 1, data: null, prof: null, movie: null, open: {}, busy: false};
+  function jobPanel() {
+    if (J.box) return J.box;
+    var b = el('div', 'rvj');
+    b.id = 'jobp';
+    b.hidden = true;
+    b.innerHTML = '<div class="rvj-h"><b class="rvj-t"></b><button class="rvj-x">Cancel</button></div>' +
+      '<div class="rvj-body"></div><div class="rvj-err"></div>' +
+      '<div class="rvj-f"><button class="rvj-back">Back</button><button class="rvj-next on">Next</button></div>';
+    b.querySelector('.rvj-x').onclick = closeJob;
+    b.querySelector('.rvj-back').onclick = function () { if (J.step > 1) { J.step--; drawJob(); } else closeJob(); };
+    b.querySelector('.rvj-next').onclick = function () {
+      if (J.step === 1) { if (!J.movie) return jobErr('Pick a movie'); J.step = 2; drawJob(); }
+      else if (J.step === 2) { J.step = 3; drawJob(); }
+      else go();
+    };
+    b.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') closeJob(); });
+    document.body.appendChild(b);
+    J.box = b;
+    return b;
+  }
+  function jobErr(t) { var e = J.box && J.box.querySelector('.rvj-err'); if (e) e.textContent = t || ''; }
+  function openJob() {
+    var b = jobPanel(), sp = $id('setp');
+    close(); if (sp) sp.hidden = true;
+    J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false;
+    b.hidden = false;
+    document.body.classList.add('rvj-on');
+    drawJob();
+    fetch('/api/filters').then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+      if (b.hidden) return;
+      J.data = d;
+      J.prof = JSON.parse(JSON.stringify(d.profile || d.defaults));
+      fixFolder();
+      drawJob();
+    }).catch(function () { jobErr('Could not load the movie list'); });
+  }
+  function fixFolder() {
+    var F = (J.data && J.data.music_folders) || [];
+    if (F.length && F.indexOf(J.prof.music.folder) < 0) J.prof.music.folder = F[0];
+  }
+  function closeJob() {
+    if (J.box) J.box.hidden = true;
+    document.body.classList.remove('rvj-on');
+    J.busy = false;
+  }
+  function drawJob() {
+    var b = J.box, body = b.querySelector('.rvj-body'), next = b.querySelector('.rvj-next'), back = b.querySelector('.rvj-back');
+    jobErr('');
+    body.textContent = '';
+    b.querySelector('.rvj-t').textContent = 'Start job · ' + ['', '1 Movie', '2 What to do', '3 Go'][J.step];
+    back.textContent = J.step === 1 ? 'Cancel' : 'Back';
+    next.textContent = J.step === 3 ? 'Go' : 'Next';
+    next.disabled = J.busy || !J.data || (J.step === 1 && !J.movie);
+    if (!J.data) { body.appendChild(el('div', 'rvj-note', 'Loading…')); return; }
+    if (J.step === 1) drawMovies(body);
+    else if (J.step === 2) drawFilters(body);
+    else drawGo(body);
+  }
+  function drawMovies(body) {
+    var M = J.data.movies || [];
+    if (!M.length) { body.appendChild(el('div', 'rvj-note', 'No movies in /videos/in')); return; }
+    var find = el('input', 'rvj-find');
+    find.type = 'search'; find.placeholder = 'Find a movie';
+    var list = el('div', 'rvj-list');
+    var fill = function () {
+      var q = find.value.trim().toLowerCase();
+      list.textContent = '';
+      M.forEach(function (n) {
+        if (q && n.toLowerCase().indexOf(q) < 0) return;
+        var x = el('button', 'rvj-movie' + (n === J.movie ? ' on' : ''), n);
+        x.onclick = function () { J.movie = n; J.step = 2; drawJob(); };
+        list.appendChild(x);
+      });
+    };
+    find.oninput = fill;
+    if (M.length > 8) body.appendChild(find);
+    body.appendChild(list);
+    fill();
+  }
+  function sec(body, title, note) {
+    var s = el('div', 'rvj-sec');
+    s.appendChild(el('div', 'rvj-st', title));
+    if (note) s.appendChild(el('div', 'rvj-note', note));
+    body.appendChild(s);
+    return s;
+  }
+  function tick(label, checked, onchange, cls) {
+    var l = el('label', 'rvj-tick' + (cls ? ' ' + cls : '')), c = el('input');
+    c.type = 'checkbox'; c.checked = !!checked;
+    c.onchange = function () { onchange(c.checked, c); };
+    l.appendChild(c); l.appendChild(el('span', null, label));
+    return {label: l, box: c};
+  }
+  function drawFilters(body) {
+    var P = J.prof;
+    body.appendChild(el('div', 'rvj-movie-name', J.movie));
+    var ws = sec(body, 'Words to mute', P.forms_note);
+    Object.keys(P.words).forEach(function (cat) {
+      var C = P.words[cat], st = catState(C.words), n = Object.keys(C.words).filter(function (w) { return C.words[w]; }).length;
+      var row = el('div', 'rvj-cat');
+      var t = tick(C.label + ' (' + n + '/' + Object.keys(C.words).length + ')', st === 'on', function () {
+        var all = catState(C.words) !== 'on';
+        Object.keys(C.words).forEach(function (w) { C.words[w] = all; });
+        drawJob();
+      });
+      t.box.indeterminate = st === 'some';
+      row.appendChild(t.label);
+      var ex = el('button', 'rvj-ex', J.open[cat] ? 'Hide words' : 'Words');
+      ex.onclick = function () { J.open[cat] = !J.open[cat]; drawJob(); };
+      row.appendChild(ex);
+      ws.appendChild(row);
+      if (J.open[cat]) {
+        var wl = el('div', 'rvj-words');
+        Object.keys(C.words).forEach(function (w) {
+          wl.appendChild(tick(w, C.words[w], function (on) { C.words[w] = on; drawJob(); }).label);
+        });
+        ws.appendChild(wl);
+      }
+    });
+    var ss = sec(body, 'Scenes');
+    Object.keys(P.scenes).forEach(function (k) {
+      var S = P.scenes[k], row = el('div', 'rvj-scene');
+      row.appendChild(el('span', 'rvj-sl', S.label));
+      var bs = el('span', 'rvj-ch');
+      S.choices.forEach(function (c) {
+        var x = el('button', c === S.value ? 'on' : null, c[0].toUpperCase() + c.slice(1));
+        x.onclick = function () { S.value = c; drawJob(); };
+        bs.appendChild(x);
+      });
+      row.appendChild(bs);
+      ss.appendChild(row);
+    });
+    var ms = sec(body, 'Music');
+    ms.appendChild(tick('Change music', P.music.change_music, function (on) { P.music.change_music = on; drawJob(); }).label);
+    if (P.music.change_music) {
+      ms.appendChild(tick('No repeats', P.music.no_repeats, function (on) { P.music.no_repeats = on; }).label);
+      var fl = el('label', 'rvj-tick'), s = el('select');
+      var F = (J.data.music_folders || []).slice();
+      if (F.indexOf(P.music.folder) < 0) F.unshift(P.music.folder);
+      F.forEach(function (f) { var o = el('option', null, f); o.value = f; s.appendChild(o); });
+      s.value = P.music.folder;
+      s.onchange = function () { P.music.folder = s.value; };
+      fl.appendChild(el('span', null, 'Folder')); fl.appendChild(s);
+      ms.appendChild(fl);
+    }
+    var bb = el('div', 'rvj-row');
+    var rs = el('button', null, "Reset to Ed's rule");
+    rs.onclick = function () { J.prof = JSON.parse(JSON.stringify(J.data.defaults)); fixFolder(); drawJob(); };
+    var sv = el('button', null, 'Save as default');
+    sv.onclick = function () {
+      sv.disabled = true;
+      postJSON('/api/filters', J.prof).then(function (r) {
+        sv.disabled = false;
+        if (r.ok) { J.data.profile = JSON.parse(JSON.stringify(J.prof)); say('Filters saved'); jobErr(''); }
+        else { jobErr(errText(r)); say(errText(r)); }
+      });
+    };
+    bb.appendChild(rs); bb.appendChild(sv);
+    body.appendChild(bb);
+  }
+  function summary(P) {
+    var on = [];
+    Object.keys(P.words).forEach(function (c) { Object.keys(P.words[c].words).forEach(function (w) { if (P.words[c].words[w]) on.push(w); }); });
+    var sc = Object.keys(P.scenes).map(function (k) { return P.scenes[k].label + ': ' + P.scenes[k].value; });
+    return [['Movie', J.movie], ['Mute', on.length ? on.join(', ') : 'nothing'], ['Scenes', sc.join(' · ')],
+      ['Music', P.music.change_music ? 'change, folder ' + P.music.folder + (P.music.no_repeats ? ', no repeats' : '') : 'keep']];
+  }
+  function drawGo(body) {
+    var s = sec(body, 'Ready to start');
+    summary(J.prof).forEach(function (r) {
+      var d = el('div', 'rvj-sum');
+      d.appendChild(el('b', null, r[0] + ': ')); d.appendChild(document.createTextNode(r[1]));
+      s.appendChild(d);
+    });
+    s.appendChild(el('div', 'rvj-note', 'Go queues the job; this page shows its status.'));
+  }
+  function go() {
+    if (J.busy) return;
+    J.busy = true; drawJob(); jobErr('Starting…');
+    postJSON('/api/job', {movie: J.movie, filters: J.prof}).then(function (r) {
+      J.busy = false;
+      if (!r.ok) { drawJob(); jobErr(errText(r)); say(errText(r)); return; }
+      closeJob();
+      say('Job queued');
+      if (typeof openId === 'function') openId('proj/' + r.j.slug);
+    });
+  }
+
+  // #jobst: job state · step — last log line (project ids only).
+  function renderJob() {
+    var s = $id('jobst');
+    if (!s) return;
+    var j = isProj() && PROJ.job;
+    if (!j) { s.textContent = ''; return; }
+    var log = j.log && j.log.length ? j.log[j.log.length - 1] : '';
+    if (log && typeof log !== 'string') log = log.msg || log.text || JSON.stringify(log);
+    s.textContent = 'Job: ' + (j.state || '?') + (j.step ? ' · ' + j.step : '') + (log ? ' — ' + log : '');
+    s.className = 'rv-js-' + String(j.state || '').replace(/[^a-z]/g, '');
+  }
+  function busyState(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done'); }
+  // Every 10 s while the job runs: refresh job / words / guide_items only (never marks or rev), and only with no save pending.
+  function poll() {
+    if (!isProj() || !busyState(PROJ.job) || saving || saveSnap || document.hidden) return;
+    var f = PROJ.file;
+    fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !isProj() || PROJ.file !== f) return;
+      PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
+      renderReview();
+    }).catch(function () {});
+  }
+
+  // Needs you: job needs + guide items not found. Hidden when both are empty.
+  function renderNeeds() {
+    var b = $id('needs');
+    if (!b) return;
+    b.textContent = '';
+    var L = [];
+    if (isProj()) {
+      ((PROJ.job && PROJ.job.needs) || []).forEach(function (n) { L.push(String(n)); });
+      (PROJ.guide_items || []).forEach(function (g) {
+        if (g && g.found_mark_id === null) {
+          var src = Array.isArray(g.sources) ? g.sources.join(', ') : (g.sources || '');
+          L.push('Guide mentions, not found: ' + g.text + (src ? ' (' + src + ')' : ''));
+        }
+      });
+    }
+    b.hidden = !L.length;
+    if (!L.length) return;
+    b.appendChild(el('div', 'rv-needs-h', 'Needs you'));
+    L.forEach(function (t) { b.appendChild(el('div', 'rv-needs-i', t)); });
+  }
+
+  // Send notes to Claude: project ids only; enabled when there are open notes. Saves are flushed first.
+  function renderSend() {
+    var b = $id('sendn');
+    if (!b) return;
+    b.hidden = !isProj();
+    var n = window.RV.openCount(marks);
+    b.disabled = !n || sending;
+    b.textContent = 'Send notes to Claude' + (n ? ' (' + n + ')' : '');
+  }
+  var sending = false;
+  function sendNotes() {
+    if (!isProj() || sending) return;
+    var f = PROJ.file, slug = f.slice(5);
+    sending = true; renderSend();
+    var flush = function () { return saving ? saving.then(flush) : Promise.resolve(); };
+    flush().then(function () {
+      return postJSON('/api/notes-job?slug=' + encodeURIComponent(slug), {});
+    }).then(function (r) {
+      if (!r.ok) { say(errText(r)); return; }
+      say('Notes sent to Claude');
+      // the server bumped rev: take the new rev only if its marks are exactly ours (else the next save gets 409 and reloads)
+      return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
+        if (!isProj() || PROJ.file !== f) return;
+        PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
+        if (!saving && !saveSnap && JSON.stringify(d.marks || []) === JSON.stringify(marks)) PROJ.rev = d.rev;
+      }).catch(function () {});
+    }).then(function () { sending = false; renderReview(); });
+  }
+
+  // Words found: word (count) rows that open to times; tap time = play 3 s from t-1; Mute/Unmute = M mark on or off.
+  var wOpen = {}, wStop = null;
+  function playAt(t) {
+    clearTimeout(wStop);
+    v.currentTime = Math.max(0, t - 1);
+    var p = v.play(); if (p && p.catch) p.catch(function () {});
+    wStop = setTimeout(function () { if (!v.paused) v.pause(); }, 3000);
+  }
+  function renderWords() {
+    var b = $id('words');
+    if (!b) return;
+    b.textContent = '';
+    var W = isProj() ? PROJ.words || [] : [];
+    b.hidden = !W.length;
+    if (!W.length) return;
+    var G = groupWords(W), muted = W.filter(function (x) { return x.muted; }).length;
+    b.appendChild(el('div', 'rv-w-h', 'Words found: ' + W.length + ' (' + muted + ' muted)'));
+    G.forEach(function (g) {
+      var mc = g.items.filter(function (x) { return x.muted; }).length;
+      var r = el('button', 'rv-w-row' + (wOpen[g.word] ? ' on' : ''), (wOpen[g.word] ? '▾ ' : '▸ ') + g.word + ' (' + g.count + ')' + (mc ? ' · ' + mc + ' muted' : ''));
+      r.onclick = function () { wOpen[g.word] = !wOpen[g.word]; renderWords(); };
+      b.appendChild(r);
+      if (!wOpen[g.word]) return;
+      g.items.forEach(function (it) {
+        var d = el('div', 'rv-w-it');
+        var tb = el('button', 'rv-w-t', fmtc(it.t));
+        tb.onclick = function () { playAt(it.t); };
+        var mb = el('button', 'rv-w-m' + (it.muted ? ' on' : ''), it.muted ? 'Muted' : 'Not muted');
+        mb.onclick = function () {
+          marks = window.RV.wordsToggle(marks, it);
+          marks.sort(function (a, c) { return a.start - c.start; });
+          it.muted = !it.muted;
+          save(); render(); say(it.muted ? 'Muted' : 'Unmuted');
+        };
+        d.appendChild(tb); d.appendChild(mb);
+        b.appendChild(d);
+      });
+    });
+  }
+  // Called from index.html render() after the marks list is drawn.
+  function renderReview() { renderJob(); renderNeeds(); renderSend(); renderWords(); }
+  function initJobs() {
+    var sj = $id('startjob'), sn = $id('sendn');
+    if (sj) sj.onclick = openJob;
+    if (sn) sn.onclick = sendNotes;
+    setInterval(poll, 10000);
+  }
+
+  return {TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, open:open, close:close, decorate:decorate,
     cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;
