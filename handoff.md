@@ -1,6 +1,14 @@
-# Handoff — video editor (updated 2026-12-08)
+# Handoff — video editor (updated 2026-12-15)
 
 Start a new chat in the "Video editor" project with "continue" and read this first.
+
+## In progress: movie editor (mark tool upgrade), 2026-12-15
+- Design: docs/superpowers/specs/2026-12-15-movie-editor-design.md (approved by Ed). Plan 1 of 5: docs/superpowers/plans/2026-12-15-movie-editor-core.md. Work is on branch `movie-editor-core` (not pushed, not merged).
+- Plan 1 adds to the mark tool: projects (work/projects/<slug>/project.json), S sound and N note marks with optional notes, a cut strip under the seek bar, see-through black cut preview (85%, ⚙ Settings), Skip cuts, Start job picker (movie, words/scenes/music, Go), Send notes to Claude, job status line, Needs you box, Words found. Start job and Send notes only work over the Tailscale address; in Plan 1 they only QUEUE a request in work/projects/queue (no runner yet: Plan 2).
+- Side-by-side TEST copy running now: https://hal9000-admin.tailf9328.ts.net:8796/ (systemd `marker-next.service`, files in work/tools/marker-next, `tailscale serve --https=8796`). The live tool on 8797 (`marker-tool.service`, work/tools/marker) is untouched.
+- Waiting on Ed: try the 8796 test copy on his phone (old marking unchanged, S/N notes, strip, cut overlay, Start job picker). Only after he says it works: Task 10 swaps it into 8797 (backups first).
+- Undo of the test copy: `sudo sh -c 'systemctl disable --now marker-next; tailscale serve --https=8796 off; rm -f /etc/systemd/system/marker-next.service; systemctl daemon-reload'`; files: work/tools/marker-next (can be removed after Ed OKs), work/projects (new, empty apart from anything Ed creates).
+- Later plans: 2 job runner + headless passes + low-res drafts (out/drafts), 3 Approve & render, 4 music changer (optional, off by default), 5 Halloween migration. Then YouTube editor, then slideshow tool.
 
 ## Done: base container
 - Container `video-editor` BUILT and RUNNING on hal9000 (OMV Compose entry "video-editor", uuid c4d22189-a966-40bb-bfec-a795321791b8, file /Compose/video-editor/compose.yml).
