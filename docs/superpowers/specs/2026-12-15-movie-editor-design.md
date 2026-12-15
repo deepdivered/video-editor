@@ -102,6 +102,19 @@ Modeled on VidAngel-style filter categories. Step 2 of Start job (decided before
 - **Check my notes**: Ed tells Claude (chat, or a "Send notes to Claude" button that queues a notes job the same way). Claude handles each open note, sets status done with a one-line reply, bumps `rev`, makes a new draft.
 - **Final render**: only after Ed's OK on a plain-words plan (plan-for-approval). Renders to a new file name in `/videos/out`, then join checks (render-and-check-joins) and a nude_scan rescan.
 
+### Music changer (Ed, 2026-12-15) — optional, a tick in the pre-job picker
+Off unless Ed ticks **Change music** in step 2 of Start job (or turns it on later for a project). When on, the job adds these passes:
+1. **Split the soundtrack** into dialog / music / effects stems (whole film; heavy, runs as its own step under the one-heavy-job rule).
+2. **Find the music.** Scan the music stem (speech band filtered out, see below) for where music is playing and where it is not → a list of music blocks with start/end, plus a **level curve** for each block (loudness every fraction of a second, so every rise, fall and fade is captured).
+3. **Measure each block**: loudness, key, tempo, plus brightness/bass/energy (audio_measure.py).
+4. **Measure the music library** the same way. Results are cached, so each library track is listened to once; only new files get measured on later jobs.
+5. **Match** a library track to each block (music_match.py: key, tempo, mood/energy, length; no repeats unless Ed allows repeats). Keep the next 2 best as alternates.
+6. **Place** each chosen track only inside its original music block, trimmed to fit with short fades; no music where the film had none.
+7. **Follow the original level**: the new track's volume is shaped to the block's level curve, so it rises and falls exactly where the original did.
+8. **Mix**: dialog + effects + new music for those blocks; the rest of the film keeps its original audio.
+9. **Review in the tool**: music blocks show green on the timeline with the chosen track's name; tap one to hear it, swap to an alternate or any library track, or move its level with the slider. S notes ("too loud", "change track") work as usual.
+Existing tools cover steps 3–5 today (blocks were picked by hand); new work is automatic block finding (2), level-curve following (7), the library cache (4) and the review UI (9).
+
 ### Audio: matching the original music level (Ed, 2026-12-15) — only when Music tools are on
 Mostly unique to the Halloween fan edit; off by default and not part of a normal clean-edit job.
 Replacement music is leveled to follow the original film's music loudness (music_match / match-look-and-loudness). That works except during dialog, where replacement music comes out as loud as the words. Ed's diagnosis: the separated original *music* stem has dialog bleeding into it, so the level measurement sees speech peaks and thinks the music is loud there.
