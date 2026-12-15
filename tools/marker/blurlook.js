@@ -90,7 +90,7 @@ var BLX = (function () {
       '<div class="blx-tabs"><button data-tab="this">This blur</button><button data-tab="def">Default</button></div>' +
       '<div class="blx-who"></div>' +
       '<div class="blx-r"><button class="blx-on"></button><button class="blx-hold">Hold = original</button><button class="blx-lines">Hide lines</button></div>' +
-      '<div class="blx-r"><button class="blx-play">Play this blur</button><button class="blx-loop">Loop: off</button></div>' +
+      '<div class="blx-r"><button class="blx-play">Play this blur</button><button class="blx-loop">Loop: off</button><button class="blx-hit" hidden>Box from detector</button></div>' +
       '<label class="blx-s"><b>Effect</b><select class="blx-eff"><option value="mb">Mosaic + blur</option><option value="b">Blur only</option><option value="m">Mosaic only</option><option value="k">Solid black</option></select></label>';
     SL.forEach(function (s) { h += '<label class="blx-s" data-k="' + s[0] + '"><b>' + s[1] + '</b><input type="range" min="' + s[2] + '" max="' + s[3] + '"><span></span></label>'; });
     h += '<div class="rvp-b"><button class="blx-reset">Back to default</button><button class="blx-save on">Save as default</button><button class="blx-x">Close</button></div>';
@@ -103,6 +103,7 @@ var BLX = (function () {
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { hb.addEventListener(ev, function () { if (hold) { hold = false; draw(); } }); });
     P.querySelector('.blx-lines').onclick = function () { hideLines = !hideLines; show(); draw(); };
     P.querySelector('.blx-play').onclick = playThis;
+    P.querySelector('.blx-hit').onclick = boxFromDetector;
     P.querySelector('.blx-loop').onclick = function () { loop = !loop; show(); };
     P.querySelector('.blx-eff').onchange = function (e) { setKey('effect', e.target.value); };
     P.querySelectorAll('.blx-s[data-k]').forEach(function (l) {
@@ -146,6 +147,7 @@ var BLX = (function () {
     P.querySelector('.blx-lines').classList.toggle('on', hideLines);
     P.querySelector('.blx-loop').textContent = 'Loop: ' + (loop ? 'on' : 'off');
     P.querySelector('.blx-play').disabled = !m;
+    P.querySelector('.blx-hit').hidden = !hasHits || def || !/K4/.test(typeof file === 'string' ? file : '');
     P.querySelector('.blx-eff').value = look.effect;
     SL.forEach(function (s) {
       var l = P.querySelector('.blx-s[data-k="' + s[0] + '"]'), val = look[s[0]] * s[4];
@@ -166,6 +168,22 @@ var BLX = (function () {
   }
   function close() { if (P) P.hidden = true; hold = false; draw(); }
   function toggle() { if (P && !P.hidden) close(); else open(); }
+
+  // ---- Box from detector: puts the picked blur on the detector's box at this frame ----
+  var hasHits = false;
+  function boxFromDetector() {
+    var m = target(), t = +v.currentTime.toFixed(3);
+    if (!m) { say('Pick a blur first'); return; }
+    if (m.end !== undefined && (t < m.start - 0.05 || t > m.end + 0.05)) { say('Go to a frame inside this blur first'); return; }
+    var off = RV.clockOffset(file), tm = t + off;   // detector times are on the movie clock
+    fetch('/api/hit?t=' + tm.toFixed(2)).then(function (r) { return r.json(); }).then(function (h) {
+      var q = RV.hitShape(h, tm);
+      if (!q) { say('No detector box near this time'); return; }
+      var ids = (m.pts || []).filter(function (p) { return p.w; }).map(function (p) { return p.id || 0; });
+      var id = sel && sel.m === m ? sel.id : ids.length ? Math.min.apply(null, ids) : 0;
+      setKF(m, id, q, t); save(); draw(); say('Blur moved to the detector box');
+    }).catch(function () { say('Detector box not available'); });
+  }
 
   // ---- Play this blur ----
   function playThis() {
@@ -193,6 +211,7 @@ var BLX = (function () {
     fetch('/api/style').then(function (r) { return r.json(); }).then(function (s) {
       if (s && s.effect) { DEF = Object.assign({}, RV.LOOK_DEF, s); defDirty = false; show(); draw(); }
     }).catch(function () {});
+    fetch('/api/hit?t=0').then(function (r) { return r.json(); }).then(function (h) { hasHits = !!(h && h.d); show(); }).catch(function () {});
     var b = $('blook');
     if (b) b.onclick = toggle;
     // follow the picked blur while the panel is open

@@ -145,21 +145,6 @@ var RV = (function () {
     if (h) return h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
     return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
   }
-  // Blur lab hand-back: outs = one {file,start,isCur,id,shape,pts} or a list of them.
-  // Replaces that shape's keyframes in its B mark; returns how many saved marks changed.
-  function applyLabOuts(ms, cur, outs, file) {
-    var L = Array.isArray(outs) ? outs : outs ? [outs] : [], n = 0;
-    L.forEach(function (O) {
-      if (!O || O.file !== file || !Array.isArray(O.pts)) return;
-      var m = O.isCur ? cur : (ms || []).filter(function (x) { return x.mode === 'B' && x.start == O.start; })[0];
-      if (!m) return;
-      m.pts = (m.pts || []).filter(function (r) { return !(r.w && (r.id || 0) == O.id); }).concat(O.pts);
-      m.pts.sort(function (p, q) { return p.t - q.t; });
-      m.shape = O.shape || m.shape;
-      if (m !== cur) n++;
-    });
-    return n;
-  }
   // ---- blur look (preview matches tools/auto_blur.py for hand-drawn shapes: no pad, sizes in 1080p pixels) ----
   var LOOK_KEYS = ['effect', 'cell', 'sigma', 'darken', 'pad', 'feather'];
   var LOOK_DEF = {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20};
@@ -189,9 +174,24 @@ var RV = (function () {
     lead = lead == null ? 1 : lead;
     return [Math.max(0, m.start - lead), m.end + lead];
   }
+  // Box from detector: /api/hit answer -> shape {x,y,w,h,a} (fractions, centre), or null if no box within 1 s
+  function hitShape(h, t) {
+    if (!h || !h.d || !h.d.length || !(Math.abs(h.t - t) < 1)) return null;
+    var b = h.d[0].b, r4 = function (v) { return Math.round(v * 1e4) / 1e4; };
+    return {x: r4((b[0] + b[2] / 2) / 1920), y: r4((b[1] + b[3] / 2) / 1080), w: r4(Math.max(0.01, b[2] / 1920)), h: r4(Math.max(0.01, b[3] / 1080)), a: 0};
+  }
+  // Detector blurs load by themselves the first time a clip is opened; after that they live in the
+  // marks file (done flag), so a blur Ed deleted does not come back.
+  function autoFirstOpen(ms, det, done) {
+    ms = ms || [];
+    if (done || ms.some(function (m) { return m.auto; })) return {marks: ms, added: 0, done: true};
+    if (!det || !det.length) return {marks: ms, added: 0, done: false};
+    var out = ms.concat(det).sort(function (a, b) { return a.start - b.start; });
+    return {marks: out, added: det.length, done: true};
+  }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, applyLabOuts:applyLabOuts, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

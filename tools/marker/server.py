@@ -74,7 +74,6 @@ class H(BaseHTTPRequestHandler):
             ct={'json':'application/manifest+json','js':'application/javascript','png':'image/png','css':'text/css'}[p.rsplit('.',1)[1]]
             return self.send(200,open(HERE+p,'rb').read(),ct)
         if p=='/': return self.send(200,open(HERE+'/index.html','rb').read(),'text/html; charset=utf-8')
-        if p=='/lab': return self.send(200,open(HERE+'/lab.html','rb').read(),'text/html; charset=utf-8')
         if p=='/api/style':
             f=MARKS+'/blur_style.json'
             return self.send(200,open(f,'rb').read() if os.path.exists(f) else b'{}')

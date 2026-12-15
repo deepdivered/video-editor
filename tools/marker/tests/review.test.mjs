@@ -291,26 +291,6 @@ test('bigTime shows m:ss.ss, or h:mm:ss.s past an hour', () => {
   assert.equal(RV.bigTime(-3), '0:00.00');
 });
 
-test('applyLabOuts puts back every blur edited in the lab (one or many)', () => {
-  const a = {mode:'B', start:10, end:12, shape:'oval', pts:[{t:10, id:0, x:0.1, y:0.1, w:0.1, h:0.1}, {t:10, id:1, x:0.9, y:0.9, w:0.1, h:0.1}]};
-  const b = {mode:'B', start:20, end:22, pts:[{t:20, id:0, x:0.5, y:0.5, w:0.2, h:0.2}]};
-  const ms = [a, b, {mode:'C', start:10, end:11}];
-  const outs = [
-    {file:'prev/x.mp4', start:10, id:0, shape:'rect', pts:[{t:10, id:0, x:0.3, y:0.3, w:0.1, h:0.1}, {t:11, id:0, x:0.4, y:0.3, w:0.1, h:0.1}]},
-    {file:'prev/x.mp4', start:20, id:0, pts:[{t:20, id:0, x:0.6, y:0.5, w:0.2, h:0.2}]},
-    {file:'prev/other.mp4', start:20, id:0, pts:[]}
-  ];
-  assert.equal(RV.applyLabOuts(ms, null, outs, 'prev/x.mp4'), 2);
-  assert.deepEqual(a.pts.map(q => [q.t, q.id, q.x]), [[10, 1, 0.9], [10, 0, 0.3], [11, 0, 0.4]].sort((p, q) => p[0] - q[0]));
-  assert.equal(a.shape, 'rect');
-  assert.equal(b.pts[0].x, 0.6);
-  // old single-object form still works
-  const c = {mode:'B', start:5, end:6, pts:[]};
-  assert.equal(RV.applyLabOuts([c], null, {file:'f', start:5, id:0, pts:[{t:5, id:0, x:0.2, y:0.2, w:0.1, h:0.1}]}, 'f'), 1);
-  assert.equal(c.pts.length, 1);
-  assert.equal(RV.applyLabOuts([c], null, null, 'f'), 0);
-});
-
 test('effStyle: a blur\'s own look overrides the default, key by key', () => {
   const def = {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20, shape:'oval'};
   assert.deepEqual(RV.effStyle(def, {mode:'B'}), {effect:'mb', cell:28, sigma:15, darken:0, pad:0.5, feather:20});
@@ -335,4 +315,25 @@ test('fxRegion: canvas box a shape covers, rotated shapes use their bounding box
 test('blurSegment plays from 1 s before to 1 s after the blur', () => {
   assert.deepEqual(RV.blurSegment({start:10, end:12}), [9, 13]);
   assert.deepEqual(RV.blurSegment({start:0.5, end:2}, 1), [0, 3]);
+});
+
+test('hitShape turns a detector box (1080p pixels, top-left) into a centred shape, only when near in time', () => {
+  assert.deepEqual(RV.hitShape({t:10.2, d:[{b:[960, 540, 192, 108]}]}, 10), {x:0.55, y:0.55, w:0.1, h:0.1, a:0});
+  assert.equal(RV.hitShape({t:12, d:[{b:[0, 0, 10, 10]}]}, 10), null);
+  assert.equal(RV.hitShape({}, 10), null);
+  assert.equal(RV.hitShape({t:10, d:[]}, 10), null);
+});
+
+test('autoFirstOpen adds detector blurs once, never twice, and keeps Ed\'s own marks', () => {
+  const mine = [{mode:'C', start:5, end:6}];
+  const det = [{mode:'B', start:3, end:4, auto:true, pts:[]}, {mode:'B', start:8, end:9, auto:true, pts:[]}];
+  const r = RV.autoFirstOpen(mine, det, false);
+  assert.equal(r.added, 2);
+  assert.deepEqual(r.marks.map(m => m.start), [3, 5, 8]);
+  assert.equal(r.done, true);
+  assert.equal(RV.autoFirstOpen(mine, det, true).added, 0);                       // already loaded once (maybe Ed deleted some)
+  assert.equal(RV.autoFirstOpen([det[0]], det, false).added, 0);                  // file already has detector blurs
+  assert.equal(RV.autoFirstOpen([det[0]], det, false).done, true);
+  const none = RV.autoFirstOpen(mine, [], false);
+  assert.equal(none.added, 0); assert.equal(none.done, false);
 });
