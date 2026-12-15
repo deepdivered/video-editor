@@ -1,0 +1,12 @@
+[Unit]
+Description=Ed's video mark tool (cut/pan/blur marks)
+After=network-online.target tailscaled.service
+[Service]
+User=claude-ops
+WorkingDirectory=/srv/mergerfs/storage/storage/videos/library/editor/work/tools/marker
+ExecStart=/usr/bin/python3 /srv/mergerfs/storage/storage/videos/library/editor/work/tools/marker/server.py
+Restart=always
+MemoryMax=256M
+Nice=10
+[Install]
+WantedBy=multi-user.target

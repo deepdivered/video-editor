@@ -1,0 +1,78 @@
+# Mark tool server: serves index.html, videos (with Range) from out/ and previews/, saves marks JSON to work/marks
+import os,json,re,urllib.parse
+from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+W='/srv/mergerfs/storage/storage/videos/library/editor/work'
+ROOTS={'out':'/srv/mergerfs/storage/storage/videos/out','prev':W+'/zz_music/previews'}
+MARKS=W+'/marks'; HERE=os.path.dirname(os.path.abspath(__file__))
+class H(BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def send(self,code,body,ct='application/json',extra=None):
+        self.send_response(code); self.send_header('Content-Type',ct); self.send_header('Content-Length',str(len(body)))
+        for k,v in (extra or {}).items(): self.send_header(k,v)
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query); p=urllib.parse.unquote(u.path)
+        if p in('/manifest.json','/sw.js','/icon-192.png','/icon-512.png'):
+            ct={'json':'application/manifest+json','js':'application/javascript','png':'image/png'}[p.rsplit('.',1)[1]]
+            return self.send(200,open(HERE+p,'rb').read(),ct)
+        if p=='/': return self.send(200,open(HERE+'/index.html','rb').read(),'text/html; charset=utf-8')
+        if p=='/lab': return self.send(200,open(HERE+'/lab.html','rb').read(),'text/html; charset=utf-8')
+        if p=='/api/style':
+            f=MARKS+'/blur_style.json'
+            return self.send(200,open(f,'rb').read() if os.path.exists(f) else b'{}')
+        if p=='/api/auto':
+            n=q.get('file',[''])[0]; k='K4' if 'K4' in n else 'K3' if 'K3' in n else ''
+            f=MARKS+'/auto_'+k+'.json'
+            return self.send(200,open(f,'rb').read() if k and os.path.exists(f) else b'{"marks":[]}')
+        if p=='/api/hit':
+            t=float(q.get('t',['0'])[0]); best=None
+            try:
+                D=json.load(open(W+'/tools/nudescan/k4_low.json'))
+                for h in D['hits']:
+                    if best is None or abs(h['t']-t)<abs(best['t']-t): best=h
+            except Exception: pass
+            return self.send(200,json.dumps(best or {}).encode())
+        if p=='/api/list':
+            L=[]
+            for r,d in ROOTS.items():
+                for n in sorted(os.listdir(d)):
+                    if n.lower().endswith(('.mp4','.m4v')): L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
+            return self.send(200,json.dumps(L).encode())
+        if p=='/api/marks':
+            f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
+            return self.send(200,open(f,'rb').read() if os.path.exists(f) else b'{"marks":[]}')
+        if p.startswith('/v/'):
+            r,_,n=p[3:].partition('/'); d=ROOTS.get(r); f=os.path.join(d,os.path.basename(n)) if d else ''
+            if not d or not os.path.isfile(f): return self.send(404,b'no')
+            size=os.path.getsize(f); a,b=0,size-1; code=200; hd={'Accept-Ranges':'bytes'}
+            m=re.match(r'bytes=(\d*)-(\d*)',self.headers.get('Range',''))
+            if m:
+                if m.group(1)!='': a=int(m.group(1))
+                if m.group(2)!='': b=min(int(m.group(2)),size-1)
+                if m.group(1)=='' and m.group(2)!='': a=max(0,size-int(m.group(2))); b=size-1
+                code=206; hd['Content-Range']='bytes %d-%d/%d'%(a,b,size)
+            self.send_response(code); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Length',str(b-a+1))
+            for k,v in hd.items(): self.send_header(k,v)
+            self.end_headers()
+            try:
+                with open(f,'rb') as fh:
+                    fh.seek(a); left=b-a+1
+                    while left>0:
+                        c=fh.read(min(1<<20,left))
+                        if not c: break
+                        self.wfile.write(c); left-=len(c)
+            except Exception: pass
+            return
+        self.send(404,b'no')
+    def do_POST(self):
+        u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
+        if u.path=='/api/style':
+            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
+            open(MARKS+'/blur_style.json','wb').write(body); return self.send(200,b'{"ok":true}')
+        if u.path=='/api/marks':
+            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n)
+            json.loads(body)
+            f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
+            open(f,'wb').write(body); return self.send(200,b'{"ok":true}')
+        self.send(404,b'no')
+ThreadingHTTPServer((os.environ.get('MARK_BIND','192.168.1.111'),8797),H).serve_forever()

@@ -1,0 +1,90 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blur lab</title>
+<style>body{margin:0;background:#14161a;color:#eee;font:16px system-ui}#w{position:relative}canvas{width:100%;display:block;background:#000;touch-action:none}
+.r{display:flex;flex-wrap:wrap;gap:6px;padding:6px;align-items:center}button,select,input[type=number]{font-size:16px;padding:10px 12px;border-radius:8px;border:1px solid #444;background:#1f232b;color:#eee}button.on{background:#4f8cff;color:#fff}
+.s{display:flex;align-items:center;gap:8px;padding:2px 10px}.s input{flex:1}.s b{min-width:64px}a{color:#4f8cff}body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}input,select,textarea{-webkit-user-select:text;user-select:text}button{touch-action:manipulation}#w{overflow:hidden;touch-action:none}canvas{transform-origin:0 0}
+@media (orientation:landscape) and (max-height:700px){#lw{display:flex;height:calc(100vh - 56px)}#w{flex:0 0 58%;align-self:center}#ctl{flex:1;overflow-y:auto;height:100%}}
+</style></head><body>
+<div class="r"><a id="back" href="/">&larr; Back to Mark tool</a><span id="st"></span></div>
+<div id="lw"><div id="w"><canvas id="c" width="1920" height="1080"></canvas></div>
+<video id="v" playsinline preload="auto" muted style="display:none"></video>
+<div id="ctl"><div class="r"><button id="zi">Zoom +</button><button id="zo">Zoom &minus;</button><button id="zr">Reset zoom</button></div>
+<div class="r"><button id="m10">-1s</button><button id="m1">-1f</button><input type="number" id="t" step="0.01" style="display:none"><button id="p1">+1f</button><button id="p10">+1s</button><button id="go" style="display:none">Go</button></div>
+<div class="r"><button class="pre">47:58.0</button><button class="pre">48:00.5</button><button class="pre">48:31.0</button><button class="pre">50:32.0</button><button class="pre">50:40.0</button><button id="hit">Box from detector</button></div>
+<div class="r"><select id="fx"><option value="mb">Mosaic + blur</option><option value="b">Blur only</option><option value="m">Mosaic only</option><option value="k">Solid black</option></select><button id="sh">Shape: rect</button><button id="rst">Reset shape</button><button id="orig">Hold = original</button><button id="hl">Hold = hide lines</button></div>
+<div class="s"><b>Cell</b><input type="range" id="cell" min="4" max="150" value="28"><span id="cellv">28</span></div>
+<div class="s"><b>Blur</b><input type="range" id="sig" min="0" max="80" value="15"><span id="sigv">15</span></div>
+<div class="s"><b>Darken</b><input type="range" id="dk" min="0" max="100" value="0"><span id="dkv">0</span></div>
+<div class="s"><b>Feather</b><input type="range" id="fe" min="0" max="80" value="20"><span id="fev">20</span></div>
+<div class="s"><b>Pad</b><input type="range" id="pad" min="0" max="100" value="50"><span id="padv">50</span></div>
+<div class="r"><button id="save">Save this style</button><span id="msg"></span></div>
+<p style="padding:0 10px;color:#9aa">Drag on empty picture to draw a box, drag inside to move it, white dots stretch, yellow dot twists. Frame comes from v10 (before blur). Times are v10 clock seconds.</p>
+</div></div>
+<script>
+const $=i=>document.getElementById(i),v=$('v'),cv=$('c'),ctx=cv.getContext('2d'),FPS=24000/1001,NAME='Rob Zombie\'s Halloween - (The 1978 Cut Extended v10).mp4';
+const U=new URLSearchParams(location.search),F=U.get('f');v.src=F?'/v/'+F:'/v/out/'+encodeURIComponent(NAME);if(F)document.querySelectorAll('.pre').forEach(b=>b.style.display='none');
+let box=[700,350,420,300],shape='rect',showOrig=false,drag=null;
+let LAB=null,K=[];try{const o=JSON.parse(sessionStorage.getItem('mk_lab')||'null');if(o&&o.file===F){LAB=o;K=o.pts.slice().sort((a,b)=>a.t-b.t)}}catch(e){}
+function kfAt(t){if(!K.length)return null;if(t<=K[0].t)return K[0];const z=K[K.length-1];if(t>=z.t)return z;for(let i=0;i<K.length-1;i++)if(t>=K[i].t&&t<K[i+1].t){const w=(t-K[i].t)/(K[i+1].t-K[i].t),o={};for(const k of 'xywh')o[k]=K[i][k]*(1-w)+K[i+1][k]*w;o.a=(K[i].a||0)*(1-w)+(K[i+1].a||0)*w;return o}return z}
+function applyKF(){const q=kfAt(v.currentTime);if(q&&!dr){box=[(q.x-q.w/2)*1920,(q.y-q.h/2)*1080,q.w*1920,q.h*1080];ang=q.a||0}}
+function storeOut(){try{sessionStorage.setItem('mk_lab_out',JSON.stringify({file:F,start:LAB.start,isCur:LAB.isCur,id:LAB.id,shape,pts:K}))}catch(e){}}
+function setKFlab(){const t=+v.currentTime.toFixed(3),X=box[0]+box[2]/2,Y=box[1]+box[3]/2;K=K.filter(r=>Math.abs(r.t-t)>=0.005);K.push({t,id:LAB.id,x:+(X/1920).toFixed(4),y:+(Y/1080).toFixed(4),w:+Math.max(0.01,box[2]/1920).toFixed(4),h:+Math.max(0.01,box[3]/1080).toFixed(4),a:+ang.toFixed(4)});K.sort((a,b)=>a.t-b.t);storeOut();draw()}
+let ang=0,hideL=false;if(U.get('w')){ang=+U.get('a')||0;const X=+U.get('x'),Y=+U.get('y'),W=+U.get('w'),H=+U.get('h');box=[(X-W/2)*1920,(Y-H/2)*1080,W*1920,H*1080];shape=U.get('shape')||shape}
+const secs=s=>{s=String(s);const m=s.split(':');return m.length>1?(+m[0])*60+(+m[1]):+s};
+function seek(t){$('t').value=t.toFixed(2);v.currentTime=t}
+v.onseeked=draw;v.onloadeddata=()=>{if(!window.init){window.init=1;seek(U.get('t')?+U.get('t'):secs('47:58.0'))}};
+function draw(){applyKF();ctx.drawImage(v,0,0,1920,1080);if(!showOrig)fx();ctx.save();ctx.strokeStyle=hideL?'rgba(0,0,0,0)':'#fff';ctx.lineWidth=4/Z;ctx.translate(box[0]+box[2]/2,box[1]+box[3]/2);ctx.rotate(ang);ctx.beginPath();if(shape=='oval')ctx.ellipse(0,0,Math.max(1,box[2]/2),Math.max(1,box[3]/2),0,0,7);else ctx.rect(-box[2]/2,-box[3]/2,box[2],box[3]);ctx.stroke();ctx.restore();if(!hideL)drawH();
+$('st').textContent='  '+ (v.currentTime/60|0)+':'+(v.currentTime%60).toFixed(2);if(F)$('back').href='/?f='+encodeURIComponent(F)+'&t='+v.currentTime.toFixed(3)}
+function fx(){const k=$('fx').value,cell=+$('cell').value,sig=+$('sig').value,dk=+$('dk').value/100,pad=+$('pad').value/100,fe=+$('fe').value;
+const X=box[0]+box[2]/2,Y=box[1]+box[3]/2,Wp=box[2]*(1+2*pad),Hp=box[3]*(1+2*pad),ca=Math.cos(ang),sa=Math.sin(ang);let hx,hy;
+if(shape=='oval'){hx=Math.hypot(Wp/2*ca,Hp/2*sa);hy=Math.hypot(Wp/2*sa,Hp/2*ca)}else{hx=Math.abs(Wp/2*ca)+Math.abs(Hp/2*sa);hy=Math.abs(Wp/2*sa)+Math.abs(Hp/2*ca)}
+const x=Math.max(0,Math.floor(X-hx)),y=Math.max(0,Math.floor(Y-hy)),w=Math.min(1920,Math.ceil(X+hx))-x,h=Math.min(1080,Math.ceil(Y+hy))-y;if(w<4||h<4)return;
+const t=document.createElement('canvas');t.width=w;t.height=h;const tc=t.getContext('2d');tc.drawImage(cv,x,y,w,h,0,0,w,h);
+let src=t;
+if(k=='mb'||k=='m'){const s=document.createElement('canvas');s.width=Math.max(1,w/cell|0);s.height=Math.max(1,h/cell|0);const sc=s.getContext('2d');sc.drawImage(t,0,0,s.width,s.height);const u=document.createElement('canvas');u.width=w;u.height=h;const uc=u.getContext('2d');uc.imageSmoothingEnabled=false;uc.drawImage(s,0,0,w,h);src=u}
+const E=document.createElement('canvas');E.width=w;E.height=h;const ec=E.getContext('2d');
+if(k=='k'){ec.fillStyle='#000';ec.fillRect(0,0,w,h)}else{ec.filter=(k=='m'||sig==0)?'none':'blur('+sig+'px)';ec.drawImage(src,0,0);ec.filter='none'}
+if(dk>0){ec.fillStyle='rgba(0,0,0,'+dk+')';ec.fillRect(0,0,w,h)}
+const M=document.createElement('canvas');M.width=w;M.height=h;const mc=M.getContext('2d');
+if(fe>0)mc.filter='blur('+fe/2+'px)';mc.translate(X-x,Y-y);mc.rotate(ang);mc.fillStyle='#fff';mc.beginPath();
+if(shape=='oval')mc.ellipse(0,0,Math.max(1,Wp/2-fe),Math.max(1,Hp/2-fe),0,0,7);else mc.rect(-Wp/2+fe,-Hp/2+fe,Math.max(1,Wp-2*fe),Math.max(1,Hp-2*fe));mc.fill();
+ec.globalCompositeOperation='destination-in';ec.drawImage(M,0,0);ctx.drawImage(E,x,y)}
+let SD=50,Z=1,PX=0,PY=0;let dr=null;
+function Hs(){const W=box[2],H=box[3],X=box[0]+W/2,Y=box[1]+H/2,c=Math.cos(ang),s=Math.sin(ang);const G=(lx,ly)=>[X+lx*c-ly*s,Y+lx*s+ly*c];const mk=(bx,by,ox,oy)=>[...G(bx+ox,by+oy),...G(bx,by)];const d=shape=='rect'?1:.7071,R=SD*.7071;return{top:mk(0,-H/2,0,-SD),bottom:mk(0,H/2,0,SD),left:mk(-W/2,0,-SD,0),right:mk(W/2,0,SD,0),rot:mk(-W/2*d,-H/2*d,-R,-R)}}
+function drawH(){const Hh=Hs();ctx.save();for(const k in Hh){const h=Hh[k];ctx.strokeStyle='#fff';ctx.lineWidth=4/Z;ctx.beginPath();ctx.moveTo(h[2],h[3]);ctx.lineTo(h[0],h[1]);ctx.stroke();ctx.fillStyle=k=='rot'?'#fc0':'#fff';ctx.strokeStyle='#000';ctx.lineWidth=3;ctx.beginPath();ctx.arc(h[0],h[1],12/Z,0,7);ctx.fill();ctx.stroke()}ctx.restore()}
+function inB(x,y){const W=box[2],H=box[3],ex=x-box[0]-W/2,ey=y-box[1]-H/2,lx=ex*Math.cos(ang)+ey*Math.sin(ang),ly=-ex*Math.sin(ang)+ey*Math.cos(ang),dx=lx/(W/2||1),dy=ly/(H/2||1);return shape=='rect'?(Math.abs(dx)<=1&&Math.abs(dy)<=1):(dx*dx+dy*dy<=1)}
+const PT=e=>{const r=cv.getBoundingClientRect(),k=1920/r.width;return[(e.clientX-r.left)*k,(e.clientY-r.top)*k]};
+cv.onpointerdown=e=>{const[x,y]=PT(e);cv.setPointerCapture(e.pointerId);const Hh=Hs(),X=box[0]+box[2]/2,Y=box[1]+box[3]/2;
+ for(const k in Hh)if(Math.hypot(x-Hh[k][0],y-Hh[k][1])<32/Z){dr={kind:k,b:box.slice(),a:ang,gx:x-Hh[k][0],gy:y-Hh[k][1],ang0:Math.atan2(y-Y,x-X)};return}
+ if(inB(x,y)){dr={kind:'move',b:box.slice(),x0:x,y0:y};return}
+ dr={kind:'new',x0:x,y0:y}};
+cv.onpointermove=e=>{if(!dr)return;dr.moved=true;const[x,y]=PT(e);
+ if(dr.kind=='new'){box=[Math.min(dr.x0,x),Math.min(dr.y0,y),Math.abs(x-dr.x0)+4,Math.abs(y-dr.y0)+4];ang=0}
+ else if(dr.kind=='move'){box=[dr.b[0]+x-dr.x0,dr.b[1]+y-dr.y0,dr.b[2],dr.b[3]]}
+ else if(dr.kind=='rot'){const X=dr.b[0]+dr.b[2]/2,Y=dr.b[1]+dr.b[3]/2;let na=dr.a+Math.atan2(y-Y,x-X)-dr.ang0;ang=Math.atan2(Math.sin(na),Math.cos(na))}
+ else{const W0=dr.b[2],H0=dr.b[3],X=dr.b[0]+W0/2,Y=dr.b[1]+H0/2,a=dr.a,c=Math.cos(a),s_=Math.sin(a),hx=x-dr.gx-X,hy=y-dr.gy-Y,lx=hx*c+hy*s_,ly=-hx*s_+hy*c,k=dr.kind;let l=-W0/2,r=W0/2,tp=-H0/2,bt=H0/2;
+  if(k=='top')tp=ly+SD;else if(k=='bottom')bt=ly-SD;else if(k=='left')l=lx+SD;else r=lx-SD;
+  const L=Math.min(l,r),R=Math.max(l,r),T=Math.min(tp,bt),B=Math.max(tp,bt),cx=(L+R)/2,cy=(T+B)/2,nX=X+cx*c-cy*s_,nY=Y+cx*s_+cy*c;box=[nX-(R-L)/2,nY-(B-T)/2,R-L,B-T];ang=a}
+ draw()};
+cv.onpointerup=()=>{const was=dr;dr=null;if(was&&was.moved&&LAB)setKFlab()};
+for(const i of['cell','sig','dk','pad','fe'])$(i).oninput=()=>{$(i+'v').textContent=$(i).value;draw()};$('fx').onchange=draw;
+$('rst').onclick=()=>{box=[700,350,420,300];ang=0;if(LAB)setKFlab();else draw()};$('sh').onclick=()=>{shape=shape=='rect'?'oval':'rect';$('sh').textContent='Shape: '+shape;if(LAB)storeOut();draw()};
+$('hl').onpointerdown=e=>{e.preventDefault();hideL=true;draw()};$('hl').onpointerup=$('hl').onpointerleave=$('hl').onpointercancel=()=>{hideL=false;draw()};$('orig').onpointerdown=()=>{showOrig=true;draw()};$('orig').onpointerup=$('orig').onpointerleave=()=>{showOrig=false;draw()};
+function hold(b,fn,ms,rep){let to=null,iv=null;const stop=()=>{clearTimeout(to);clearInterval(iv);to=iv=null};b.onpointerdown=e=>{e.preventDefault();stop();fn();to=setTimeout(()=>{iv=setInterval(rep||fn,ms)},350)};for(const ev of['pointerup','pointerleave','pointercancel'])b.addEventListener(ev,stop);b.oncontextmenu=e=>e.preventDefault()}
+hold($('m10'),()=>seek(v.currentTime-1),100,()=>seek(v.currentTime-0.1));hold($('p10'),()=>seek(v.currentTime+1),100,()=>seek(v.currentTime+0.1));hold($('m1'),()=>seek(v.currentTime-1/FPS),333);hold($('p1'),()=>seek(v.currentTime+1/FPS),333);$('go').onclick=()=>seek(secs($('t').value));
+for(const b of document.querySelectorAll('.pre'))b.onclick=()=>seek(secs(b.textContent));
+$('hit').onclick=async()=>{const h=await(await fetch('/api/hit?t='+v.currentTime.toFixed(2))).json();if(h.d&&h.d.length&&Math.abs(h.t-v.currentTime)<1){box=h.d[0].b.slice();ang=0;if(LAB)setKFlab();else draw()}else $('msg').textContent='no detector box near this time'};
+$('save').onclick=async()=>{await fetch('/api/style',{method:'POST',body:JSON.stringify({effect:$('fx').value,cell:+$('cell').value,sigma:+$('sig').value,darken:+$('dk').value/100,pad:+$('pad').value/100,feather:+$('fe').value,shape})});$('msg').textContent='Saved. I will use this style for the real blur.'};
+fetch('/api/style').then(r=>r.json()).then(s=>{if(s.effect){$('fx').value=s.effect;$('cell').value=s.cell;$('sig').value=s.sigma;$('dk').value=s.darken*100;$('pad').value=s.pad*100;$('fe').value=s.feather==null?20:s.feather;shape=U.get('shape')||s.shape||'rect';$('sh').textContent='Shape: '+shape;for(const i of['cell','sig','dk','pad','fe'])$(i+'v').textContent=$(i).value}});
+
+function clampZ(){const w=cv.clientWidth,h=cv.clientHeight;Z=Math.min(8,Math.max(1,Z));PX=Math.min(0,Math.max(w-w*Z,PX));PY=Math.min(0,Math.max(h-h*Z,PY))}
+function applyZ(){clampZ();cv.style.transform='translate('+PX+'px,'+PY+'px) scale('+Z+')';SD=50/Z;draw()}
+function zoomAt(cx,cy,nz){nz=Math.min(8,Math.max(1,nz));const c=[(cx-PX)/Z,(cy-PY)/Z];Z=nz;PX=cx-c[0]*Z;PY=cy-c[1]*Z;applyZ()}
+$('zi').onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,Z*1.5);$('zo').onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,Z/1.5);$('zr').onclick=()=>{Z=1;PX=PY=0;applyZ()};
+const ptrs=new Map();let g=null;
+function gStart(){const[a,b]=[...ptrs.values()],r=$('w').getBoundingClientRect(),mx=(a.x+b.x)/2-r.left,my=(a.y+b.y)/2-r.top;g={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,c:[(mx-PX)/Z,(my-PY)/Z],Z0:Z}}
+function gMove(){const[a,b]=[...ptrs.values()],r=$('w').getBoundingClientRect(),mx=(a.x+b.x)/2-r.left,my=(a.y+b.y)/2-r.top;Z=Math.min(8,Math.max(1,g.Z0*Math.hypot(a.x-b.x,a.y-b.y)/g.d0));PX=mx-g.c[0]*Z;PY=my-g.c[1]*Z;applyZ()}
+cv.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptrs.size==2){dr=null;gStart();e.stopImmediatePropagation()}else if(ptrs.size>2)e.stopImmediatePropagation()},true);
+cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(g){e.stopImmediatePropagation();gMove()}},true);
+for(const ev of['pointerup','pointercancel'])cv.addEventListener(ev,e=>{const was=!!g;ptrs.delete(e.pointerId);if(was){e.stopImmediatePropagation();if(ptrs.size<2)g=null}},true);
+window.addEventListener('resize',()=>applyZ());
+</script></body></html>
