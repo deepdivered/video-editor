@@ -43,7 +43,7 @@ This is the first of three tools (movie editor → YouTube editor → slideshow 
 2. Separate new tool reusing the mark tool's code: zero risk to the current tool, but two apps and blur fixes made twice.
 3. Build into the Hal Video cockpit (:8766): runs in the container (restart per change), made for short videos, no blur shape tools. Rejected.
 
-Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Draft previews: Ed allowed **automatic low-res drafts** (scratch only, never in `out`).
+Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Draft previews: Ed allowed **automatic low-res drafts**, saved in `out/drafts/`.
 
 ## The design
 
@@ -73,9 +73,10 @@ Modeled on VidAngel-style filter categories. Step 2 of Start job (decided before
 - Changing a choice on an existing project re-applies it to that project's marks (e.g. switching heard-not-seen from Mute to Cut turns those M marks into C marks) and makes a new draft.
 
 ### Draft preview (Ed, 2026-12-15)
+- Folders (Ed, 2026-12-15): SMB share `storage/videos` = `/srv/mergerfs/storage/storage/videos` (container `/videos`). `in/` holds the movies to work on **and** any extra clips to add to an edit (e.g. fan footage pieces); `out/` holds finished videos and draft previews.
 - Full length, in source time (so marks made on the draft need no time conversion). Blurs and pans are baked in.
 - Proposed CUT stretches: covered by a dark, slightly see-through layer (default about 85% black, adjustable in Settings) with a red "CUT m:ss" label and no sound, so Ed can tell which shot is being cut without seeing it clearly. Playback can skip cuts (toggle). Ed moves a cut's edges with the frame buttons, watching the clean shots either side.
-- Low-res (about 640 wide), fast encode, saved in the project folder only.
+- Low-res (about 640 wide), fast encode. Saved in `/videos/out/drafts/` as `<Title> - draft N (low-res).mp4` (Ed, 2026-12-15: finished videos and previews both go in `out`; the `drafts/` subfolder and name keep them apart from finals). Old drafts stay until Ed approves deleting them.
 
 ### Mark tool upgrade (phone)
 - Top: **Project** picker (new) next to the existing clip picker. Opening a project loads its latest draft preview and its marks.
@@ -97,7 +98,7 @@ Modeled on VidAngel-style filter categories. Step 2 of Start job (decided before
   6. per scene: CUT by default; blur / small cuts / pan when it is important to the story, flagged `unsure`;
   7. tracked blur (auto_blur.py) on detector hits inside blur scenes, added as B marks with `by: claude`;
   8. swear mutes (mute-swearing rules) as M marks — a standard step in every clean-edit job, Ed uses it often;
-  9. low-res draft preview (e.g. 640 wide, fast preset; plus stems only if Music tools are on), saved in the project folder; never in `/videos/out`.
+  9. low-res draft preview (e.g. 640 wide, fast preset; plus stems only if Music tools are on), saved in `/videos/out/drafts/` (see Draft preview).
 - Safety: one job at a time; the runner refuses to start while another heavy job runs and waits instead; heavy container work gets memory/CPU caps and `nice -n 19`. The headless run gets an allow-list limited to `docker exec video-editor`, the work tools, web lookups and writing inside the project folder; no deletes outside its own scratch, no edits to compose files, Jellyfin, or the library.
 - **Check my notes**: Ed tells Claude (chat, or a "Send notes to Claude" button that queues a notes job the same way). Claude handles each open note, sets status done with a one-line reply, bumps `rev`, makes a new draft.
 - **Final render**: only after Ed's OK on a plain-words plan (plan-for-approval). Renders to a new file name in `/videos/out`, then join checks (render-and-check-joins) and a nude_scan rescan.
