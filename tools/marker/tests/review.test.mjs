@@ -290,3 +290,23 @@ test('bigTime shows m:ss.ss, or h:mm:ss.s past an hour', () => {
   assert.equal(RV.bigTime(3725.5), '1:02:05.5');
   assert.equal(RV.bigTime(-3), '0:00.00');
 });
+
+test('applyLabOuts puts back every blur edited in the lab (one or many)', () => {
+  const a = {mode:'B', start:10, end:12, shape:'oval', pts:[{t:10, id:0, x:0.1, y:0.1, w:0.1, h:0.1}, {t:10, id:1, x:0.9, y:0.9, w:0.1, h:0.1}]};
+  const b = {mode:'B', start:20, end:22, pts:[{t:20, id:0, x:0.5, y:0.5, w:0.2, h:0.2}]};
+  const ms = [a, b, {mode:'C', start:10, end:11}];
+  const outs = [
+    {file:'prev/x.mp4', start:10, id:0, shape:'rect', pts:[{t:10, id:0, x:0.3, y:0.3, w:0.1, h:0.1}, {t:11, id:0, x:0.4, y:0.3, w:0.1, h:0.1}]},
+    {file:'prev/x.mp4', start:20, id:0, pts:[{t:20, id:0, x:0.6, y:0.5, w:0.2, h:0.2}]},
+    {file:'prev/other.mp4', start:20, id:0, pts:[]}
+  ];
+  assert.equal(RV.applyLabOuts(ms, null, outs, 'prev/x.mp4'), 2);
+  assert.deepEqual(a.pts.map(q => [q.t, q.id, q.x]), [[10, 1, 0.9], [10, 0, 0.3], [11, 0, 0.4]].sort((p, q) => p[0] - q[0]));
+  assert.equal(a.shape, 'rect');
+  assert.equal(b.pts[0].x, 0.6);
+  // old single-object form still works
+  const c = {mode:'B', start:5, end:6, pts:[]};
+  assert.equal(RV.applyLabOuts([c], null, {file:'f', start:5, id:0, pts:[{t:5, id:0, x:0.2, y:0.2, w:0.1, h:0.1}]}, 'f'), 1);
+  assert.equal(c.pts.length, 1);
+  assert.equal(RV.applyLabOuts([c], null, null, 'f'), 0);
+});

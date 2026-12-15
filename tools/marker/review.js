@@ -145,9 +145,24 @@ var RV = (function () {
     if (h) return h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
     return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
   }
+  // Blur lab hand-back: outs = one {file,start,isCur,id,shape,pts} or a list of them.
+  // Replaces that shape's keyframes in its B mark; returns how many saved marks changed.
+  function applyLabOuts(ms, cur, outs, file) {
+    var L = Array.isArray(outs) ? outs : outs ? [outs] : [], n = 0;
+    L.forEach(function (O) {
+      if (!O || O.file !== file || !Array.isArray(O.pts)) return;
+      var m = O.isCur ? cur : (ms || []).filter(function (x) { return x.mode === 'B' && x.start == O.start; })[0];
+      if (!m) return;
+      m.pts = (m.pts || []).filter(function (r) { return !(r.w && (r.id || 0) == O.id); }).concat(O.pts);
+      m.pts.sort(function (p, q) { return p.t - q.t; });
+      m.shape = O.shape || m.shape;
+      if (m !== cur) n++;
+    });
+    return n;
+  }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, applyLabOuts:applyLabOuts, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
