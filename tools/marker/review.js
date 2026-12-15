@@ -48,9 +48,30 @@ var RV = (function () {
     return (marks || []).filter(function (m) { return m.status === 'open'; }).length;
   }
 
+  // Note pins: numbered points on the picture, each on its own frame. x,y are 0..1 of the picture.
+  var PIN_WIN = 0.25;
+  function clamp01(v) { return Math.round(Math.min(1, Math.max(0, +v || 0)) * 1e4) / 1e4; }
+  function addPin(pins, t, x, y) {
+    var n = pins.reduce(function (a, p) { return Math.max(a, p.n || 0); }, 0) + 1;
+    var p = {n: n, t: Math.round(t * 1000) / 1000, x: clamp01(x), y: clamp01(y)};
+    pins.push(p);
+    return p;
+  }
+  function removePin(pins, n) { return (pins || []).filter(function (p) { return p.n !== n; }); }
+  function pinsAt(pins, t) { return (pins || []).filter(function (p) { return Math.abs(p.t - t) <= PIN_WIN; }); }
+  // nearest visible pin to canvas point (px,py) on a WxH canvas, within tol pixels
+  function pinHit(pins, t, px, py, W, H, tol) {
+    var best = null, bd = tol;
+    pinsAt(pins, t).forEach(function (p) {
+      var d = Math.hypot(p.x * W - px, p.y * H - py);
+      if (d <= bd) { bd = d; best = p; }
+    });
+    return best;
+  }
+  function movePin(p, x, y) { p.x = clamp01(x); p.y = clamp01(y); return p; }
   // the note box opens by itself only after S and N; other marks get a note from the list
   function autoNote(mode) { return mode === 'S' || mode === 'N'; }
-  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

@@ -21,7 +21,7 @@ var RVUI = (function () {
     return m;
   }
 
-  var pm = null, chip = null, box = null;
+  var pm = null, chip = null, box = null, pinSel = null, pinDrag = null, pinSnap = null;
   function el(tag, cls, txt) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -34,14 +34,24 @@ var RVUI = (function () {
     box.id = 'npanel';
     box.hidden = true;
     box.innerHTML = '<div class="rvp-h"></div><div class="rvp-chips"></div>' +
-      '<textarea rows="3" placeholder="Note (use the keyboard mic to speak)"></textarea>' +
+      '<div class="rvp-pins"><span class="rvp-ph">Tap the picture to add a pin. Tap a pin to pick it, then drag or nudge it.</span>' +
+      '<div class="rvp-pl"></div><div class="rvp-pn"><button data-pn="-1,0">&#9664;</button><button data-pn="0,-1">&#9650;</button>' +
+      '<button data-pn="0,1">&#9660;</button><button data-pn="1,0">&#9654;</button><button class="rvp-undo">Undo pin</button></div></div>' +
+      '<textarea rows="3" placeholder="Note (use the keyboard mic to speak). Say pin 1, pin 2 to point at them."></textarea>' +
       '<div class="rvp-b"><button class="rvp-save on">Save note</button><button class="rvp-skip">Skip</button></div>';
     box.querySelector('.rvp-save').onclick = saveNote;
-    box.querySelector('.rvp-skip').onclick = close;
+    box.querySelector('.rvp-skip').onclick = skipNote;
+    box.querySelector('.rvp-undo').onclick = undoPin;
+    box.querySelectorAll('[data-pn]').forEach(function (b) {
+      var a = b.dataset.pn.split(',').map(Number), iv = null;
+      var stop = function () { clearInterval(iv); iv = null; };
+      b.onpointerdown = function (e) { e.preventDefault(); stop(); nudgePin(a); iv = setInterval(function () { nudgePin(a); }, 140); };
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, stop); });
+    });
     // keep typing out of the page shortcuts; Esc = Skip, Ctrl/Cmd+Enter = Save
     box.addEventListener('keydown', function (e) {
       e.stopPropagation();
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') skipNote();
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
     });
     (document.getElementById('stage') || document.body).appendChild(box);
@@ -67,6 +77,8 @@ var RVUI = (function () {
       c.appendChild(x);
     });
     c.hidden = mode !== 'S';
+    pinSnap = m.pins ? JSON.stringify(m.pins) : null; pinSel = null; pinDrag = null;
+    renderPins();
     var ta = b.querySelector('textarea');
     ta.value = m.note || '';
     b.hidden = false;
@@ -74,13 +86,112 @@ var RVUI = (function () {
   }
   function close() {
     if (box) { box.hidden = true; var ta = box.querySelector('textarea'); ta.blur(); }
-    pm = null; chip = null;
+    pm = null; chip = null; pinSel = null; pinDrag = null; pinSnap = null;
+    if (typeof draw === 'function') draw();
+  }
+  // Skip: leave the note as it was, pins included
+  function skipNote() {
+    if (pm) { if (pinSnap) pm.pins = JSON.parse(pinSnap); else delete pm.pins; }
+    close();
+  }
+  // ---- Note pins ----
+  function pinOpen() { return !!(pm && box && !box.hidden); }
+  function renderPins() {
+    if (!box || !pm) return;
+    var l = box.querySelector('.rvp-pl');
+    l.textContent = '';
+    (pm.pins || []).forEach(function (p) {
+      var b = el('button', 'rvp-pin' + (p === pinSel ? ' on' : ''), 'Pin ' + p.n + ' ' + fmtc(p.t));
+      b.onclick = function () { v.pause(); v.currentTime = p.t; pinSel = p; renderPins(); draw(); };
+      l.appendChild(b);
+    });
+    box.querySelector('.rvp-undo').disabled = !(pm.pins && pm.pins.length);
+  }
+  function tol() { return 30 / (typeof Z === 'number' && Z > 0 ? Z : 1); }
+  // canvas pointer hooks, called first by the page; true = handled here
+  function pinDown(e, xy) {
+    if (!pinOpen()) return false;
+    var c = document.getElementById('c'), t = +v.currentTime.toFixed(3);
+    var p = window.RV.pinHit(pm.pins, t, xy[0], xy[1], c.width, c.height, tol());
+    try { c.setPointerCapture(e.pointerId); } catch (err) {}
+    if (p) {
+      pinSel = p;
+      pinDrag = {p: p, dx: p.x * c.width - xy[0], dy: p.y * c.height - xy[1]};
+      renderPins(); draw();
+    } else {
+      // new pin is added on lift, so a pinch or a slide does not leave a stray pin
+      pinDrag = {add: true, x: xy[0], y: xy[1], cx: e.clientX, cy: e.clientY};
+    }
+    return true;
+  }
+  function pinMove(e, xy) {
+    if (!pinDrag) return false;
+    var c = document.getElementById('c');
+    if (pinDrag.add) {
+      if (Math.hypot(e.clientX - pinDrag.cx, e.clientY - pinDrag.cy) > 8) pinDrag.add = false;
+      return true;
+    }
+    if (pinDrag.p) {
+      window.RV.movePin(pinDrag.p, (xy[0] + pinDrag.dx) / c.width, (xy[1] + pinDrag.dy) / c.height);
+      draw();
+    }
+    return true;
+  }
+  function pinUp() {
+    if (!pinDrag) return false;
+    var d = pinDrag;
+    pinDrag = null;
+    if (d.add && pinOpen()) {
+      var c = document.getElementById('c');
+      v.pause();
+      pm.pins = pm.pins || [];
+      pinSel = window.RV.addPin(pm.pins, +v.currentTime.toFixed(3), d.x / c.width, d.y / c.height);
+      say('Pin ' + pinSel.n + ' added');
+    }
+    renderPins(); draw();
+    return true;
+  }
+  // a second finger (pinch zoom) cancels a pin about to be added or moved
+  function pinCancel() { pinDrag = null; }
+  function nudgePin(a) {
+    if (!pinOpen()) return;
+    if (!pinSel) { say('Tap a pin first'); return; }
+    if (Math.abs(v.currentTime - pinSel.t) > 0.25) { v.pause(); v.currentTime = pinSel.t; }
+    var S = 0.003;
+    window.RV.movePin(pinSel, pinSel.x + a[0] * S, pinSel.y + a[1] * S * 1.78);
+    draw();
+  }
+  // removes the picked pin, or else the last one added
+  function undoPin() {
+    if (!pm || !pm.pins || !pm.pins.length) return;
+    var n = pinSel ? pinSel.n : pm.pins.reduce(function (a, p) { return Math.max(a, p.n); }, 0);
+    pm.pins = window.RV.removePin(pm.pins, n);
+    if (!pm.pins.length) delete pm.pins;
+    pinSel = null; say('Pin ' + n + ' removed'); renderPins(); draw();
+  }
+  // numbered pins of every mark on the frame shown
+  function drawPins(ctx, cv, t) {
+    var z = typeof Z === 'number' && Z > 0 ? Z : 1, all = marks.slice();
+    if (pm && all.indexOf(pm) < 0) all.push(pm);
+    ctx.save();
+    all.forEach(function (m) {
+      window.RV.pinsAt(m.pins, t).forEach(function (p) {
+        var X = p.x * cv.width, Y = p.y * cv.height, r = 13 / z, on = p === pinSel;
+        ctx.beginPath(); ctx.arc(X, Y, r, 0, 7);
+        ctx.fillStyle = (window.RV.COL[m.mode] || '#fff'); ctx.globalAlpha = m === pm ? 0.95 : 0.6; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.lineWidth = (on ? 4 : 2) / z; ctx.strokeStyle = on ? '#ffd400' : '#000'; ctx.stroke();
+        ctx.fillStyle = '#000'; ctx.font = 'bold ' + (14 / z) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(p.n), X, Y + 1 / z);
+      });
+    });
+    ctx.restore();
   }
   function saveNote() {
     var m = pm;
     if (!m) return close();
     if (marks.indexOf(m) < 0) { close(); say('That mark is gone, note not saved'); return; }
     applyNote(m, box.querySelector('textarea').value, chip, m.mode);
+    if (m.pins && m.pins.length && !m.status) { m.by = 'ed'; m.status = 'open'; }
     close();
     save(); render(); say(m.note ? 'Note saved' : 'Saved');
   }
@@ -105,7 +216,12 @@ var RVUI = (function () {
       var ok = el('button', 'rv-okbtn', 'OK'); ok.onclick = set('ok'); add(ok);
       var ro = el('button', 'rv-rebtn', 'Reopen'); ro.onclick = set('open'); add(ro);
     }
-    var nb = el('button', 'rv-nb', m.note ? 'Edit note' : 'Note');
+    (m.pins || []).forEach(function (p) {
+      var pb = el('button', 'rv-pinb', 'pin ' + p.n);
+      pb.onclick = function () { v.pause(); v.currentTime = p.t; draw(); };
+      add(pb);
+    });
+    var nb = el('button', 'rv-nb', m.note || (m.pins && m.pins.length) ? 'Edit note' : 'Note');
     nb.onclick = function () { open(m); };
     add(nb);
   }
@@ -587,7 +703,7 @@ var RVUI = (function () {
     setInterval(poll, 10000);
   }
 
-  return {TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, open:open, close:close, decorate:decorate,
+  return {TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
     cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;

@@ -109,3 +109,41 @@ test('note box opens by itself only after S and N', () => {
   assert.equal(RV.autoNote('N'), true);
   for (const m of ['C','P','B','D','M']) assert.equal(RV.autoNote(m), false);
 });
+
+test('addPin numbers pins 1,2,3 and keeps numbers after a removal', () => {
+  const pins = [];
+  assert.deepEqual(RV.addPin(pins, 10.1234, 0.25, 0.5), {n:1, t:10.123, x:0.25, y:0.5});
+  RV.addPin(pins, 11, 0.5, 0.5);
+  RV.addPin(pins, 12, 0.6, 0.6);
+  assert.deepEqual(RV.removePin(pins, 2).map(p => p.n), [1, 3]);
+  const left = RV.removePin(pins, 2);
+  assert.equal(RV.addPin(left, 13, 0.1, 0.1).n, 4);
+});
+
+test('addPin clamps to the picture and rounds to 4 places', () => {
+  const p = RV.addPin([], 1, -0.2, 1.33339);
+  assert.equal(p.x, 0); assert.equal(p.y, 1);
+  assert.equal(RV.addPin([], 1, 0.123456, 0.5).x, 0.1235);
+});
+
+test('pinsAt shows pins within 0.25 s of their frame', () => {
+  const pins = [{n:1, t:10, x:0.5, y:0.5}, {n:2, t:20, x:0.5, y:0.5}];
+  assert.deepEqual(RV.pinsAt(pins, 10.2).map(p => p.n), [1]);
+  assert.deepEqual(RV.pinsAt(pins, 10.3), []);
+  assert.deepEqual(RV.pinsAt(undefined, 10), []);
+});
+
+test('pinHit finds the nearest visible pin within the tap radius in screen pixels', () => {
+  const pins = [{n:1, t:10, x:0.5, y:0.5}, {n:2, t:10, x:0.52, y:0.5}, {n:3, t:30, x:0.1, y:0.1}];
+  // canvas 1000x500: pin 1 at (500,250), pin 2 at (520,250)
+  assert.equal(RV.pinHit(pins, 10, 515, 250, 1000, 500, 30).n, 2);
+  assert.equal(RV.pinHit(pins, 10, 490, 250, 1000, 500, 30).n, 1);
+  assert.equal(RV.pinHit(pins, 10, 700, 250, 1000, 500, 30), null);
+  assert.equal(RV.pinHit(pins, 10, 100, 50, 1000, 500, 30), null); // pin 3 is at another time
+});
+
+test('movePin sets a clamped position and keeps its frame', () => {
+  const p = {n:1, t:10, x:0.5, y:0.5};
+  RV.movePin(p, 0.99999, -0.1);
+  assert.deepEqual(p, {n:1, t:10, x:1, y:0});
+});

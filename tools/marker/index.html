@@ -71,12 +71,12 @@ function setKF(m,id,q,t){m.pts=(m.pts||[]).filter(r=>!((r.id||0)==id&&r.w&&Math.
 const px=q=>({X:q.x*cv.width,Y:q.y*cv.height,W:q.w*cv.width,H:q.h*cv.height});
 let SD=28;function handles(q,sh){const{X,Y,W,H}=px(q),a=q.a||0,c=Math.cos(a),s=Math.sin(a);const G=(lx,ly)=>[X+lx*c-ly*s,Y+lx*s+ly*c];const mk=(bx,by,ox,oy)=>[...G(bx+ox,by+oy),...G(bx,by)];const d=sh=='rect'?1:.7071,R=SD*.7071;return{top:mk(0,-H/2,0,-SD),bottom:mk(0,H/2,0,SD),left:mk(-W/2,0,-SD,0),right:mk(W/2,0,SD,0),rot:mk(-W/2*d,-H/2*d,-R,-R)}}
 function inside(q,sh,x,y){const{X,Y,W,H}=px(q),a=q.a||0,ex=x-X,ey=y-Y,lx=ex*Math.cos(a)+ey*Math.sin(a),ly=-ex*Math.sin(a)+ey*Math.cos(a),dx=lx/(W/2||1),dy=ly/(H/2||1);return sh=='rect'?(Math.abs(dx)<=1&&Math.abs(dy)<=1):(dx*dx+dy*dy<=1)}
-cv.onpointerdown=e=>{const[x,y]=P(e);pd={x,y,cx:e.clientX,cy:e.clientY,moved:false};cv.setPointerCapture(e.pointerId);drag=null;if(mode!='B'){const t0=+v.currentTime.toFixed(3);let best=null,bd=40/Z;for(const dm of dotMarks(t0)){const d=Math.hypot(dm.q.x*cv.width-x,dm.q.y*cv.height-y);if(d<bd){bd=d;best=dm}}if(best){drag={kind:'dot',m:best.m};v.pause()}return}v.pause();
+cv.onpointerdown=e=>{const[x,y]=P(e);if(window.RVUI&&RVUI.pinDown(e,[x,y]))return;pd={x,y,cx:e.clientX,cy:e.clientY,moved:false};cv.setPointerCapture(e.pointerId);drag=null;if(mode!='B'){const t0=+v.currentTime.toFixed(3);let best=null,bd=40/Z;for(const dm of dotMarks(t0)){const d=Math.hypot(dm.q.x*cv.width-x,dm.q.y*cv.height-y);if(d<bd){bd=d;best=dm}}if(best){drag={kind:'dot',m:best.m};v.pause()}return}v.pause();
  const t=+v.currentTime.toFixed(3),A=activeShapes(t);
  if(sel){const s=A.find(a=>a.m===sel.m&&a.id==sel.id);if(s){const Hh=handles(s.q,s.m.shape),o0=px(s.q);for(const k in Hh)if(Math.hypot(x-Hh[k][0],y-Hh[k][1])<18/Z){drag={kind:k,m:s.m,id:s.id,q:{...s.q},gx:x-Hh[k][0],gy:y-Hh[k][1],ang0:Math.atan2(y-o0.Y,x-o0.X)};return}}}
  for(let i=A.length-1;i>=0;i--)if(inside(A[i].q,A[i].m.shape,x,y)){sel={m:A[i].m,id:A[i].id};drag={kind:'move',m:A[i].m,id:A[i].id,q:{...A[i].q},x0:x,y0:y};draw();return}
  drag={kind:'new'}};
-cv.onpointermove=e=>{if(!pd)return;const[x,y]=P(e);if(Math.hypot(e.clientX-pd.cx,e.clientY-pd.cy)>8)pd.moved=true;if(!pd.moved||!drag)return;const t=+v.currentTime.toFixed(3);
+cv.onpointermove=e=>{if(window.RVUI&&RVUI.pinMove(e,P(e)))return;if(!pd)return;const[x,y]=P(e);if(Math.hypot(e.clientX-pd.cx,e.clientY-pd.cy)>8)pd.moved=true;if(!pd.moved||!drag)return;const t=+v.currentTime.toFixed(3);
  if(drag.kind=='dot'){setDot(drag.m,t,+(x/cv.width).toFixed(4),+(y/cv.height).toFixed(4));draw();return}
  if(drag.kind=='new'){prevR={x:(pd.x+x)/2/cv.width,y:(pd.y+y)/2/cv.height,w:Math.abs(x-pd.x)/cv.width,h:Math.abs(y-pd.y)/cv.height};draw();return}
  const q={...drag.q},kk=drag.kind,nx=(x-(drag.gx||0)+(kk=='left'?SD:kk=='right'?-SD:0))/cv.width,ny=(y-(drag.gy||0)+(kk=='top'?SD:kk=='bottom'?-SD:0))/cv.height;
@@ -87,7 +87,7 @@ cv.onpointermove=e=>{if(!pd)return;const[x,y]=P(e);if(Math.hypot(e.clientX-pd.cx
   const L=Math.min(l,r),R=Math.max(l,r),T=Math.min(tp,bt),B=Math.max(tp,bt),cx=(L+R)/2,cy=(T+B)/2;
   q.x=(o.X+cx*c-cy*s_)/cv.width;q.y=(o.Y+cx*s_+cy*c)/cv.height;q.w=(R-L)/cv.width;q.h=(B-T)/cv.height;q.a=a}
  setKF(drag.m,drag.id,q,t);draw()};
-cv.onpointerup=e=>{if(!pd)return;const[x,y]=P(e),d=drag,p=pd;pd=null;drag=null;prevR=null;const t=+v.currentTime.toFixed(3);
+cv.onpointerup=e=>{if(window.RVUI&&RVUI.pinUp(e))return;if(!pd)return;const[x,y]=P(e),d=drag,p=pd;pd=null;drag=null;prevR=null;const t=+v.currentTime.toFixed(3);
  if(d&&d.kind=='dot'){if(p.moved){if(d.m!==cur)save();say('Dot moved')}draw();return}
  if(mode=='C'&&!cur){say('Cut needs no dots: use Start and End');return}if((mode=='S'||mode=='N')&&!cur){say('Notes need no dots: use Start and End, or Note here');return}
  if(mode!='B'){if(!cur)start();cur.pts.push({t,x:+(p.x/cv.width).toFixed(4),y:+(p.y/cv.height).toFixed(4)});cur.shape=shape;say('Dot at '+fmtc(t));draw();return}
@@ -132,6 +132,7 @@ function draw(){ctx.clearRect(0,0,cv.width,cv.height);const t=v.currentTime;
  const all=marks.concat(cur?[cur]:[]);
  drawShapes();
  for(const d of dotMarks(t)){const c=COL[d.m.mode],X=d.q.x*cv.width,Y=d.q.y*cv.height;ctx.strokeStyle=c;ctx.lineWidth=2/Z;ctx.beginPath();ctx.arc(X,Y,14/Z,0,7);ctx.stroke();ctx.fillStyle=c;ctx.fillRect(X-2/Z,Y-2/Z,4/Z,4/Z)}
+ if(window.RVUI)RVUI.drawPins(ctx,cv,t);
  const act=all.filter(m=>m.end===undefined?t>=m.start:(t>=m.start&&t<=m.end)).map(m=>m.mode).join('');
  $('tm').textContent=(clkOff()?'v10 '+fmtc(t)+'  (clip '+fmt(t)+' / '+fmt(v.duration||0)+')':fmt(t)+' / '+fmt(v.duration||0))+'  frame '+Math.round(t*FPS)+(cur?'  [recording '+cur.mode+' from '+fmtc(cur.start)+', '+cur.pts.length+' dots]':'  mode '+mode)+(act?'  IN: '+act:'');
  $('seek').value=v.duration?t/v.duration*1000:0;$('pp').textContent=v.paused?'Play':'Pause';document.querySelectorAll('#list .seg').forEach(d=>{const on=sel&&d._m===sel.m;d.style.background=on?'#2d5a3f':'';d.style.outline=on?'2px solid #4dff88':'none'})}
@@ -147,7 +148,7 @@ $('zi').onclick=()=>zoomAt(cv.width/2,cv.height/2,Z*1.5);$('zo').onclick=()=>zoo
 const ptrs=new Map();let g=null;
 function gStart(){const[a,b]=[...ptrs.values()],r=$('vp').getBoundingClientRect(),mx=(a.x+b.x)/2-r.left,my=(a.y+b.y)/2-r.top;g={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,c:[(mx-PX)/Z,(my-PY)/Z],Z0:Z}}
 function gMove(){const[a,b]=[...ptrs.values()],r=$('vp').getBoundingClientRect(),mx=(a.x+b.x)/2-r.left,my=(a.y+b.y)/2-r.top;Z=Math.min(8,Math.max(1,g.Z0*Math.hypot(a.x-b.x,a.y-b.y)/g.d0));PX=mx-g.c[0]*Z;PY=my-g.c[1]*Z;applyZ()}
-cv.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptrs.size==2){pd=null;drag=null;prevR=null;gStart();e.stopImmediatePropagation()}else if(ptrs.size>2)e.stopImmediatePropagation()},true);
+cv.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptrs.size==2){pd=null;drag=null;prevR=null;if(window.RVUI)RVUI.pinCancel();gStart();e.stopImmediatePropagation()}else if(ptrs.size>2)e.stopImmediatePropagation()},true);
 cv.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(g){e.stopImmediatePropagation();gMove()}},true);
 for(const ev of['pointerup','pointercancel'])cv.addEventListener(ev,e=>{const was=!!g;ptrs.delete(e.pointerId);if(was){e.stopImmediatePropagation();if(ptrs.size<2)g=null}},true);
 if(window.RVUI)RVUI.init();setInterval(draw,200);if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');init();

@@ -57,3 +57,9 @@ body.rvj-on{overflow:hidden}
 .rv-w-it{display:flex;gap:8px;align-items:center;padding-left:20px}.rv-w-it button{min-height:40px}
 .rv-w-m.on{background:#5a3a12;border-color:#ff9f43;color:#ff9f43}
 @media (orientation:landscape) and (max-height:700px){#top{flex-wrap:nowrap}#jobst{flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.rvp-pins{display:flex;flex-direction:column;gap:6px}
+.rvp-ph{font-size:13px;color:#aab}
+.rvp-pl{display:flex;flex-wrap:wrap;gap:6px}.rvp-pl:empty{display:none}
+.rvp-pin{min-height:36px}.rvp-pin.on{outline:2px solid #ffd400}
+.rvp-pn{display:flex;gap:6px}.rvp-pn button{min-height:40px;min-width:44px}.rvp-pn .rvp-undo{flex:1}
+.rv-pinb{font-size:12px}
