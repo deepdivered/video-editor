@@ -1,6 +1,6 @@
 # Movie editor (mark tool upgrade) — design
 
-Date: 2026-12-15. Owner: Ed. Status: draft for Ed's approval.
+Date: 2026-12-15. Owner: Ed. Status: approved by Ed 2026-12-15.
 
 ## Why
 Ed's clean edits (Halloween 2007 fan edit v11, Jerry Maguire, future films) end in a chat full of timestamps, file names and "is this OK?" lists. Ed wants to:
@@ -105,7 +105,7 @@ Modeled on VidAngel-style filter categories. Step 2 of Start job (decided before
 
 ### Music changer (Ed, 2026-12-15) — optional, a tick in the pre-job picker
 Off unless Ed ticks **Change music** in step 2 of Start job (or turns it on later for a project). When on, the job adds these passes:
-1. **Split the soundtrack** into dialog / music / effects stems (whole film; heavy, runs as its own step under the one-heavy-job rule).
+1. **Split the soundtrack** into dialog / music / effects stems (whole film; heavy, can take a few hours — OK by Ed 2026-12-15; runs as its own step under the one-heavy-job rule).
 2. **Find the music.** Scan the music stem (speech band filtered out, see below) for where music is playing and where it is not → a list of music blocks with start/end, plus a **level curve** for each block (loudness every fraction of a second, so every rise, fall and fade is captured).
 3. **Measure each block**: loudness, key, tempo, plus brightness/bass/energy (audio_measure.py).
 4. **Measure the music library** the same way. Library = Ed's editor content folder `/srv/mergerfs/storage/storage/videos/library` (container `/videos/library`; SMB share `storage/videos/library`), music in its `music/` folder (38 Halloween 1978 tracks as of 2026-12-15); other folders there (subtitles, broll, intro, outro, photos, stickers, thumbnails) are inputs for this and the later tools. The pre-job picker lets Ed choose `music/` or one of its subfolders, so a movie only matches against the music meant for it. Results are cached, so each library track is listened to once; only new files get measured on later jobs.
