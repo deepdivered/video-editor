@@ -59,8 +59,37 @@ test('wordsToggle removal tolerance 0.05 and ignores other modes', () => {
   const marks = [{mode:'M', start:10.02, end:10.5}, {mode:'C', start:10, end:10.5}];
   const out = RV.wordsToggle(marks, {t:10, end:10.52, word:'x', muted:true});
   assert.deepEqual(out, [{mode:'C', start:10, end:10.5}]);
+  // no M mark within 0.05 s: the word is not muted (stored flag ignored), so the toggle adds one
   const far = RV.wordsToggle(marks, {t:10.2, end:10.5, word:'x', muted:true});
-  assert.equal(far.length, 2);
+  assert.equal(far.length, 3);
+  assert.equal(far[2].mode, 'M');
+  assert.equal(far[2].start, 10.2);
+});
+
+test('isMuted: from M marks within 0.05 s, stored flag ignored', () => {
+  const marks = [{mode:'M', start:10.02, end:10.5}, {mode:'C', start:20, end:20.5}];
+  assert.equal(RV.isMuted(marks, {t:10, end:10.52, muted:false}), true);
+  assert.equal(RV.isMuted(marks, {t:10.2, end:10.5, muted:true}), false);
+  assert.equal(RV.isMuted(marks, {t:20, end:20.5, muted:true}), false);
+  assert.equal(RV.isMuted([], {t:1, end:2, muted:true}), false);
+  assert.equal(RV.isMuted(null, {t:1, end:2}), false);
+});
+
+test('wordsToggle twice from either stale flag: no duplicate M marks', () => {
+  for (const flag of [true, false]) {
+    // word not muted in marks
+    const w = {t:5, end:5.4, word:'shit', muted:flag};
+    let m = RV.wordsToggle([], w);
+    assert.equal(m.filter(x => x.mode === 'M').length, 1, 'first tap mutes, flag ' + flag);
+    m = RV.wordsToggle(m, w);
+    assert.equal(m.filter(x => x.mode === 'M').length, 0, 'second tap unmutes, flag ' + flag);
+    // word already muted in marks
+    const base = [{mode:'M', start:5, end:5.4, note:'shit', by:'ed', status:'open'}];
+    let n = RV.wordsToggle(base, w);
+    assert.equal(n.filter(x => x.mode === 'M').length, 0, 'first tap unmutes, flag ' + flag);
+    n = RV.wordsToggle(n, w);
+    assert.equal(n.filter(x => x.mode === 'M').length, 1, 'second tap mutes again, flag ' + flag);
+  }
 });
 
 test('statusLabel', () => {

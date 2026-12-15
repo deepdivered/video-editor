@@ -552,10 +552,12 @@ var RVUI = (function () {
     var W = isProj() ? PROJ.words || [] : [];
     b.hidden = !W.length;
     if (!W.length) return;
-    var G = groupWords(W), muted = W.filter(function (x) { return x.muted; }).length;
+    // muted comes from the marks (M mark at the word's time), never from the stored words[].muted flag
+    var mu = function (x) { return window.RV.isMuted(marks, x); };
+    var G = groupWords(W), muted = W.filter(mu).length;
     b.appendChild(el('div', 'rv-w-h', 'Words found: ' + W.length + ' (' + muted + ' muted)'));
     G.forEach(function (g) {
-      var mc = g.items.filter(function (x) { return x.muted; }).length;
+      var mc = g.items.filter(mu).length;
       var r = el('button', 'rv-w-row' + (wOpen[g.word] ? ' on' : ''), (wOpen[g.word] ? '▾ ' : '▸ ') + g.word + ' (' + g.count + ')' + (mc ? ' · ' + mc + ' muted' : ''));
       r.onclick = function () { wOpen[g.word] = !wOpen[g.word]; renderWords(); };
       b.appendChild(r);
@@ -564,12 +566,12 @@ var RVUI = (function () {
         var d = el('div', 'rv-w-it');
         var tb = el('button', 'rv-w-t', fmtc(it.t));
         tb.onclick = function () { playAt(it.t); };
-        var mb = el('button', 'rv-w-m' + (it.muted ? ' on' : ''), it.muted ? 'Muted' : 'Not muted');
+        var on = mu(it), mb = el('button', 'rv-w-m' + (on ? ' on' : ''), on ? 'Muted' : 'Not muted');
         mb.onclick = function () {
           marks = window.RV.wordsToggle(marks, it);
           marks.sort(function (a, c) { return a.start - c.start; });
-          it.muted = !it.muted;
-          save(); render(); say(it.muted ? 'Muted' : 'Unmuted');
+          var now = mu(it);
+          save(); render(); say(now ? 'Muted' : 'Unmuted');
         };
         d.appendChild(tb); d.appendChild(mb);
         b.appendChild(d);

@@ -20,12 +20,18 @@ var RV = (function () {
     return (marks || []).some(function (m) { return m.mode === 'C' && m.start <= t && t <= m.end; });
   }
 
+  // The M marks are the truth: a word is muted when an M mark matches its t/end within 0.05 s (word.muted is ignored).
+  function mutes(m, word) {
+    return m.mode === 'M' && Math.abs(m.start - word.t) <= 0.05 && Math.abs(m.end - word.end) <= 0.05;
+  }
+  function isMuted(marks, word) {
+    return (marks || []).some(function (m) { return mutes(m, word); });
+  }
+
   function wordsToggle(marks, word) {
     var out = (marks || []).slice();
-    if (word.muted) {
-      return out.filter(function (m) {
-        return !(m.mode === 'M' && Math.abs(m.start - word.t) <= 0.05 && Math.abs(m.end - word.end) <= 0.05);
-      });
+    if (isMuted(out, word)) {
+      return out.filter(function (m) { return !mutes(m, word); });
     }
     out.push({mode:'M', start:word.t, end:word.end, note:word.word, by:'ed', status:'open'});
     return out;
@@ -42,7 +48,7 @@ var RV = (function () {
     return (marks || []).filter(function (m) { return m.status === 'open'; }).length;
   }
 
-  return {COL:COL, S_CHIPS:S_CHIPS, blocks:blocks, cutAt:cutAt, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {COL:COL, S_CHIPS:S_CHIPS, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
