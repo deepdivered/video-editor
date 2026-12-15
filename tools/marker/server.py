@@ -1,16 +1,51 @@
 # Mark tool server: serves index.html, videos (with Range) from out/ and previews/, saves marks JSON to work/marks
 import os,json,re,urllib.parse
+import projects
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
 VID=os.environ.get('MARK_VIDEOS','/srv/mergerfs/storage/storage/videos')
 ROOTS={'out':VID+'/out','prev':W+'/zz_music/previews','in':VID+'/in'}
-MARKS=W+'/marks'; HERE=os.path.dirname(os.path.abspath(__file__))
+MARKS=W+'/marks'; PROJ=W+'/projects'; HERE=os.path.dirname(os.path.abspath(__file__))
+def real_in(path,*bases):
+    r=os.path.realpath(path)
+    return any(r.startswith(os.path.realpath(b)+os.sep) for b in bases)
+def map_vid(p):
+    # '/videos/x' -> VID/x; only if it resolves inside VID or W, else None
+    if not isinstance(p,str) or not p.startswith('/videos/'): return None
+    f=os.path.normpath(VID+p[len('/videos'):])
+    return f if real_in(f,VID,W) else None
+def proj_video(slug):
+    try: P=projects.load(PROJ,slug)
+    except (ValueError,OSError): return None
+    ds=P.get('drafts') or []
+    f=map_vid(ds[-1].get('file')) if ds and isinstance(ds[-1],dict) else None
+    if not (f and os.path.isfile(f)): f=map_vid((P.get('source') or {}).get('file'))
+    return f if f and os.path.isfile(f) else None
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def send(self,code,body,ct='application/json',extra=None):
         self.send_response(code); self.send_header('Content-Type',ct); self.send_header('Content-Length',str(len(body)))
         for k,v in (extra or {}).items(): self.send_header(k,v)
         self.end_headers(); self.wfile.write(body)
+    def send_file(self,f):
+        size=os.path.getsize(f); a,b=0,size-1; code=200; hd={'Accept-Ranges':'bytes'}
+        m=re.match(r'bytes=(\d*)-(\d*)',self.headers.get('Range',''))
+        if m:
+            if m.group(1)!='': a=int(m.group(1))
+            if m.group(2)!='': b=min(int(m.group(2)),size-1)
+            if m.group(1)=='' and m.group(2)!='': a=max(0,size-int(m.group(2))); b=size-1
+            code=206; hd['Content-Range']='bytes %d-%d/%d'%(a,b,size)
+        self.send_response(code); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Length',str(b-a+1))
+        for k,v in hd.items(): self.send_header(k,v)
+        self.end_headers()
+        try:
+            with open(f,'rb') as fh:
+                fh.seek(a); left=b-a+1
+                while left>0:
+                    c=fh.read(min(1<<20,left))
+                    if not c: break
+                    self.wfile.write(c); left-=len(c)
+        except Exception: pass
     def do_GET(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query); p=urllib.parse.unquote(u.path)
         if p in('/manifest.json','/sw.js','/icon-192.png','/icon-512.png'):
@@ -34,48 +69,55 @@ class H(BaseHTTPRequestHandler):
             except Exception: pass
             return self.send(200,json.dumps(best or {}).encode())
         if p=='/api/list':
-            L=[]
+            L=[{'id':'proj/'+x['slug'],'name':'\u2605 '+x['title'],'root':'proj','mb':0,'state':x['state']} for x in projects.list_projects(PROJ)]
             for r,d in ROOTS.items():
                 if r=='in': continue
                 for n in sorted(os.listdir(d)):
                     if n.lower().endswith(('.mp4','.m4v')): L.append({'id':r+'/'+n,'name':n,'root':r,'mb':round(os.path.getsize(d+'/'+n)/1e6,1)})
             return self.send(200,json.dumps(L).encode())
+        if p=='/api/project':
+            try: return self.send(200,json.dumps(projects.load(PROJ,q.get('slug',[''])[0])).encode())
+            except (ValueError,OSError): return self.send(404,b'no')
+        if p=='/api/marks' and q.get('file',[''])[0].startswith('proj_'):
+            slug=q['file'][0][5:]
+            try: P=projects.load(PROJ,slug)
+            except (ValueError,OSError): return self.send(404,b'no')
+            o={k:P.get(k) for k in ('marks','rev','words','guide_items','job','music_tools')}; o['file']='proj/'+slug
+            return self.send(200,json.dumps(o).encode())
         if p=='/api/marks':
             f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
-            return self.send(200,open(f,'rb').read() if os.path.exists(f) else b'{"marks":[]}')
+            if not os.path.exists(f): return self.send(200,b'{"marks":[]}')
+            with open(f,'rb') as fh: return self.send(200,fh.read())
+        if p.startswith('/v/proj/'):
+            f=proj_video(p[8:])
+            if not f: return self.send(404,b'no')
+            return self.send_file(f)
         if p.startswith('/v/'):
             r,_,n=p[3:].partition('/'); d=ROOTS.get(r); f=os.path.join(d,os.path.basename(n)) if d else ''
             if not d or not os.path.isfile(f): return self.send(404,b'no')
-            size=os.path.getsize(f); a,b=0,size-1; code=200; hd={'Accept-Ranges':'bytes'}
-            m=re.match(r'bytes=(\d*)-(\d*)',self.headers.get('Range',''))
-            if m:
-                if m.group(1)!='': a=int(m.group(1))
-                if m.group(2)!='': b=min(int(m.group(2)),size-1)
-                if m.group(1)=='' and m.group(2)!='': a=max(0,size-int(m.group(2))); b=size-1
-                code=206; hd['Content-Range']='bytes %d-%d/%d'%(a,b,size)
-            self.send_response(code); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Length',str(b-a+1))
-            for k,v in hd.items(): self.send_header(k,v)
-            self.end_headers()
-            try:
-                with open(f,'rb') as fh:
-                    fh.seek(a); left=b-a+1
-                    while left>0:
-                        c=fh.read(min(1<<20,left))
-                        if not c: break
-                        self.wfile.write(c); left-=len(c)
-            except Exception: pass
-            return
+            return self.send_file(f)
         self.send(404,b'no')
     def do_POST(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
         if u.path=='/api/style':
             n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
             open(MARKS+'/blur_style.json','wb').write(body); return self.send(200,b'{"ok":true}')
+        if u.path=='/api/marks' and q.get('file',[''])[0].startswith('proj_'):
+            n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n)
+            try:
+                D=json.loads(body); marks=D['marks']; rev=D.get('rev')
+                if not isinstance(D,dict) or not isinstance(marks,list): raise ValueError
+            except (ValueError,KeyError,TypeError): return self.send(400,b'{"error":"bad body"}')
+            try: new=projects.save_marks(PROJ,q['file'][0][5:],marks,rev)
+            except projects.StaleRev as e: return self.send(409,json.dumps({'error':'stale','rev':e.rev}).encode())
+            except (ValueError,OSError): return self.send(404,b'no')
+            return self.send(200,json.dumps({'ok':True,'rev':new}).encode())
         if u.path=='/api/marks':
             n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n)
             json.loads(body)
             f=MARKS+'/'+re.sub(r'[^A-Za-z0-9._ -]','_',q.get('file',[''])[0])+'.json'
-            open(f,'wb').write(body); return self.send(200,b'{"ok":true}')
+            with open(f,'wb') as fh: fh.write(body)
+            return self.send(200,b'{"ok":true}')
         self.send(404,b'no')
 def make_server(host,port):
     return ThreadingHTTPServer((host,port),H)
