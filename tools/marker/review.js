@@ -72,18 +72,26 @@ var RV = (function () {
   // Undo history of whole-marks snapshots (JSON strings). Changes less than 1 s apart
   // (a held nudge, a drag) are one step. reset() on clip load.
   function history(limit) {
-    var stack = [], last = null, lastAt = 0;
+    var stack = [], redos = [], last = null, lastAt = 0;
     return {
-      reset: function (j) { stack = []; last = j; lastAt = 0; },
+      reset: function (j) { stack = []; redos = []; last = j; lastAt = 0; },
       record: function (j, now) {
         if (last === null) { last = j; return; }
         if (j === last) return;
+        redos = [];
         if (!lastAt || now - lastAt > 1000) { stack.push(last); if (stack.length > limit) stack.shift(); }
         lastAt = now; last = j;
       },
       undo: function () {
         if (!stack.length) return null;
+        redos.push(last);
         last = stack.pop(); lastAt = 0;
+        return last;
+      },
+      redo: function () {
+        if (!redos.length) return null;
+        stack.push(last);
+        last = redos.pop(); lastAt = 0;
         return last;
       },
       size: function () { return stack.length; }

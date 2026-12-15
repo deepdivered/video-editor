@@ -187,3 +187,32 @@ test('a change right after an undo is its own step', () => {
   h.record('Z', 10100);
   assert.equal(h.undo(), 'A');
 });
+
+test('redo steps forward again through undone changes', () => {
+  const h = RV.history(100);
+  h.reset('A');
+  h.record('B', 10000); h.record('C', 20000);
+  assert.equal(h.undo(), 'B');
+  assert.equal(h.undo(), 'A');
+  assert.equal(h.redo(), 'B');
+  assert.equal(h.redo(), 'C');
+  assert.equal(h.redo(), null);
+  assert.equal(h.undo(), 'B');
+});
+
+test('a new change after undo clears redo', () => {
+  const h = RV.history(100);
+  h.reset('A');
+  h.record('B', 10000);
+  assert.equal(h.undo(), 'A');
+  h.record('Z', 10100);
+  assert.equal(h.redo(), null);
+  assert.equal(h.undo(), 'A');
+});
+
+test('reset clears redo', () => {
+  const h = RV.history(100);
+  h.reset('A'); h.record('B', 10000); h.undo();
+  h.reset('X');
+  assert.equal(h.redo(), null);
+});
