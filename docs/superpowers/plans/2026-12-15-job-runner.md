@@ -204,7 +204,7 @@
 - Produces:
   - `marks`: review decisions mapped by the project's scene actions (C, B, P, M) plus word mutes (M), each with `by:"claude"`, written through `merge_claude_marks`. Its output records the mark ids.
   - `blur`: auto_blur on detector hits inside B ranges (heavy).
-  - `draft`: `draft.py` renders 640 wide with `-preset veryfast`. Mutes are 25 ms fades to 0 volume. Blurs are baked in. Pans are baked in exactly as the mark tool previews them: for each frame inside a P mark, crop to `RV.panCrop(RV.panEdge(m, t))` (port both to Python, with a test that matches the JS on the same cases) and scale back to full size. Cut ranges get an 85% black overlay with a red "CUT m:ss" label, and the sound is muted there. Output is the next N name. The result is valid only if the file exists and its duration is within 1 s of the source.
+  - `draft`: `draft.py` renders 640 wide with `-preset veryfast`. Mutes are 25 ms fades to 0 volume. Blurs are baked in. Pans are baked in exactly as the mark tool previews them: for each frame inside a P mark, find the picture area (bars), take one window size `RV.panSize(m, area)`, crop to `RV.panCrop(RV.panEdge(m, t), size, area)` and scale it back into the picture area only, so the black bars stay as they are (port pictureArea/panEdge/panSize/panCrop to Python, with a test that matches the JS on the same cases). Cut ranges get an 85% black overlay with a red "CUT m:ss" label, and the sound is muted there. Output is the next N name. The result is valid only if the file exists and its duration is within 1 s of the source.
   - Sets `drafts[]` and `job.state='ready'` only at `report`.
 
 - [ ] **Step 1: Write the failing tests** (filter-string and naming functions are pure):

@@ -88,14 +88,30 @@ function panTap(p,t){const m=panTarget();if(!m)return false;const d=(m.pts||[]).
  const tap={x:p.x/cv.width,y:p.y/cv.height};if(Math.hypot((tap.x-d.x)*cv.width,(tap.y-d.y)*cv.height)<40/Z)return false;
  d.dir=RV.panDir(d,tap,cv.width/cv.height);if(m!==cur)save();say('Arrow '+{u:'up',d:'down',l:'left',r:'right'}[d.dir]+': the picture stays on that side of the dot');draw();return true}
 function panPv(){return localStorage.getItem('mk_panpv')!=='0'}
+// The picture inside the clip's black bars (found once per clip from 16 frames, kept in localStorage): pans zoom only
+// inside it, so the bars stay the same size.
+const FULL={x:0,y:0,w:1,h:1};let AREA=null,areaBusy=null,ACC=null;
+// Brightest value seen per row/column, kept per clip. Fed by a quick 16-frame scan (desktop) and by the video
+// being watched (phones skip the scan), so the found picture only grows toward the real one.
+function accFor(f){if(ACC&&ACC.file===f)return ACC;let a=null;try{a=JSON.parse(localStorage.getItem('mk_acc:'+f)||'null')}catch(e){}ACC=a&&a.rows?{file:f,...a}:{file:f,rows:[],cols:[],n:0};return ACC}
+function accAdd(f,el){if(!el.videoWidth)return;const W=160,H=Math.max(1,Math.round(160*el.videoHeight/el.videoWidth)),c=accAdd.c||(accAdd.c=document.createElement('canvas'));c.width=W;c.height=H;const g=c.getContext('2d',{willReadFrequently:true});
+ try{g.drawImage(el,0,0,W,H)}catch(e){return}const d=g.getImageData(0,0,W,H).data,A=accFor(f);if(A.rows.length!==H||A.cols.length!==W){A.rows=new Array(H).fill(0);A.cols=new Array(W).fill(0);A.n=0}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const o=(y*W+x)*4,m=Math.max(d[o],d[o+1],d[o+2]);if(m>A.rows[y])A.rows[y]=m;if(m>A.cols[x])A.cols[x]=m}A.n++;
+ localStorage.setItem('mk_acc:'+f,JSON.stringify({rows:A.rows,cols:A.cols,n:A.n}));if(A.n>=8){const a=RV.pictureArea(A.rows,A.cols),old=AREA&&AREA.file===f?AREA.a:null;AREA={file:f,a};if(!old||JSON.stringify(old)!==JSON.stringify(a))draw()}}
+function pictureArea(){if(AREA&&AREA.file===file)return AREA.a;const A=accFor(file);if(A.n>=8){AREA={file,a:RV.pictureArea(A.rows,A.cols)};return AREA.a}if(areaBusy!==file)detectArea(file);return null}
+const once=(el,ev)=>new Promise((r,j)=>{el.addEventListener(ev,r,{once:true});setTimeout(()=>j(ev),8000)});
+async function detectArea(f){areaBusy=f;const x=document.createElement('video');try{x.muted=true;x.playsInline=true;x.preload='auto';x.src='/v/'+f;x.load();await once(x,'loadedmetadata');
+ for(let i=1;i<=16;i++){x.currentTime=x.duration*i/17;await once(x,'seeked');if(file!==f)break;accAdd(f,x)}}catch(e){}finally{x.removeAttribute('src');x.load()}}
+let accT=0;v.addEventListener('seeked',()=>accAdd(file,v));v.addEventListener('timeupdate',()=>{const n=Date.now();if(n-accT>700){accT=n;accAdd(file,v)}});
+function panAt(m,t){const a=pictureArea()||FULL,c=RV.panCrop(RV.panEdge(m,t),RV.panSize(m,a),a);return c?{c,a}:null}
 const PANOFF=document.createElement('canvas');
 // Pan preview: while playing (or not in P mode) the picture shows only the kept part, zoomed, blurs included
-function panView(t){if(!panPv()||!v.videoWidth)return null;if(v.paused&&mode=='P')return null;for(const m of marks.concat(cur?[cur]:[])){if(m.mode!='P'||!(t>=m.start&&(m.end===undefined||t<=m.end)))continue;const c=RV.panCrop(RV.panEdge(m,t));if(c)return c}return null}
+function panView(t){if(!panPv()||!v.videoWidth)return null;if(v.paused&&mode=='P')return null;for(const m of marks.concat(cur?[cur]:[])){if(m.mode!='P'||!(t>=m.start&&(m.end===undefined||t<=m.end)))continue;const r=panAt(m,t);if(r)return r}return null}
 function drawPanView(c,t){PANOFF.width=cv.width;PANOFF.height=cv.height;const o=PANOFF.getContext('2d');o.drawImage(v,0,0,cv.width,cv.height);if(window.BLX)BLX.drawFx(o,PANOFF,t);
- ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(PANOFF,c.x*cv.width,c.y*cv.height,c.w*cv.width,c.h*cv.height,0,0,cv.width,cv.height);ctx.restore()}
+ const W=cv.width,H=cv.height,a=c.a,k=c.c;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(PANOFF,0,0);ctx.drawImage(PANOFF,k.x*W,k.y*H,k.w*W,k.h*H,a.x*W,a.y*H,a.w*W,a.h*H);ctx.restore()}
 // Pan lines while editing: the edge, the arrow and the box that will show
 function drawPanLines(t){for(const m of marks.concat(cur?[cur]:[])){if(m.mode!='P'||!(t>=m.start-0.05&&(m.end===undefined||t<=m.end+0.05)))continue;const e=RV.panEdge(m,t);if(!e)continue;
- const W=cv.width,H=cv.height,X=e.x*W,Y=e.y*H,L=70/Z,dx={u:0,d:0,l:-1,r:1}[e.dir],dy={u:-1,d:1,l:0,r:0}[e.dir],c=RV.panCrop(e);ctx.save();ctx.strokeStyle=COL.P;ctx.fillStyle=COL.P;ctx.lineWidth=2/Z;
+ const W=cv.width,H=cv.height,X=e.x*W,Y=e.y*H,L=70/Z,dx={u:0,d:0,l:-1,r:1}[e.dir],dy={u:-1,d:1,l:0,r:0}[e.dir],c=panAt(m,t).c;ctx.save();ctx.strokeStyle=COL.P;ctx.fillStyle=COL.P;ctx.lineWidth=2/Z;
  ctx.setLineDash([10/Z,8/Z]);ctx.beginPath();if(dy){ctx.moveTo(0,Y);ctx.lineTo(W,Y)}else{ctx.moveTo(X,0);ctx.lineTo(X,H)}ctx.stroke();ctx.strokeRect(c.x*W,c.y*H,c.w*W,c.h*H);ctx.setLineDash([]);
  ctx.lineWidth=4/Z;ctx.beginPath();ctx.moveTo(X,Y);ctx.lineTo(X+dx*L,Y+dy*L);ctx.stroke();ctx.beginPath();ctx.moveTo(X+dx*(L+14/Z),Y+dy*(L+14/Z));ctx.lineTo(X+dx*L-dy*10/Z,Y+dy*L+dx*10/Z);ctx.lineTo(X+dx*L+dy*10/Z,Y+dy*L-dx*10/Z);ctx.closePath();ctx.fill();ctx.restore()}}
 function dotMarks(t){const out=[];for(const m of marks.concat(cur?[cur]:[])){if(m.mode=='B')continue;if(hideEnd&&m===hideEnd.m&&Math.abs(t-hideEnd.t)<0.002)continue;if(!(m===cur?t>=m.start-0.05:(t>=m.start-0.05&&t<=m.end+0.05)))continue;const q=dotPos(m,t);if(q)out.push({m,q})}return out}

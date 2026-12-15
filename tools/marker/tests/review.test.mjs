@@ -429,12 +429,33 @@ test('panEdge glides the edge between dots and keeps the last direction', () => 
   assert.equal(RV.panEdge({mode:'P', pts:[]}, 1), null);
 });
 
-test('panCrop shows only the side the arrow points to, same shape as the frame', () => {
+test('panSize: one window size for the whole pan, small enough for its tightest edge', () => {
+  const full = {x:0, y:0, w:1, h:1};
+  const m = {mode:'P', start:0, end:4, pts:[{t:0, x:.5, y:.8, dir:'u'}, {t:2, x:.5, y:.6}, {t:4, x:.5, y:.9}]};
+  assert.equal(RV.panSize(m, full), .6);
+  assert.equal(RV.panSize({mode:'P', pts:[{t:0, x:.5, y:.1, dir:'u'}]}, full), .25);   // zoom capped at 4x
+  assert.equal(RV.panSize({mode:'P', pts:[{t:0, x:.5, y:.5}]}, full), null);            // no arrow yet
+  // inside a letterboxed picture (rows .1 to .8): room is measured inside the picture
+  const area = {x:0, y:.1, w:1, h:.7};
+  assert.equal(Math.round(RV.panSize({mode:'P', pts:[{t:0, x:.5, y:.45, dir:'u'}]}, area) * 1e4) / 1e4, .5);
+});
+
+test('panCrop: the window keeps its size and slides along with the edge, inside the picture', () => {
   const r4 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]));
-  assert.deepEqual(r4(RV.panCrop({x:.4, y:.7, dir:'u'})), {x:.05, y:0, w:.7, h:.7});
-  assert.deepEqual(r4(RV.panCrop({x:.9, y:.6, dir:'d'})), {x:.6, y:.6, w:.4, h:.4});
-  assert.deepEqual(r4(RV.panCrop({x:.5, y:.1, dir:'l'})), {x:0, y:0, w:.5, h:.5});
-  assert.deepEqual(r4(RV.panCrop({x:.75, y:.5, dir:'r'})), {x:.75, y:.375, w:.25, h:.25});
-  assert.deepEqual(r4(RV.panCrop({x:.5, y:.1, dir:'u'})), {x:.375, y:0, w:.25, h:.25});   // zoom capped at 4x
-  assert.equal(RV.panCrop(null), null);
+  const full = {x:0, y:0, w:1, h:1};
+  assert.deepEqual(r4(RV.panCrop({x:.4, y:.7, dir:'u'}, .6, full)), {x:.1, y:.1, w:.6, h:.6});
+  assert.deepEqual(r4(RV.panCrop({x:.4, y:.9, dir:'u'}, .6, full)), {x:.1, y:.3, w:.6, h:.6});
+  assert.deepEqual(r4(RV.panCrop({x:.9, y:.6, dir:'d'}, .4, full)), {x:.6, y:.6, w:.4, h:.4});
+  assert.deepEqual(r4(RV.panCrop({x:.5, y:.1, dir:'l'}, .5, full)), {x:0, y:0, w:.5, h:.5});
+  assert.deepEqual(r4(RV.panCrop({x:.75, y:.5, dir:'r'}, .25, full)), {x:.75, y:.375, w:.25, h:.25});
+  const area = {x:0, y:.1, w:1, h:.7};                     // frame fractions out, inside the picture rows
+  assert.deepEqual(r4(RV.panCrop({x:.5, y:.45, dir:'u'}, .5, area)), {x:.25, y:.1, w:.5, h:.35});
+  assert.equal(RV.panCrop(null, .5, full), null);
+});
+
+test('pictureArea finds the picture inside black bars from brightest-seen rows and columns', () => {
+  const rows = Array(100).fill(2); for (let i = 3; i <= 86; i++) rows[i] = 200;
+  const cols = Array(160).fill(150);
+  assert.deepEqual(RV.pictureArea(rows, cols), {x:0, y:.03, w:1, h:.84});
+  assert.deepEqual(RV.pictureArea(Array(10).fill(0), Array(10).fill(0)), {x:0, y:0, w:1, h:1});   // all dark: whole frame
 });

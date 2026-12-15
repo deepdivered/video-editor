@@ -238,16 +238,43 @@ var RV = (function () {
     }
     return {x: Math.round(q.x * 1e6) / 1e6, y: Math.round(q.y * 1e6) / 1e6, dir: dir};
   }
-  // The part of the frame shown (fractions, same shape as the frame): the biggest box on the arrow's side of
-  // the edge, centred on the dot along the edge, zoom at most maxZoom (4x).
-  function panCrop(e, maxZoom) {
-    if (!e) return null;
-    var mn = 1 / (maxZoom || 4), cl = function (v, a, b) { return Math.min(b, Math.max(a, v)); };
-    var room = e.dir === 'u' ? e.y : e.dir === 'd' ? 1 - e.y : e.dir === 'l' ? e.x : 1 - e.x;
-    var s = cl(room, mn, 1), x, y;
-    if (e.dir === 'u' || e.dir === 'd') { y = e.dir === 'u' ? cl(e.y - s, 0, 1 - s) : cl(e.y, 0, 1 - s); x = cl(e.x - s / 2, 0, 1 - s); }
-    else { x = e.dir === 'l' ? cl(e.x - s, 0, 1 - s) : cl(e.x, 0, 1 - s); y = cl(e.y - s / 2, 0, 1 - s); }
-    return {x: x, y: y, w: s, h: s};
+  // The picture inside black bars: rows/cols = brightest value seen in each row/column over many frames.
+  function pictureArea(rows, cols, thr) {
+    thr = thr == null ? 30 : thr;
+    var span = function (A) {
+      var a = -1, b = -1;
+      for (var i = 0; i < A.length; i++) if (A[i] > thr) { if (a < 0) a = i; b = i; }
+      return a < 0 ? [0, 1] : [a / A.length, (b + 1) / A.length];
+    };
+    var r = span(rows), c = span(cols), q = function (v) { return Math.round(v * 1e4) / 1e4; };
+    return {x: q(c[0]), y: q(r[0]), w: q(c[1] - c[0]), h: q(r[1] - r[0])};
+  }
+  // Pans keep the picture's black bars: everything happens inside area (the picture part of the frame, fractions).
+  function inArea(e, area) { return {x: (e.x - area.x) / area.w, y: (e.y - area.y) / area.h, dir: e.dir}; }
+  function room(a) { return a.dir === 'u' ? a.y : a.dir === 'd' ? 1 - a.y : a.dir === 'l' ? a.x : 1 - a.x; }
+  // One window size for the whole pan (fraction of the picture, same shape as it), so the zoom never changes:
+  // small enough for the tightest edge, zoom at most maxZoom (4x). null until an arrow is set.
+  function panSize(m, area, maxZoom) {
+    area = area || {x: 0, y: 0, w: 1, h: 1};
+    var K = ((m && m.pts) || []).filter(function (p) { return !p.w; }), best = null;
+    K.forEach(function (p) {
+      var e = panEdge(m, p.t);
+      if (!e) return;
+      var r = room(inArea(e, area));
+      if (best == null || r < best) best = r;
+    });
+    if (best == null) return null;
+    return Math.min(1, Math.max(1 / (maxZoom || 4), Math.round(best * 1e6) / 1e6));
+  }
+  // The window at one moment: size s, on the arrow's side of the edge (touching it), centred on the dot along
+  // the edge, kept inside the picture. Returned in frame fractions; it is scaled back up into the picture area.
+  function panCrop(e, s, area) {
+    if (!e || !s) return null;
+    area = area || {x: 0, y: 0, w: 1, h: 1};
+    var a = inArea(e, area), cl = function (v) { return Math.min(1 - s, Math.max(0, v)); }, x, y;
+    if (a.dir === 'u' || a.dir === 'd') { y = cl(a.dir === 'u' ? a.y - s : a.y); x = cl(a.x - s / 2); }
+    else { x = cl(a.dir === 'l' ? a.x - s : a.x); y = cl(a.y - s / 2); }
+    return {x: area.x + x * area.w, y: area.y + y * area.h, w: s * area.w, h: s * area.h};
   }
   var TAG = {C:'CUT', P:'PAN', D:'DELETE BLUR', S:'SOUND', N:'NOTE', M:'MUTE', B:'BLUR'};
   // A mark's mode comes from a file anyone on the LAN can save: only known modes reach a class name.
@@ -257,7 +284,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {panDir:panDir, panEdge:panEdge, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;
