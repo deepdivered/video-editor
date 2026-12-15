@@ -1,0 +1,15 @@
+/* Review UI for the mark tool (note panel, note status). Same dark style as index.html. */
+.S{background:#4dd0e1}.N{background:#ffffff}.M{background:#ff9f43}
+.seg{flex-wrap:wrap}
+.rv-note{flex:1 1 12em;min-width:0;color:#e8eaed;font-style:italic;overflow-wrap:anywhere}
+.rv-st{padding:2px 8px;border-radius:4px;font-size:13px;background:#2c313a;color:#e8eaed}
+.rv-open{background:#5a4a12;color:#ffd23f}.rv-done{background:#1e4630;color:#4dff88}.rv-ok{color:#9aa3af}
+.rvp{position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:65vh;overflow-y:auto;box-sizing:border-box;background:#1d2026;border-top:2px solid #4f8cff;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -4px 16px #000a}
+.rvp[hidden]{display:none}
+.rvp-h{font-weight:700}
+.rvp-chips{display:flex;flex-wrap:wrap;gap:6px}.rvp-chips[hidden]{display:none}
+.rvp-chips button{min-height:40px}
+.rvp textarea{width:100%;box-sizing:border-box;background:#14161a;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:8px;font:inherit;resize:vertical}
+.rvp-b{display:flex;gap:8px}.rvp-b button{flex:1;min-height:44px}
+@media (min-width:700px){.rvp{left:50%;right:auto;width:600px;transform:translateX(-50%);border:2px solid #4f8cff;border-radius:8px 8px 0 0}}
+@media (orientation:landscape) and (max-height:700px){.rvp{left:auto;right:0;width:40%;transform:none;max-height:100vh}}

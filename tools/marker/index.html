@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mark tool</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png">
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mark tool</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14161a"><link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/review.css">
 <style>
 body{margin:0;background:#14161a;color:#e8eaed;font:15px system-ui,sans-serif}
 #top{display:flex;gap:8px;padding:8px;align-items:center}select,button{background:#1d2026;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:8px 10px;font:inherit}
@@ -19,13 +19,14 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webki
 <div id="bar"><input type="range" id="seek" min="0" max="1000" value="0">
 <button id="pp">Play</button><button data-s="-10">-10s</button><button data-s="-1">-1s</button><button data-f="-1">-1f</button><button data-f="1">+1f</button><button data-s="1">+1s</button><button data-s="10">+10s</button>
 <button data-r="0.25">¼x</button><button data-r="0.5">½x</button><button data-r="1">1x</button><button data-r="2">2x</button>
-<button id="mC" class="on">C cut</button><button id="mP">P pan</button><button id="mB">B blur</button><button id="mD">D delete blur</button><button id="auto">Load auto blurs</button><button id="shp">Shape: oval</button><button id="rst">Reset shape</button><button id="dsel">Deselect</button><span id="dpad" style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap"><b>Nudge</b><button data-n="-1,0,0,0">&#9664;</button><button data-n="0,-1,0,0">&#9650;</button><button data-n="0,1,0,0">&#9660;</button><button data-n="1,0,0,0">&#9654;</button><button data-n="0,0,-1,-1">&minus; size</button><button data-n="0,0,1,1">+ size</button></span>
-<button id="st">Start [</button><button id="en">End ]</button><button id="undo">Undo dot</button><button id="zi">Zoom +</button><button id="zo">Zoom &minus;</button><button id="zr">Reset zoom</button><button id="fs">Full screen</button><span id="tm"></span></div></div>
-<div id="ml"><b>Marks</b> <span style="color:#9aa3af">(keys: c p b = type, [ or s = start, ] or e = end, click picture = dot, space, , . = frame, arrows = 1 s)</span><div id="list"></div></div>
+<button id="mC" class="on">C cut</button><button id="mP">P pan</button><button id="mB">B blur</button><button id="mD">D delete blur</button><button id="mS">S sound</button><button id="mN">N note</button><button id="auto">Load auto blurs</button><button id="shp">Shape: oval</button><button id="rst">Reset shape</button><button id="dsel">Deselect</button><span id="dpad" style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap"><b>Nudge</b><button data-n="-1,0,0,0">&#9664;</button><button data-n="0,-1,0,0">&#9650;</button><button data-n="0,1,0,0">&#9660;</button><button data-n="1,0,0,0">&#9654;</button><button data-n="0,0,-1,-1">&minus; size</button><button data-n="0,0,1,1">+ size</button></span>
+<button id="st">Start [</button><button id="en">End ]</button><button id="nhere">Note here</button><button id="undo">Undo dot</button><button id="zi">Zoom +</button><button id="zo">Zoom &minus;</button><button id="zr">Reset zoom</button><button id="fs">Full screen</button><span id="tm"></span></div></div>
+<div id="ml"><b>Marks</b> <span style="color:#9aa3af">(keys: c p b d = type, o = S sound, n = N note, [ or s = start, ] or e = end, click picture = dot, space, , . = frame, arrows = 1 s)</span><div id="list"></div></div>
+<script src="/review.js"></script><script src="/review-ui.js"></script>
 <script>
 const $=id=>document.getElementById(id),v=$('v'),cv=$('c'),ctx=cv.getContext('2d'),FPS=24000/1001;
 let mode='C',cur=null,marks=[],file='',msgT;
-const COL={C:'#ff6b6b',P:'#6bb6ff',B:'#ffd23f',D:'#c58bff'};
+const COL=Object.assign({C:'#ff6b6b',P:'#6bb6ff',B:'#ffd23f',D:'#c58bff'},window.RV?{S:RV.COL.S,N:RV.COL.N,M:RV.COL.M}:{});window.PROJ=null;
 function say(t){$('msg').textContent=t;clearTimeout(msgT);msgT=setTimeout(()=>$('msg').textContent='',2500)}
 function clkOff(){return /K4/.test(file)?2769.29:/K3/.test(file)?3542.31:0}
 function fmtc(t){return fmt(t+clkOff())}
@@ -38,15 +39,22 @@ async function init(){const L=await (await fetch('/api/list')).json();$('sel').i
  v.addEventListener('loadedmetadata',()=>{if(T)v.currentTime=+T;lastOK=true},{once:true});setTimeout(()=>{lastOK=true},5000);try{history.replaceState(null,'',location.pathname)}catch(e){}
  setInterval(saveLast,1500);addEventListener('pagehide',saveLast);document.addEventListener('visibilitychange',saveLast);v.addEventListener('seeked',saveLast)}
 let lastOK=false;function saveLast(){try{if(lastOK&&file&&isFinite(v.currentTime))localStorage.setItem('mk_last',JSON.stringify({file,t:+v.currentTime.toFixed(3)}))}catch(e){}}
-async function load(){const r=await (await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')))).json();marks=r.marks||[];cur=null;try{const K=JSON.parse(sessionStorage.getItem('mk_keep')||'null');if(K&&K.file===file){sessionStorage.removeItem('mk_keep');if(K.cur)cur=K.cur;if(K.sel){const m=K.sel.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==K.sel.start);if(m)sel={m,id:K.sel.id}}}}catch(e){}
+async function load(){const r=await (await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')))).json();window.PROJ=file.startsWith('proj/')?{file,rev:r.rev,words:r.words,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];cur=null;try{const K=JSON.parse(sessionStorage.getItem('mk_keep')||'null');if(K&&K.file===file){sessionStorage.removeItem('mk_keep');if(K.cur)cur=K.cur;if(K.sel){const m=K.sel.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==K.sel.start);if(m)sel={m,id:K.sel.id}}}}catch(e){}
  try{const O=JSON.parse(sessionStorage.getItem('mk_lab_out')||'null');if(O&&O.file===file){sessionStorage.removeItem('mk_lab_out');const m=O.isCur?cur:marks.find(x=>x.mode=='B'&&x.start==O.start);if(m){m.pts=(m.pts||[]).filter(r=>!(r.w&&(r.id||0)==O.id)).concat(O.pts);m.pts.sort((a,b)=>a.t-b.t);m.shape=O.shape||m.shape;if(m!==cur)save()}}}catch(e){}
  render()}
-async function save(){await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')),{method:'POST',body:JSON.stringify({file,marks})});$('saved').textContent='saved '+new Date().toLocaleTimeString()}
-function setMode(m){mode=m;for(const k of 'CPBD')$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m}
+let saving=null,saveSnap=null;const savedNow=()=>$('saved').textContent='saved '+new Date().toLocaleTimeString();
+function save(){saveSnap=file.startsWith('proj/')?{file,pj:1,m:JSON.stringify(marks)}:{file,body:JSON.stringify({file,marks})};if(!saving)saving=saveLoop().finally(()=>{saving=null});return saving}
+async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u='/api/marks?file='+encodeURIComponent(S.file.replace('/','_'));
+ if(!S.pj){try{await fetch(u,{method:'POST',body:S.body});savedNow()}catch(e){say('Save failed')}continue}
+ if(!window.PROJ||PROJ.file!==S.file){say('Not loaded yet, not saved');continue}
+ let r,j={};try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"marks":'+S.m+',"rev":'+JSON.stringify(PROJ.rev)+'}'});j=await r.json().catch(()=>({}))}catch(e){say('Save failed');continue}
+ if(r.status==409){saveSnap=null;if(file===S.file){await load();saveSnap=null;say('Changed elsewhere, reloaded')}continue}
+ if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file)PROJ.rev=j.rev;savedNow()}}
+function setMode(m){mode=m;for(const k of 'CPBDSN')$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m}
 function start(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t>sel.m.end){say('Start must be before the end');return}sel.m.start=t;marks.sort((a,b)=>a.start-b.start);save();say('Start moved to '+fmtc(t));render();return}
 cur={mode,start:+v.currentTime.toFixed(3),pts:[],shape};say('Start '+fmtc(cur.start)+' ('+mode+')');render()}
 function end(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t<sel.m.start){say('End must be after the start');return}sel.m.end=t;save();say('End moved to '+fmtc(t));render();return}
-if(!cur){say('Press Start first');return}cur.end=+v.currentTime.toFixed(3);if(cur.end<cur.start)[cur.start,cur.end]=[cur.end,cur.start];marks.push(cur);hideEnd={m:cur,t:cur.end};sel=null;cur=null;marks.sort((a,b)=>a.start-b.start);save();say('Saved');render()}
+if(!cur){say('Press Start first');return}cur.end=+v.currentTime.toFixed(3);if(cur.end<cur.start)[cur.start,cur.end]=[cur.end,cur.start];const nm=cur;marks.push(cur);hideEnd={m:cur,t:cur.end};sel=null;cur=null;marks.sort((a,b)=>a.start-b.start);save();say('Saved');render();if(window.RVUI)RVUI.afterEnd(nm)}
 function vrect(){const r=v.getBoundingClientRect();return r}
 let shape='oval',pd=null,sel=null,drag=null,prevR=null;
 const P=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
@@ -78,7 +86,7 @@ cv.onpointermove=e=>{if(!pd)return;const[x,y]=P(e);if(Math.hypot(e.clientX-pd.cx
  setKF(drag.m,drag.id,q,t);draw()};
 cv.onpointerup=e=>{if(!pd)return;const[x,y]=P(e),d=drag,p=pd;pd=null;drag=null;prevR=null;const t=+v.currentTime.toFixed(3);
  if(d&&d.kind=='dot'){if(p.moved){if(d.m!==cur)save();say('Dot moved')}draw();return}
- if(mode=='C'&&!cur){say('Cut needs no dots: use Start and End');return}
+ if(mode=='C'&&!cur){say('Cut needs no dots: use Start and End');return}if((mode=='S'||mode=='N')&&!cur){say('Notes need no dots: use Start and End, or Note here');return}
  if(mode!='B'){if(!cur)start();cur.pts.push({t,x:+(p.x/cv.width).toFixed(4),y:+(p.y/cv.height).toFixed(4)});cur.shape=shape;say('Dot at '+fmtc(t));draw();return}
  if(d&&d.kind!='new'){if(p.moved){if(d.m!==cur)save();say('Shape adjusted')}draw();return}
  if(p.moved){if(!cur)start();const ids=(cur.pts||[]).filter(q=>q.w).map(q=>q.id||0),id=ids.length?Math.max(...ids)+1:0;setKF(cur,id,{x:(p.x+x)/2/cv.width,y:(p.y+y)/2/cv.height,w:Math.abs(x-p.x)/cv.width,h:Math.abs(y-p.y)/cv.height},t);cur.shape=shape;sel={m:cur,id};say('Shape '+(id+1)+' drawn: white dots stretch, yellow dot twists');draw();return}
@@ -103,7 +111,7 @@ function hold(b,fn,ms,rep){let to=null,iv=null;const stop=()=>{clearTimeout(to);
 document.querySelectorAll('[data-s]').forEach(b=>hold(b,()=>step(+b.dataset.s),100,()=>step(+b.dataset.s/10)));
 document.querySelectorAll('[data-f]').forEach(b=>hold(b,()=>step(+b.dataset.f/FPS),333));
 document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{v.playbackRate=+b.dataset.r;say('Speed '+b.dataset.r+'x')});
-$('pp').onclick=()=>v.paused?v.play():v.pause();$('mC').onclick=()=>setMode('C');$('mP').onclick=()=>setMode('P');$('mB').onclick=()=>setMode('B');$('mD').onclick=()=>setMode('D');
+$('pp').onclick=()=>v.paused?v.play():v.pause();$('mC').onclick=()=>setMode('C');$('mP').onclick=()=>setMode('P');$('mB').onclick=()=>setMode('B');$('mD').onclick=()=>setMode('D');$('mS').onclick=()=>setMode('S');$('mN').onclick=()=>setMode('N');$('nhere').onclick=()=>{if(window.RVUI)RVUI.noteHere()};
 $('st').onclick=start;$('en').onclick=end;
 $('labbtn').onclick=()=>{const t=+v.currentTime.toFixed(3);let q='f='+encodeURIComponent(file)+'&t='+t;const A=activeShapes(t);let s=sel?A.find(a=>a.m===sel.m&&a.id==sel.id):null;if(!s&&A.length)s=A[0];try{if(s)sessionStorage.setItem('mk_lab',JSON.stringify({file,start:s.m.start,isCur:s.m===cur,id:s.id,shape:s.m.shape,pts:(s.m.pts||[]).filter(r=>r.w&&(r.id||0)==s.id)}));else sessionStorage.removeItem('mk_lab')}catch(e){}
  if(s){const p=s.q;q+='&x='+p.x+'&y='+p.y+'&w='+p.w+'&h='+p.h+'&a='+(p.a||0)+'&shape='+s.m.shape}
@@ -111,8 +119,8 @@ $('labbtn').onclick=()=>{const t=+v.currentTime.toFixed(3);let q='f='+encodeURIC
  location.href='/lab?'+q};
 $('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen();
 $('seek').oninput=()=>{v.currentTime=v.duration*$('seek').value/1000};
-document.onkeydown=e=>{if(e.target.tagName=='SELECT')return;const k=e.key;
- if(k==' '){e.preventDefault();$('pp').onclick()}else if(k=='c')setMode('C');else if(k=='p')setMode('P');else if(k=='b')setMode('B');else if(k=='d')setMode('D');
+document.onkeydown=e=>{if(e.target.tagName=='SELECT'||e.target.tagName=='TEXTAREA')return;const k=e.key;
+ if(k==' '){e.preventDefault();$('pp').onclick()}else if(k=='c')setMode('C');else if(k=='p')setMode('P');else if(k=='b')setMode('B');else if(k=='d')setMode('D');else if(k=='o')setMode('S');else if(k=='n')setMode('N');
  else if(k=='['||k=='s')start();else if(k==']'||k=='e')end();else if(k==',')step(-1/FPS);else if(k=='.')step(1/FPS);
  else if(k=='ArrowLeft')step(e.shiftKey?-5:-1);else if(k=='ArrowRight')step(e.shiftKey?5:1);else if(k=='f')$('fs').onclick();else if(k=='z'&&cur)$('undo').onclick()};
 function size(){cv.width=v.clientWidth;cv.height=v.clientHeight;cv.style.height=v.clientHeight+'px';applyZ()}
@@ -124,8 +132,8 @@ function draw(){ctx.clearRect(0,0,cv.width,cv.height);const t=v.currentTime;
  $('tm').textContent=(clkOff()?'v10 '+fmtc(t)+'  (clip '+fmt(t)+' / '+fmt(v.duration||0)+')':fmt(t)+' / '+fmt(v.duration||0))+'  frame '+Math.round(t*FPS)+(cur?'  [recording '+cur.mode+' from '+fmtc(cur.start)+', '+cur.pts.length+' dots]':'  mode '+mode)+(act?'  IN: '+act:'');
  $('seek').value=v.duration?t/v.duration*1000:0;$('pp').textContent=v.paused?'Play':'Pause';document.querySelectorAll('#list .seg').forEach(d=>{const on=sel&&d._m===sel.m;d.style.background=on?'#2d5a3f':'';d.style.outline=on?'2px solid #4dff88':'none'})}
 function render(){const L=$('list');L.innerHTML='';marks.forEach((m,i)=>{const d=document.createElement('div');d.className='seg';d._m=m;
- d.innerHTML=`<span class="tag ${m.mode}">${m.mode=='C'?'CUT':m.mode=='P'?'PAN':m.mode=='D'?'DELETE BLUR':'BLUR'}</span><a href="#" class="js" style="color:#4f8cff">${fmtc(m.start)}</a> - <a href="#" class="je" style="color:#4f8cff">${fmtc(m.end)}</a><span>${m.pts.length} dots</span><button>delete</button>`;
- const pickM=t=>{v.pause();v.currentTime=t;if(m.mode=='B'){if(!cur)setMode('B');const ids=(m.pts||[]).filter(q=>q.w).map(q=>q.id||0);if(ids.length)sel={m,id:Math.min(...ids)}}draw()};d.querySelector('.js').onclick=ev=>{ev.preventDefault();pickM(m.start)};d.querySelector('.je').onclick=ev=>{ev.preventDefault();pickM(m.end)};d.querySelector('button').onclick=()=>{if(sel&&sel.m===m)sel=null;marks.splice(i,1);save();render()};L.appendChild(d)});draw()}
+ d.innerHTML=`<span class="tag ${m.mode}">${{C:'CUT',P:'PAN',D:'DELETE BLUR',S:'SOUND',N:'NOTE',M:'MUTE'}[m.mode]||'BLUR'}</span><a href="#" class="js" style="color:#4f8cff">${fmtc(m.start)}</a> - <a href="#" class="je" style="color:#4f8cff">${fmtc(m.end)}</a><span>${(m.pts||[]).length} dots</span><button>delete</button>`;
+ const pickM=t=>{v.pause();v.currentTime=t;if(m.mode=='B'){if(!cur)setMode('B');const ids=(m.pts||[]).filter(q=>q.w).map(q=>q.id||0);if(ids.length)sel={m,id:Math.min(...ids)}}draw()};d.querySelector('.js').onclick=ev=>{ev.preventDefault();pickM(m.start)};d.querySelector('.je').onclick=ev=>{ev.preventDefault();pickM(m.end)};d.querySelector('button').onclick=()=>{if(sel&&sel.m===m)sel=null;marks.splice(i,1);save();render()};if(window.RVUI)RVUI.decorate(d,m);L.appendChild(d)});draw()}
 v.addEventListener('timeupdate',draw);v.addEventListener('pause',draw);v.addEventListener('play',draw);v.addEventListener('loadedmetadata',size);window.addEventListener('resize',size);document.addEventListener('fullscreenchange',()=>setTimeout(size,200));
 let Z=1,PX=0,PY=0;
 function clampZ(){const w=cv.width,h=cv.height;Z=Math.min(8,Math.max(1,Z));PX=Math.min(0,Math.max(w-w*Z,PX));PY=Math.min(0,Math.max(h-h*Z,PY))}
