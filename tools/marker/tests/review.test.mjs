@@ -411,3 +411,30 @@ test('blocks: zero or unknown duration gives safe positions', () => {
   const [c] = RV.blocks([{mode:'N', start:5, end:5}], 100);
   assert.equal(c.width, 0.4);
 });
+
+test('panDir snaps the second tap to up, down, left or right of the edge dot', () => {
+  const d = {x:.5, y:.5};
+  assert.equal(RV.panDir(d, {x:.5, y:.2}, 16/9), 'u');
+  assert.equal(RV.panDir(d, {x:.5, y:.8}, 16/9), 'd');
+  assert.equal(RV.panDir(d, {x:.2, y:.45}, 16/9), 'l');
+  assert.equal(RV.panDir(d, {x:.8, y:.55}, 16/9), 'r');
+  assert.equal(RV.panDir(d, {x:.6, y:.35}, 16/9), 'r');   // 0.1 wide on a 16:9 frame is further than 0.15 tall
+});
+
+test('panEdge glides the edge between dots and keeps the last direction', () => {
+  const m = {mode:'P', start:10, end:14, pts:[{t:10, x:.4, y:.6, dir:'u'}, {t:12, x:.6, y:.8}]};
+  assert.deepEqual(RV.panEdge(m, 11), {x:.5, y:.7, dir:'u'});
+  assert.deepEqual(RV.panEdge(m, 13), {x:.6, y:.8, dir:'u'});
+  assert.equal(RV.panEdge({mode:'P', pts:[{t:1, x:.5, y:.5}]}, 1), null);   // no direction yet
+  assert.equal(RV.panEdge({mode:'P', pts:[]}, 1), null);
+});
+
+test('panCrop shows only the side the arrow points to, same shape as the frame', () => {
+  const r4 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]));
+  assert.deepEqual(r4(RV.panCrop({x:.4, y:.7, dir:'u'})), {x:.05, y:0, w:.7, h:.7});
+  assert.deepEqual(r4(RV.panCrop({x:.9, y:.6, dir:'d'})), {x:.6, y:.6, w:.4, h:.4});
+  assert.deepEqual(r4(RV.panCrop({x:.5, y:.1, dir:'l'})), {x:0, y:0, w:.5, h:.5});
+  assert.deepEqual(r4(RV.panCrop({x:.75, y:.5, dir:'r'})), {x:.75, y:.375, w:.25, h:.25});
+  assert.deepEqual(r4(RV.panCrop({x:.5, y:.1, dir:'u'})), {x:.375, y:0, w:.25, h:.25});   // zoom capped at 4x
+  assert.equal(RV.panCrop(null), null);
+});

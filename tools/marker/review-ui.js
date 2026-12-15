@@ -321,7 +321,7 @@ var RVUI = (function () {
   function loop() {
     raf = 0;
     if (v.paused) return;
-    if ((window.BLX && BLX.live()) || loadingMarks || !!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
+    if ((window.BLX && BLX.live()) || (typeof panView === 'function' && panView(v.currentTime)) || loadingMarks || !!cutNow(v.currentTime) !== lastCut || (skip && cutOf(marks, v.currentTime) && !skipping) || skipping) draw();
     raf = requestAnimationFrame(loop);
   }
 

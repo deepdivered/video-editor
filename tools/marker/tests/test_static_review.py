@@ -28,7 +28,7 @@ class StaticReview(unittest.TestCase):
                      'RVUI.drawOverlay(ctx,cv,t)', 'RVUI.drawStrip()', 'RVUI.init()'):
             self.assertIn(frag, html)
         # overlay is drawn before shapes and dots
-        self.assertLess(html.index('RVUI.drawOverlay(ctx,cv,t)'), html.index('drawShapes();\n'))
+        self.assertLess(html.index('RVUI.drawOverlay(ctx,cv,t)'), html.index('{drawShapes();drawPanLines(t)}'))
 
     def test_index_has_job_words_needs(self):
         html = req(self.base + '/')[2].decode()

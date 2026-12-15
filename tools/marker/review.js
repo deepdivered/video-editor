@@ -213,6 +213,42 @@ var RV = (function () {
     look[k] = val;
     return ownLook(saved, look);
   }
+  // ---- Pan (P marks) ----
+  // A pan dot marks an edge; its arrow (dir u/d/l/r) points to the side that stays on screen.
+  // aspect = frame width / height, so a tap's distance is judged in real picture units.
+  function panDir(dot, tap, aspect) {
+    var dx = (tap.x - dot.x) * (aspect || 16 / 9), dy = tap.y - dot.y;
+    return Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'l' : 'r') : (dy < 0 ? 'u' : 'd');
+  }
+  // The edge at time t: dot position glides between dots; the direction is the latest one set at or before t
+  // (or the first one set, before it). null until a direction is set.
+  function panEdge(m, t) {
+    var K = ((m && m.pts) || []).filter(function (p) { return !p.w; }).sort(function (a, b) { return a.t - b.t; });
+    if (!K.length) return null;
+    var dir = null, firstDir = null;
+    K.forEach(function (p) { if (p.dir) { if (!firstDir) firstDir = p.dir; if (p.t <= t) dir = p.dir; } });
+    dir = dir || firstDir;
+    if (!dir) return null;
+    var q = K[K.length - 1];
+    if (t <= K[0].t) q = K[0];
+    else for (var i = 0; i < K.length - 1; i++) if (t >= K[i].t && t < K[i + 1].t) {
+      var w = (t - K[i].t) / (K[i + 1].t - K[i].t);
+      q = {x: K[i].x * (1 - w) + K[i + 1].x * w, y: K[i].y * (1 - w) + K[i + 1].y * w};
+      break;
+    }
+    return {x: Math.round(q.x * 1e6) / 1e6, y: Math.round(q.y * 1e6) / 1e6, dir: dir};
+  }
+  // The part of the frame shown (fractions, same shape as the frame): the biggest box on the arrow's side of
+  // the edge, centred on the dot along the edge, zoom at most maxZoom (4x).
+  function panCrop(e, maxZoom) {
+    if (!e) return null;
+    var mn = 1 / (maxZoom || 4), cl = function (v, a, b) { return Math.min(b, Math.max(a, v)); };
+    var room = e.dir === 'u' ? e.y : e.dir === 'd' ? 1 - e.y : e.dir === 'l' ? e.x : 1 - e.x;
+    var s = cl(room, mn, 1), x, y;
+    if (e.dir === 'u' || e.dir === 'd') { y = e.dir === 'u' ? cl(e.y - s, 0, 1 - s) : cl(e.y, 0, 1 - s); x = cl(e.x - s / 2, 0, 1 - s); }
+    else { x = e.dir === 'l' ? cl(e.x - s, 0, 1 - s) : cl(e.x, 0, 1 - s); y = cl(e.y - s / 2, 0, 1 - s); }
+    return {x: x, y: y, w: s, h: s};
+  }
   var TAG = {C:'CUT', P:'PAN', D:'DELETE BLUR', S:'SOUND', N:'NOTE', M:'MUTE', B:'BLUR'};
   // A mark's mode comes from a file anyone on the LAN can save: only known modes reach a class name.
   function modeTag(mode) {
@@ -221,7 +257,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {panDir:panDir, panEdge:panEdge, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

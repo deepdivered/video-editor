@@ -85,3 +85,12 @@ body.rvj-on{overflow:hidden}
 #blp .blx-s span{flex:0 0 34px;text-align:right;color:#9aa3af}
 #blp .blx-s[hidden]{display:none}
 .rvj-warn{color:#ffb347;font-size:13px;margin:4px 0}
+/* button rows under the video: step/play, modes + Start/End, the picked mode's tools, edit + More */
+#bar .row{display:flex;flex-wrap:wrap;gap:5px;flex:1 1 100%;align-items:center}
+#bar #rtr button{flex:1 1 0}#bar #rtr #pp{flex:2 1 0;font-weight:700}
+#bar #rmode button{flex:1 1 auto;padding:7px 6px}
+#bar #redit button{flex:1 1 auto;padding:7px 5px}#bar #redit #en{margin-right:6px}
+#tools .thelp{color:#9aa3af;font-size:13px;flex:1 1 100%}
+#dpad{display:inline-flex;gap:5px;flex-wrap:wrap}
+[hidden]{display:none!important}
+.rvs-btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.rvs-btns button{flex:1 1 auto}
