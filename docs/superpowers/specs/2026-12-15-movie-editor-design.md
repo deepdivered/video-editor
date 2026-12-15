@@ -14,7 +14,7 @@ This is the first of three tools (movie editor → YouTube editor → slideshow 
 ## Goals
 - One **project file** per job that fully describes the edit (source, pieces, cuts, pans, blurs, mutes, music cues and levels, notes). It is also the redo recipe Ed's rules require: a lost output must be remakeable from it.
 - Mark tool upgraded in place (same address :8797, same phone icon), keeping every current feature unchanged.
-- New: project picker, timeline strip, **S** sound notes, **N** general notes, live music/dialog/effects sliders, note status (open / done with Claude's reply / OK'd by Ed).
+- New: project picker, timeline strip, **S** sound notes, **N** general notes, optional **Audio tools** (off by default: music/dialog/effects sliders, music cues), note status (open / done with Claude's reply / OK'd by Ed).
 - **Start job** button: pick a file in `/videos/in`, starts Claude headless immediately (no phone tap — Ed's choice), progress shown in the tool.
 - Every pass writes its findings into the project file with a reason and a confidence, not into chat.
 - Automatic **draft** preview at the end of a job and after each round of notes.
@@ -74,7 +74,7 @@ Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Dr
 - Top: **Project** picker (new) next to the existing clip picker. Opening a project loads its latest draft preview and its marks.
 - **Timeline strip** under the video: pieces as grey blocks, music cues green, cuts red, blurs orange, pans purple, S blue, N white; tap a block to jump there. Open items are bright, done items dim.
 - Modes: C, P, B, D exactly as today, plus **S** (sound) and **N** (note). Start / End, then an optional note: quick chips for S (*music too loud*, *music too quiet*, *change track*, *mute this*, *dialog hard to hear*, *swear missed*), a text box (phone keyboard mic works for talking). Notes are optional on every mode.
-- **Sliders** for music / dialog / effects: the page plays the draft's three stems in sync with the (silent) draft picture through Web Audio, so level changes are heard instantly. Moving a slider while an S mark is selected sets that stretch's gain (saved as `gain_db` on the mark); otherwise it sets the global level.
+- **Audio tools (off by default, Ed 2026-12-15).** Most clean edits keep the film's own audio with only cuts and mutes, so a normal project has no stems, no sliders and no music cues, and the draft plays its ordinary soundtrack. S notes (e.g. *swear missed*, *mute this*) always work. Ed turns on Audio tools per project only when he wants an audio change (Halloween is the main case); then Claude makes stems for the stretches involved and the sliders appear. With Audio tools on, the page plays the draft's three stems in sync with the (silent) draft picture through Web Audio, so level changes are heard instantly. Moving a slider while an S mark is selected sets that stretch's gain (saved as `gain_db` on the mark); otherwise it sets the global level.
 - Notes list: each row shows time (tap to jump), mode, note, status; Claude's reply shown under done items; **OK** and **Reopen** buttons.
 - **Start job**: lists videos in `/videos/in`, tap one, choose job type (only "Clean edit" for now), Start. The tool shows the job's current step and short log lines, and turns the project into a reviewable one when the draft is ready.
 - Every existing feature (Blur lab, Load auto blurs, zoom, hold-to-repeat, landscape layout, resume) stays and works on project files as well as clips.
@@ -90,12 +90,13 @@ Start-job trigger: Ed chose **starts immediately** over a phone-approval tap. Dr
   6. per scene: CUT by default; blur / small cuts / pan when it is important to the story, flagged `unsure`;
   7. tracked blur (auto_blur.py) on detector hits inside blur scenes, added as B marks with `by: claude`;
   8. swear mutes (mute-swearing rules) as M marks;
-  9. low-res draft preview (e.g. 640 wide, fast preset) plus the three stems, saved in the project folder; never in `/videos/out`.
+  9. low-res draft preview (e.g. 640 wide, fast preset; plus stems only if Audio tools are on), saved in the project folder; never in `/videos/out`.
 - Safety: one job at a time; the runner refuses to start while another heavy job runs and waits instead; heavy container work gets memory/CPU caps and `nice -n 19`. The headless run gets an allow-list limited to `docker exec video-editor`, the work tools, web lookups and writing inside the project folder; no deletes outside its own scratch, no edits to compose files, Jellyfin, or the library.
 - **Check my notes**: Ed tells Claude (chat, or a "Send notes to Claude" button that queues a notes job the same way). Claude handles each open note, sets status done with a one-line reply, bumps `rev`, makes a new draft.
 - **Final render**: only after Ed's OK on a plain-words plan (plan-for-approval). Renders to a new file name in `/videos/out`, then join checks (render-and-check-joins) and a nude_scan rescan.
 
-### Audio: matching the original music level (Ed, 2026-12-15)
+### Audio: matching the original music level (Ed, 2026-12-15) — only when Audio tools are on
+Mostly unique to the Halloween fan edit; off by default and not part of a normal clean-edit job.
 Replacement music is leveled to follow the original film's music loudness (music_match / match-look-and-loudness). That works except during dialog, where replacement music comes out as loud as the words. Ed's diagnosis: the separated original *music* stem has dialog bleeding into it, so the level measurement sees speech peaks and thinks the music is loud there.
 - **Speech-band filter for measuring only.** Before measuring the original music stem's loudness envelope, filter out the band where speech lives (about 300 Hz–4 kHz, main weight 1–4 kHz; builder tunes). The filter is used only to get the true music level; it is never applied to any audio that is heard or rendered.
 - **Check after mixing.** Claude compares the replacement-music level against the filtered original-music level stretch by stretch, and during dialog lines; stretches that still look off get an S mark "music may be too loud" for Ed.
