@@ -139,7 +139,7 @@ cv.onpointermove=e=>{if(window.RVUI&&RVUI.pinMove(e,P(e)))return;if(!pd)return;c
   q.x=(o.X+cx*c-cy*s_)/cv.width;q.y=(o.Y+cx*s_+cy*c)/cv.height;q.w=(R-L)/cv.width;q.h=(B-T)/cv.height;q.a=a}
  setKF(drag.m,drag.id,q,t);draw()};
 cv.onpointerup=e=>{if(window.RVUI&&RVUI.pinUp(e))return;if(!pd)return;const[x,y]=P(e),d=drag,p=pd;pd=null;drag=null;prevR=null;const t=+v.currentTime.toFixed(3);
- if(d&&d.kind=='dot'){if(p.moved){if(d.m!==cur)save();say('Dot moved')}draw();return}
+ if(d&&d.kind=='dot'){if(p.moved){if(d.m!==cur)save();say('Dot moved')}else if(d.m.mode=='P'&&!(d.m.pts||[]).some(q=>!q.w&&Math.abs(q.t-t)<0.03)){const q=dotPos(d.m,t);setDot(d.m,t,+q.x.toFixed(4),+q.y.toFixed(4));if(d.m!==cur)save();say('Edge kept here: now tap the new centre')}draw();return}
  if(mode=='C'&&!cur){say('Cut needs no dots: use Start and End');return}if((mode=='S'||mode=='N')&&!cur){say('Notes need no dots: use Start and End, or Note here');return}
  if(mode=='P'&&panTap(p,t))return;
  if(mode!='B'){if(!cur)start();cur.pts.push({t,x:+(p.x/cv.width).toFixed(4),y:+(p.y/cv.height).toFixed(4)});cur.shape=shape;selDot={m:cur,t};say('Dot at '+fmtc(t));draw();return}
