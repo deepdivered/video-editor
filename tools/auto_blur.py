@@ -4,6 +4,8 @@
 import sys,json,subprocess
 sys.path.insert(0,'/work/tools/pylibs_contrib'); sys.path.insert(1,'/work/tools/pylibs')
 import cv2,numpy as np
+import os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from blur_rules import skip_own_tracking
 src,hj,ss,dur,out=sys.argv[1],sys.argv[2],float(sys.argv[3]),float(sys.argv[4]),sys.argv[5]
 mj=sys.argv[6] if len(sys.argv)>6 and sys.argv[6]!='-' else None
 EXT=int(sys.argv[7]) if len(sys.argv)>7 else 12
@@ -28,9 +30,9 @@ kept=[];dropped=[]
 for e in events:
     n=len(e['obs']); mx=max(o[2] for o in e['obs'])
     (kept if (n>=3 or mx>=0.5) else dropped).append(e)
-MK=[]
+MK=[];MD={}
 if mj:
-    try: MK=json.load(open(mj)).get('marks',[])
+    try: MD=json.load(open(mj)); MK=MD.get('marks',[])
     except Exception as ex: print('marks read failed',ex)
 dm=[m for m in MK if m.get('mode')=='D']
 c0=cv2.VideoCapture(src); W0=int(c0.get(3)); H0=int(c0.get(4)); c0.release()
@@ -56,7 +58,7 @@ def dot_hits(e):
                 if abs(fi/fps-p['t'])<0.8 and x-w*.2<=p['x']*W0<=x+w*1.2 and y-h*.2<=p['y']*H0<=y+h*1.2: return True
     return False
 kept2=[e for e in kept if not dot_hits(e)]
-if any(m.get('auto') for m in MK): kept2=[]; print('auto blurs come from the marks file (imported); skipping own tracking',flush=True)
+if skip_own_tracking(MD): kept2=[]; print('auto blurs come from the marks file (imported); skipping own tracking',flush=True)
 exports=[]
 print('events',len(events),'kept',len(kept),'after D',len(kept2),'dropped weak',len(dropped))
 cap=cv2.VideoCapture(src)

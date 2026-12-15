@@ -31,6 +31,14 @@ def csrf_error(h):
     if o is not None and o.strip().lower()!='https://'+host: return 403,'bad origin'
     if (h.headers.get('Content-Type') or '').split(';')[0].strip().lower()!='application/json': return 415,'json only'
     return None
+def same_site_error(h):
+    # mark/style saves (LAN may mark too): JSON only, refuse other sites; returns (code,msg) or None
+    sf=h.headers.get('Sec-Fetch-Site')
+    if sf is not None and sf not in('same-origin','none'): return 403,'cross-site request refused'
+    o=h.headers.get('Origin'); host=(h.headers.get('Host') or '').strip().lower()
+    if o is not None and o.strip().lower() not in('http://'+host,'https://'+host): return 403,'bad origin'
+    if (h.headers.get('Content-Type') or '').split(';')[0].strip().lower()!='application/json': return 415,'json only'
+    return None
 MOVIE_EXT=('.mp4','.mkv','.m4v')
 def movies():
     d=VID+'/in'
@@ -133,6 +141,9 @@ class H(BaseHTTPRequestHandler):
             e=csrf_error(self)
             if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
             return self.job_post(u.path,q)
+        if u.path in('/api/style','/api/marks'):
+            e=same_site_error(self)
+            if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
         if u.path=='/api/style':
             n=int(self.headers.get('Content-Length','0')); body=self.rfile.read(n); json.loads(body)
             open(MARKS+'/blur_style.json','wb').write(body); return self.send(200,b'{"ok":true}')

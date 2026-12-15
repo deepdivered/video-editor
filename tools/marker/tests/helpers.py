@@ -24,7 +24,9 @@ def start(tmp):
 
 def req(url, data=None, headers=None, method=None):
     body = None if data is None else (data if isinstance(data, bytes) else json.dumps(data).encode())
-    r = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    if headers is None:
+        headers = {'Content-Type': 'application/json'} if body is not None else {}
+    r = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(r) as f:
             return f.status, dict(f.headers), f.read()

@@ -337,3 +337,16 @@ test('autoFirstOpen adds detector blurs once, never twice, and keeps Ed\'s own m
   const none = RV.autoFirstOpen(mine, [], false);
   assert.equal(none.added, 0); assert.equal(none.done, false);
 });
+
+test('modeTag whitelists the mode class and label', () => {
+  assert.deepEqual(RV.modeTag('C'), {cls:'C', label:'CUT'});
+  assert.deepEqual(RV.modeTag('M'), {cls:'M', label:'MUTE'});
+  assert.deepEqual(RV.modeTag('B'), {cls:'B', label:'BLUR'});
+  assert.deepEqual(RV.modeTag('"><img src=x onerror=alert(1)>'), {cls:'B', label:'BLUR'});
+  assert.deepEqual(RV.modeTag(undefined), {cls:'B', label:'BLUR'});
+});
+
+test('esc escapes HTML special characters', () => {
+  assert.equal(RV.esc('<a href="x">&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;');
+  assert.equal(RV.esc(12), '12');
+});
