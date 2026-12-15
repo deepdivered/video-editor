@@ -13,3 +13,7 @@
 .rvp-b{display:flex;gap:8px}.rvp-b button{flex:1;min-height:44px}
 @media (min-width:700px){.rvp{left:50%;right:auto;width:600px;transform:translateX(-50%);border:2px solid #4f8cff;border-radius:8px 8px 0 0}}
 @media (orientation:landscape) and (max-height:700px){.rvp{left:auto;right:0;width:40%;transform:none;max-height:100vh}}
+/* Timeline strip under the seek bar, Skip cuts, Settings */
+#strip{flex:1 1 100%;position:relative;height:24px;background:#0b0c0f;border:1px solid #2c313a;border-radius:4px;overflow:hidden;box-sizing:border-box}
+.rv-blk{position:absolute;top:2px;bottom:2px;min-width:5px;border-radius:2px;cursor:pointer;opacity:.9}.rv-blk.dim{opacity:.35}
+.rvs-row{display:flex;align-items:center;gap:10px}.rvs-row input{flex:1;min-height:36px}

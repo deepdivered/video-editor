@@ -58,3 +58,46 @@ test('clearing on C keeps claude fields', () => {
   assert.equal(r.status, 'done');
   assert.equal(r.by, 'claude');
 });
+
+test('cutLabel: length of the containing cut as m:ss', () => {
+  const m = [{mode:'C', start:10, end:144}, {mode:'P', start:0, end:500}];
+  assert.equal(RVUI.cutLabel(m, 50), 'CUT 2:14');
+  assert.equal(RVUI.cutLabel(m, 10), 'CUT 2:14');
+  assert.equal(RVUI.cutLabel(m, 144), 'CUT 2:14');
+  assert.equal(RVUI.cutLabel([{mode:'C', start:1, end:9.4}], 5), 'CUT 0:08');
+});
+
+test('cutLabel: null outside cuts and for non-C marks', () => {
+  const m = [{mode:'C', start:10, end:20}, {mode:'B', start:30, end:40}, {mode:'M', start:50, end:60}];
+  assert.equal(RVUI.cutLabel(m, 9.99), null);
+  assert.equal(RVUI.cutLabel(m, 20.01), null);
+  assert.equal(RVUI.cutLabel(m, 35), null);
+  assert.equal(RVUI.cutLabel(m, 55), null);
+  assert.equal(RVUI.cutLabel([], 5), null);
+  assert.equal(RVUI.cutLabel(null, 5), null);
+});
+
+test('cutOf: overlapping cuts pick the one ending last; marks without end ignored', () => {
+  const a = {mode:'C', start:10, end:20}, b = {mode:'C', start:15, end:30}, c = {mode:'C', start:12};
+  assert.equal(RVUI.cutOf([a, b, c], 16), b);
+  assert.equal(RVUI.cutOf([a, b, c], 12), a);
+  assert.equal(RVUI.cutLabel([a, b], 16), 'CUT 0:15');
+});
+
+test('skipTarget: jumps past chained cuts, null outside', () => {
+  const m = [{mode:'C', start:10, end:20}, {mode:'C', start:20.005, end:25}, {mode:'C', start:40, end:50}];
+  assert.equal(RVUI.skipTarget(m, 12), 25.01);
+  assert.equal(RVUI.skipTarget(m, 45), 50.01);
+  assert.equal(RVUI.skipTarget(m, 30), null);
+});
+
+test('cutOpacity: default 0.85, clamps to 0..1, keeps 0', () => {
+  assert.equal(RVUI.cutOpacity(null), 0.85);
+  assert.equal(RVUI.cutOpacity(''), 0.85);
+  assert.equal(RVUI.cutOpacity('abc'), 0.85);
+  assert.equal(RVUI.cutOpacity('0.5'), 0.5);
+  assert.equal(RVUI.cutOpacity('0'), 0);
+  assert.equal(RVUI.cutOpacity('1'), 1);
+  assert.equal(RVUI.cutOpacity('7'), 1);
+  assert.equal(RVUI.cutOpacity('-1'), 0);
+});

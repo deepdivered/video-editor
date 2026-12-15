@@ -22,5 +22,13 @@ class StaticReview(unittest.TestCase):
         for tag in ('<script src="/review.js"></script>', '<script src="/review-ui.js"></script>', '<link rel="stylesheet" href="/review.css">'):
             self.assertTrue(tag in html, 'missing ' + tag)
 
+    def test_index_has_strip_overlay_settings(self):
+        html = req(self.base + '/')[2].decode()
+        for frag in ('<div id="strip"></div>', 'id="skipc"', 'id="setb"', 'id="setp"', 'id="cutop"',
+                     'RVUI.drawOverlay(ctx,cv,t)', 'RVUI.drawStrip()', 'RVUI.init()'):
+            self.assertIn(frag, html)
+        # overlay is drawn before shapes and dots
+        self.assertLess(html.index('RVUI.drawOverlay(ctx,cv,t)'), html.index('drawShapes();\n'))
+
 if __name__ == '__main__':
     unittest.main()
