@@ -222,6 +222,18 @@ var RV = (function () {
   }
   // The edge at time t: dot position glides between dots; the direction is the latest one set at or before t
   // (or the first one set, before it). null until a direction is set.
+  function glide(K, t) {   // K sorted by t, each {t, x, y}: position at t, held before the first and after the last
+    if (t <= K[0].t) return K[0];
+    for (var i = 0; i < K.length - 1; i++) if (t >= K[i].t && t < K[i + 1].t) {
+      var w = (t - K[i].t) / (K[i + 1].t - K[i].t);
+      return {x: K[i].x * (1 - w) + K[i + 1].x * w, y: K[i].y * (1 - w) + K[i + 1].y * w};
+    }
+    return K[K.length - 1];
+  }
+  var r6 = function (v) { return Math.round(v * 1e6) / 1e6; };
+  // The edge at time t: dot position glides between dots; the direction is the latest one set at or before t
+  // (or the first one set, before it); the centre (fx, fy) glides between dots that have one, else it is the edge dot.
+  // null until a direction is set.
   function panEdge(m, t) {
     var K = ((m && m.pts) || []).filter(function (p) { return !p.w; }).sort(function (a, b) { return a.t - b.t; });
     if (!K.length) return null;
@@ -229,14 +241,17 @@ var RV = (function () {
     K.forEach(function (p) { if (p.dir) { if (!firstDir) firstDir = p.dir; if (p.t <= t) dir = p.dir; } });
     dir = dir || firstDir;
     if (!dir) return null;
-    var q = K[K.length - 1];
-    if (t <= K[0].t) q = K[0];
-    else for (var i = 0; i < K.length - 1; i++) if (t >= K[i].t && t < K[i + 1].t) {
-      var w = (t - K[i].t) / (K[i + 1].t - K[i].t);
-      q = {x: K[i].x * (1 - w) + K[i + 1].x * w, y: K[i].y * (1 - w) + K[i + 1].y * w};
-      break;
-    }
-    return {x: Math.round(q.x * 1e6) / 1e6, y: Math.round(q.y * 1e6) / 1e6, dir: dir};
+    var q = glide(K, t);
+    var F = K.filter(function (p) { return p.fx != null; }).map(function (p) { return {t: p.t, x: p.fx, y: p.fy}; });
+    var f = F.length ? glide(F, t) : q;
+    return {x: r6(q.x), y: r6(q.y), dir: dir, fx: r6(f.x), fy: r6(f.y)};
+  }
+  // A tap on a pan dot's frame (dot = the edge dot, tap away from it): on the kept side once there is an arrow it
+  // sets the centre; otherwise it (re)sets the arrow.
+  function panTapKind(dot, tap, aspect) {
+    if (!dot.dir) return 'arrow';
+    var kept = dot.dir === 'u' ? tap.y < dot.y : dot.dir === 'd' ? tap.y > dot.y : dot.dir === 'l' ? tap.x < dot.x : tap.x > dot.x;
+    return kept ? 'centre' : 'arrow';
   }
   // The picture inside black bars: rows/cols = brightest value seen in each row/column over many frames.
   function pictureArea(rows, cols, thr) {
@@ -266,14 +281,18 @@ var RV = (function () {
     if (best == null) return null;
     return Math.min(1, Math.max(1 / (maxZoom || 4), Math.round(best * 1e6) / 1e6));
   }
-  // The window at one moment: size s, on the arrow's side of the edge (touching it), centred on the dot along
-  // the edge, kept inside the picture. Returned in frame fractions; it is scaled back up into the picture area.
+  // The window at one moment: size s, centred on the centre dot as far as it can be without crossing the edge
+  // (it stays on the arrow's side) or leaving the picture. Returned in frame fractions; it is scaled back up
+  // into the picture area.
   function panCrop(e, s, area) {
     if (!e || !s) return null;
     area = area || {x: 0, y: 0, w: 1, h: 1};
-    var a = inArea(e, area), cl = function (v) { return Math.min(1 - s, Math.max(0, v)); }, x, y;
-    if (a.dir === 'u' || a.dir === 'd') { y = cl(a.dir === 'u' ? a.y - s : a.y); x = cl(a.x - s / 2); }
-    else { x = cl(a.dir === 'l' ? a.x - s : a.x); y = cl(a.y - s / 2); }
+    var a = inArea(e, area), f = inArea({x: e.fx != null ? e.fx : e.x, y: e.fy != null ? e.fy : e.y}, area);
+    var x = f.x - s / 2, y = f.y - s / 2;
+    if (a.dir === 'u') y = Math.min(y, a.y - s); else if (a.dir === 'd') y = Math.max(y, a.y);
+    else if (a.dir === 'l') x = Math.min(x, a.x - s); else x = Math.max(x, a.x);
+    var cl = function (v) { return Math.min(1 - s, Math.max(0, v)); };
+    x = cl(x); y = cl(y);
     return {x: area.x + x * area.w, y: area.y + y * area.h, w: s * area.w, h: s * area.h};
   }
   var TAG = {C:'CUT', P:'PAN', D:'DELETE BLUR', S:'SOUND', N:'NOTE', M:'MUTE', B:'BLUR'};
@@ -284,7 +303,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {pictureArea:pictureArea, panDir:panDir, panTapKind:panTapKind, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

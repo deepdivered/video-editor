@@ -423,8 +423,8 @@ test('panDir snaps the second tap to up, down, left or right of the edge dot', (
 
 test('panEdge glides the edge between dots and keeps the last direction', () => {
   const m = {mode:'P', start:10, end:14, pts:[{t:10, x:.4, y:.6, dir:'u'}, {t:12, x:.6, y:.8}]};
-  assert.deepEqual(RV.panEdge(m, 11), {x:.5, y:.7, dir:'u'});
-  assert.deepEqual(RV.panEdge(m, 13), {x:.6, y:.8, dir:'u'});
+  assert.deepEqual(RV.panEdge(m, 11), {x:.5, y:.7, dir:'u', fx:.5, fy:.7});
+  assert.deepEqual(RV.panEdge(m, 13), {x:.6, y:.8, dir:'u', fx:.6, fy:.8});
   assert.equal(RV.panEdge({mode:'P', pts:[{t:1, x:.5, y:.5}]}, 1), null);   // no direction yet
   assert.equal(RV.panEdge({mode:'P', pts:[]}, 1), null);
 });
@@ -458,4 +458,32 @@ test('pictureArea finds the picture inside black bars from brightest-seen rows a
   const cols = Array(160).fill(150);
   assert.deepEqual(RV.pictureArea(rows, cols), {x:0, y:.03, w:1, h:.84});
   assert.deepEqual(RV.pictureArea(Array(10).fill(0), Array(10).fill(0)), {x:0, y:0, w:1, h:1});   // all dark: whole frame
+});
+
+test('panEdge carries the centre dot, gliding between dots that have one', () => {
+  const m = {mode:'P', pts:[{t:0, x:.5, y:.8, dir:'u', fx:.2, fy:.3}, {t:2, x:.5, y:.8, fx:.6, fy:.5}, {t:4, x:.5, y:.9}]};
+  const e = RV.panEdge(m, 1);
+  assert.equal(e.fx, .4); assert.equal(e.fy, .4);
+  assert.equal(RV.panEdge(m, 3).fx, .6);                                   // keeps the last centre
+  const n = RV.panEdge({mode:'P', pts:[{t:0, x:.3, y:.7, dir:'u'}]}, 0);   // no centre: the edge dot
+  assert.equal(n.fx, .3); assert.equal(n.fy, .7);
+});
+
+test('panCrop centres on the centre dot but never crosses the edge or leaves the picture', () => {
+  const r4 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]));
+  const full = {x:0, y:0, w:1, h:1};
+  // arrow left from an edge at x .6: window .5 wide, centred on (.2,.5) where it fits
+  assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.3, fy:.5}, .5, full)), {x:.05, y:.25, w:.5, h:.5});
+  // centre too near the edge: pushed back so it stops at the edge
+  assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.5, fy:.9}, .5, full)), {x:.1, y:.5, w:.5, h:.5});
+  // centre on the top: window stops at the top of the picture
+  assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.2, fy:0}, .5, full)), {x:0, y:0, w:.5, h:.5});
+});
+
+test('panTapKind: kept side sets the centre once there is an arrow, the other side re-aims the arrow', () => {
+  assert.equal(RV.panTapKind({x:.5, y:.7}, {x:.5, y:.3}, 16/9), 'arrow');             // no arrow yet
+  assert.equal(RV.panTapKind({x:.5, y:.7, dir:'u'}, {x:.3, y:.3}, 16/9), 'centre');
+  assert.equal(RV.panTapKind({x:.5, y:.7, dir:'u'}, {x:.5, y:.9}, 16/9), 'arrow');
+  assert.equal(RV.panTapKind({x:.6, y:.5, dir:'l'}, {x:.2, y:.9}, 16/9), 'centre');
+  assert.equal(RV.panTapKind({x:.6, y:.5, dir:'l'}, {x:.8, y:.5}, 16/9), 'arrow');
 });

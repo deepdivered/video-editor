@@ -20,7 +20,7 @@ body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webki
 <div class="row" id="rtr"><button data-s="-1">-1s</button><button data-f="-1">-1f</button><button id="pp" class="big">Play</button><button data-f="1">+1f</button><button data-s="1">+1s</button></div>
 <div class="row" id="rmode"><button id="mC" class="on">C cut</button><button id="mP">P pan</button><button id="mB">B blur</button><button id="mS">S sound</button><button id="mN">N note</button></div>
 <div class="row" id="tools"><span class="thelp" data-m="C">Cut: Start, play to the end, End.</span><button id="skipc" data-m="C">Skip cuts: off</button>
-<span class="thelp" data-m="P">Pan: tap the edge, then tap the side to keep.</span><button id="panpv" data-m="P">Pan preview: on</button>
+<span class="thelp" data-m="P">Pan: tap the edge, tap the side to keep, then tap what goes in the centre.</span><button id="panpv" data-m="P">Pan preview: on</button>
 <button id="blook" data-m="B">Blur look</button><button id="shp" data-m="B">Shape: oval</button><span id="dpad" data-m="B"><button data-n="-1,0,0,0">&#9664;</button><button data-n="0,-1,0,0">&#9650;</button><button data-n="0,1,0,0">&#9660;</button><button data-n="1,0,0,0">&#9654;</button><button data-n="0,0,-1,-1">&minus; size</button><button data-n="0,0,1,1">+ size</button></span>
 <button id="dsel" data-m="BP">Deselect</button><button id="auto" data-m="B" title="Put the detector blurs back as they first came, dropping changes to them">Reset detector blurs</button>
 <button id="nhere" data-m="SN">Note here</button></div>
@@ -86,7 +86,8 @@ function panTarget(){return cur&&cur.mode=='P'?cur:selDot&&selDot.m.mode=='P'&&m
 // Pan: tap 1 = edge dot, tap 2 (same frame, away from the dot) = arrow to the side that stays on screen
 function panTap(p,t){const m=panTarget();if(!m)return false;const d=(m.pts||[]).find(q=>!q.w&&Math.abs(q.t-t)<0.03);if(!d)return false;
  const tap={x:p.x/cv.width,y:p.y/cv.height};if(Math.hypot((tap.x-d.x)*cv.width,(tap.y-d.y)*cv.height)<40/Z)return false;
- d.dir=RV.panDir(d,tap,cv.width/cv.height);if(m!==cur)save();say('Arrow '+{u:'up',d:'down',l:'left',r:'right'}[d.dir]+': the picture stays on that side of the dot');draw();return true}
+ if(RV.panTapKind(d,tap,cv.width/cv.height)=='centre'){d.fx=+tap.x.toFixed(4);d.fy=+tap.y.toFixed(4);if(m!==cur)save();say('Centre set: the view centres here as far as it can');draw();return true}
+ d.dir=RV.panDir(d,tap,cv.width/cv.height);if(m!==cur)save();say('Arrow '+{u:'up',d:'down',l:'left',r:'right'}[d.dir]+': the picture stays on that side. Now tap what you want in the centre');draw();return true}
 function panPv(){return localStorage.getItem('mk_panpv')!=='0'}
 // The picture inside the clip's black bars (found once per clip from 16 frames, kept in localStorage): pans zoom only
 // inside it, so the bars stay the same size.
@@ -113,6 +114,7 @@ function drawPanView(c,t){PANOFF.width=cv.width;PANOFF.height=cv.height;const o=
 function drawPanLines(t){for(const m of marks.concat(cur?[cur]:[])){if(m.mode!='P'||!(t>=m.start-0.05&&(m.end===undefined||t<=m.end+0.05)))continue;const e=RV.panEdge(m,t);if(!e)continue;
  const W=cv.width,H=cv.height,X=e.x*W,Y=e.y*H,L=70/Z,dx={u:0,d:0,l:-1,r:1}[e.dir],dy={u:-1,d:1,l:0,r:0}[e.dir],c=panAt(m,t).c;ctx.save();ctx.strokeStyle=COL.P;ctx.fillStyle=COL.P;ctx.lineWidth=2/Z;
  ctx.setLineDash([10/Z,8/Z]);ctx.beginPath();if(dy){ctx.moveTo(0,Y);ctx.lineTo(W,Y)}else{ctx.moveTo(X,0);ctx.lineTo(X,H)}ctx.stroke();ctx.strokeRect(c.x*W,c.y*H,c.w*W,c.h*H);ctx.setLineDash([]);
+ if(e.fx!==e.x||e.fy!==e.y){const FX=e.fx*W,FY=e.fy*H,R=12/Z;ctx.lineWidth=3/Z;ctx.beginPath();ctx.arc(FX,FY,R,0,7);ctx.moveTo(FX-R*1.6,FY);ctx.lineTo(FX+R*1.6,FY);ctx.moveTo(FX,FY-R*1.6);ctx.lineTo(FX,FY+R*1.6);ctx.stroke()}
  ctx.lineWidth=4/Z;ctx.beginPath();ctx.moveTo(X,Y);ctx.lineTo(X+dx*L,Y+dy*L);ctx.stroke();ctx.beginPath();ctx.moveTo(X+dx*(L+14/Z),Y+dy*(L+14/Z));ctx.lineTo(X+dx*L-dy*10/Z,Y+dy*L+dx*10/Z);ctx.lineTo(X+dx*L+dy*10/Z,Y+dy*L-dx*10/Z);ctx.closePath();ctx.fill();ctx.restore()}}
 function dotMarks(t){const out=[];for(const m of marks.concat(cur?[cur]:[])){if(m.mode=='B')continue;if(hideEnd&&m===hideEnd.m&&Math.abs(t-hideEnd.t)<0.002)continue;if(!(m===cur?t>=m.start-0.05:(t>=m.start-0.05&&t<=m.end+0.05)))continue;const q=dotPos(m,t);if(q)out.push({m,q})}return out}
 function setDot(m,t,x,y){const f=(m.pts||[]).find(p=>!p.w&&Math.abs(p.t-t)<0.03);if(f){f.x=x;f.y=y}else{m.pts.push({t,x,y});m.pts.sort((a,b)=>a.t-b.t)}}
