@@ -291,9 +291,12 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
             name = f["id"]
             shutil.copyfile(f["file"], os.path.join(d, name))
             os.chmod(os.path.join(d, name), 0o664)
-        shown.append({"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
-                      "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
-                      "file": name, "hidden": None if name else f.get("hidden")})
+        row = {"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
+               "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
+               "file": name, "hidden": None if name else f.get("hidden")}
+        if f.get("thinned") is True:       # gallery.cap thinned its group: wider cells
+            row["thinned"] = True
+        shown.append(row)
     _write_atomic(os.path.join(d, "gallery.json"), json.dumps(
         {"id": gid, "kind": kind, "slug": slug, "rev": rev, "frames": shown,
          "render_button": render_button is True, "made_at": made_at},

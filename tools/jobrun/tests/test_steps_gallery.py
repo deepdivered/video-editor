@@ -381,6 +381,17 @@ class Fixes(Base):
         self.assertEqual(g["frames"][0]["hidden"], "hidden: frame could not be read")
         self.assertTrue(all(f.get("hidden") is None for f in g["frames"][1:]))
 
+    def test_publish_keeps_thinned_flag(self):
+        # 40 cuts: more than MAX_GALLERY_FRAMES edge frames, so cap thins them; the apply
+        # reads gallery.json, so the flag must be there for the cells to close the gaps
+        self.put_project([{"id": "c%d" % i, "mode": "C", "start": 10.0 + 14 * i,
+                           "end": 18.0 + 14 * i} for i in range(40)])
+        out = self.run_steps()
+        with open(os.path.join(out["gallery_publish"]["dir"], "gallery.json")) as f:
+            g = json.load(f)
+        self.assertLessEqual(len(g["frames"]), 400)
+        self.assertTrue(all(f.get("thinned") is True for f in g["frames"]))
+
     def test_new_gallery_replaces_old_gallery_ready_line(self):
         self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
                          needs=["Gallery ready: https://old/x/index.html", "Other"])

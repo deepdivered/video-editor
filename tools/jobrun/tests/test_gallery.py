@@ -88,6 +88,54 @@ class EdgeFrames(unittest.TestCase):
         small = fr[:10]
         self.assertEqual(gallery.cap(small), small)
 
+    def test_cap_keeps_frames_near_edge(self):
+        # 40 cuts: 80 edge groups of 13 frames (1040) thinned to 5 each, nearest the edge
+        marks = [cut("c%d" % i, 10.0 + 30 * i, 30.0 + 30 * i) for i in range(40)]
+        fr = gallery.edge_frames(marks, 2000.0)
+        self.assertGreater(len(fr), gallery.MAX_GALLERY_FRAMES)
+        out = gallery.cap(fr)
+        self.assertLessEqual(len(out), gallery.MAX_GALLERY_FRAMES)
+        groups = {}
+        for f in out:
+            groups.setdefault(f["group"], []).append(f)
+        self.assertEqual(len(groups), 80)
+        for g, fs in groups.items():
+            edge = fs[0]["edge"]
+            ts = sorted(f["t"] for f in fs)
+            self.assertIn(edge, ts, g)                     # the edge frame itself stays
+            self.assertEqual(ts, steps(ts[0], ts[-1]), g)  # 0.5 s apart, no holes
+            self.assertLessEqual(max(abs(t - edge) for t in ts), 1.0 + 1e-9, g)
+            self.assertTrue(all(f.get("thinned") is True for f in fs), g)
+        self.assertFalse(any("thinned" in f for f in fr))  # input left alone
+        self.assertFalse(any("thinned" in f for f in gallery.cap(fr[:10])))
+
+
+def big_spot():
+    """One long unsure spot 100-400 s: 603 frames, thinned by cap to 400 (0.5 and 1.0 s gaps)."""
+    items = [{"id": "n1", "kind": "flag", "start": 100.0, "end": 400.0}]
+    fr = gallery.cap(gallery.ask_frames(items, 1000.0))
+    gaps = {round(y["t"] - x["t"], 1) for x, y in zip(fr, fr[1:])}
+    assert len(fr) == gallery.MAX_GALLERY_FRAMES and 1.0 in gaps, (len(fr), gaps)
+    return fr
+
+
+class Thinned(unittest.TestCase):
+    def test_thinned_skip_cuts_whole_gap(self):
+        fr = big_spot()
+        new, lines = gallery.apply_answer([], fr, ans(*[(f["t"], "skip") for f in fr]), 1000.0)
+        self.assertEqual([(m["mode"], m["start"], m["end"]) for m in new], [("C", 99.25, 400.75)])
+        self.assertEqual([l for l in lines if l.startswith("Gallery")],
+                         ["Gallery: new cut 1:39.25–6:40.75"])
+
+    def test_thinned_keep_leaves_no_slivers(self):
+        fr = big_spot()
+        marks = [cut("c1", 99.0, 401.0)]
+        new, lines = gallery.apply_answer(marks, fr, ans(*[(f["t"], "keep") for f in fr]), 1000.0)
+        # Keep cells cover 99.25-400.75; the 0.25 s ends left over are slivers and go too
+        self.assertEqual([(m["start"], m["end"]) for m in new if m.get("mode") == "C"], [])
+        self.assertEqual([l for l in lines if l.startswith("Gallery")],
+                         ["Gallery: kept 1:39.0–6:41.0 back in"])
+
 
 class ApplyAnswer(unittest.TestCase):
     def test_keep_frames_shrink_cut(self):

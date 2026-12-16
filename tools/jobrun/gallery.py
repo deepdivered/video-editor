@@ -2,7 +2,8 @@
 
 edge_frames(marks, length, only_id=None): frames around every cut edge.
 ask_frames(items, length): frames over each unsure lucky item.
-cap(frames): at most MAX_GALLERY_FRAMES, thinned evenly per group.
+cap(frames): at most MAX_GALLERY_FRAMES per gallery: edge groups keep the frames nearest the
+edge, spot groups are thinned evenly; frames of a thinned group get "thinned": true.
 apply_answer(marks, frames, answer, length): Ed's Keep/Skip moves the cuts -> (marks, lines).
 apply_ask(marks, items, frames, answer, length): Ed's answer for a paused lucky step. A fully
 answered item gets Ed's exact cells; a partly answered one gets only its Skip cells and comes back
@@ -14,7 +15,8 @@ cut edge (or the spot's start) the frame was made from, so a later answer can te
 marks moved meanwhile.
 An answer (lanshow page): {"frames": [{"t", "choice": "keep"|"skip"|None, "note",
 "dots": [{"x", "y", "text"}]}]}. Each choice stands for the frame's cell: half the gap to the
-gallery's previous and next frame, at most GALLERY_STEP/2 each side, within [0, length].
+gallery's previous and next frame, at most GALLERY_STEP/2 each side (no limit between two
+thinned frames of the same group), within [0, length].
 """
 
 import copy
@@ -133,6 +135,9 @@ def _pick(n, q):
 
 
 def cap(frames):
+    """At most MAX_GALLERY_FRAMES, shared out by group. A thinned edge group keeps the frames
+    nearest its edge; a thinned spot group keeps frames spread evenly. Frames of a thinned
+    group get thinned: true (their cells then span the real gaps, see _cells)."""
     if len(frames) <= MAX_GALLERY_FRAMES:
         return frames
     groups = {}
@@ -148,10 +153,22 @@ def cap(frames):
         if quota[g] < len(groups[g]):
             quota[g] += 1
             spare -= 1
-    keep = set()
+    keep, thin = set(), set()
     for g, ix in groups.items():
-        keep.update(ix[i] for i in _pick(len(ix), quota[g]))
-    return [f for n, f in enumerate(frames) if n in keep][:MAX_GALLERY_FRAMES]
+        if quota[g] >= len(ix):
+            keep.update(ix)
+            continue
+        thin.update(ix)
+        if all(frames[n].get("side") in ("start", "end") and _fin(frames[n].get("edge")) is not None
+               for n in ix):
+            # an edge group keeps the frames nearest its edge, still GALLERY_STEP apart
+            near = sorted(ix, key=lambda n: (abs(frames[n]["t"] - frames[n]["edge"]),
+                                             frames[n]["t"]))
+            keep.update(near[:quota[g]])
+        else:
+            keep.update(ix[i] for i in _pick(len(ix), quota[g]))
+    return [dict(f, thinned=True) if n in thin else f
+            for n, f in enumerate(frames) if n in keep][:MAX_GALLERY_FRAMES]
 
 
 # ---- intervals ----
@@ -216,13 +233,27 @@ def _times(frames):
 
 
 def _cells(frames, length):
-    """{t: (a, b)}: each frame's cell from the real spacing of the gallery's frames."""
-    times = _times(frames)
+    """{t: (a, b)}: each frame's cell from the real spacing of the gallery's frames: half the
+    gap to the previous and next frame, at most GALLERY_STEP/2 each side. A thinned frame
+    (cap) has no such limit on a side where the next frame is from its own group, so a
+    thinned group's cells meet with no holes."""
+    info = {}
+    for f in frames or []:
+        t = _fin(f.get("t")) if isinstance(f, dict) else None
+        if t is not None:
+            info.setdefault(round(t, 1), (f.get("group"), f.get("thinned") is True))
+    times = sorted(info)
     half = GALLERY_STEP / 2
     out = {}
+
+    def side(t, n):
+        if not 0 <= n < len(times):
+            return half
+        gap = abs(times[n] - t) / 2
+        (g, thin), other = info[t], info[times[n]]
+        return gap if thin and other[1] and other[0] == g else min(half, gap)
     for n, t in enumerate(times):
-        lo = min(half, (t - times[n - 1]) / 2) if n else half
-        hi = min(half, (times[n + 1] - t) / 2) if n + 1 < len(times) else half
+        lo, hi = side(t, n - 1), side(t, n + 1)
         out[t] = (max(0.0, round(t - lo, 3)), min(float(length), round(t + hi, 3)))
     return out
 
