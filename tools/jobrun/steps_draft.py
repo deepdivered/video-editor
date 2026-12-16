@@ -63,9 +63,11 @@ import math
 import os
 import re
 import subprocess
+import time
 
 from jobrun import checklist as cl
 from jobrun import claude_step
+from jobrun import guard
 from jobrun import pan
 from jobrun import reasons
 from jobrun import steps_scene as ss
@@ -648,6 +650,25 @@ def _film_words(projdir, spans):
     return out
 
 
+GUARD_POLL = 60   # seconds between guard checks (the runner's own poll)
+
+
+def _wait_guard(root, slug):
+    """Block until no heavy job runs and RAM is free: the runner's rule for a heavy step,
+    kept here because only this step's Whisper pass is heavy, and only sometimes."""
+    said = None
+    while True:
+        what = guard.heavy_busy()
+        reason = ("waiting: %s is running" % what if what else
+                  None if guard.ram_ok() else "waiting: less than 3 GB RAM available")
+        if reason is None:
+            return
+        if reason != said:
+            projects.job_update(root, slug, log=reason)
+            said = reason
+        time.sleep(GUARD_POLL)
+
+
 def notes_marks(projdir, req):
     """Notes/lucky marks step: a swear on Ed's ticked list in a part the old draft cut and
     the marks now keep gets an M mark (Whisper over those parts, original movie). Marks
@@ -669,6 +690,7 @@ def notes_marks(projdir, req):
     wins = _merged([[max(0.0, a - UNCOVERED_PAD),
                      b + UNCOVERED_PAD if dur is None else min(dur, b + UNCOVERED_PAD)]
                     for a, b in spans])
+    _wait_guard(root, slug)   # Whisper is heavy: one heavy job at a time
     words = _merge_words(sw._whisper_words(projdir, _movie(req, proj), wins, "uncovered-words"),
                          _film_words(projdir, wins))
     ids, needs = [], []

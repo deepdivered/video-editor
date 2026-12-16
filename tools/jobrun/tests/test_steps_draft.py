@@ -470,6 +470,7 @@ class MarksStepTest(Base):
         words = [{"w": " fuck?", "t0": 499.92, "t1": 500.5, "p": 0.64},
                  {"w": " fine", "t0": 501.0, "t1": 501.3, "p": 0.9}]
         with mock.patch.object(sw, "_whisper_words", return_value=words) as ww, \
+                mock.patch.object(sd, "_wait_guard"), \
                 mock.patch.object(sd, "probe", return_value={"dur": 3000.0}):
             data = sd.marks_impl(self.projdir, req)
             again = sd.marks_impl(self.projdir, req)
@@ -484,6 +485,45 @@ class MarksStepTest(Base):
         self.assertIn("mine", [m["id"] for m in self.project()["marks"]])  # others kept
         self.assertEqual(again["ids"], [])   # a re-run adds no duplicate
         self.assertEqual(NSTEP["marks"].validate(data, self.projdir), [])
+
+    def _notes_setup(self, ed_marks):
+        from jobrun import verify as V
+        mine = {"id": "mine", "by": "claude", "mode": "C", "start": 10.0, "end": 12.0}
+        self.write_project(marks=ed_marks + [mine])
+        req = dict(self.req, kind="notes")
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({"kind": "notes", "slug": self.slug}, f)
+        patcher = mock.patch.object(sd.ss, "IN_DIR", os.path.join(self.videos, "in"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        stamp = V._cache_stamp(req, self.project())
+        with open(os.path.join(self.root, self.slug, V.CACHE), "w") as f:
+            json.dump(dict(stamp, hits=[], marks=[
+                {"id": "e1", "by": "ed", "mode": "C", "start": 452.5, "end": 517.0}, mine]), f)
+        return req
+
+    def test_notes_marks_waits_for_guard_before_whisper(self):
+        from jobrun import steps_words as sw
+        req = self._notes_setup([
+            {"id": "e1", "by": "ed", "mode": "C", "start": 452.5, "end": 499.4},
+            {"id": "e2", "by": "ed", "mode": "C", "start": 505.2, "end": 517.0}])
+        order = mock.Mock()
+        with mock.patch.object(sd, "_wait_guard", order.guard), \
+                mock.patch.object(sw, "_whisper_words", order.whisper, create=True), \
+                mock.patch.object(sd, "probe", return_value={"dur": 3000.0}):
+            order.whisper.return_value = []
+            sd.marks_impl(self.projdir, req)
+        self.assertEqual([c[0] for c in order.mock_calls], ["guard", "whisper"])
+
+    def test_notes_marks_no_uncovered_span_never_waits(self):
+        from jobrun import steps_words as sw
+        req = self._notes_setup([
+            {"id": "e1", "by": "ed", "mode": "C", "start": 452.5, "end": 517.0}])
+        with mock.patch.object(sd, "_wait_guard") as g, \
+                mock.patch.object(sw, "_whisper_words") as ww:
+            sd.marks_impl(self.projdir, req)
+        g.assert_not_called()
+        ww.assert_not_called()
 
     def test_all_leave_job_still_writes_word_mutes(self):
         self.record("review", {"ok": True, "skipped": "all scene types on Leave", "answers": []})
