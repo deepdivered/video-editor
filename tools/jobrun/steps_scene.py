@@ -898,7 +898,8 @@ def _ok(data):
     return []
 
 
-def validate_guides(data, projdir):
+def validate_guides(data, projdir, legacy=False):
+    """legacy=True (a recorded output, checked on resume): items may lack a category."""
     e = _ok(data)
     if e:
         return e
@@ -917,7 +918,7 @@ def validate_guides(data, projdir):
         for k in ("t0", "t1"):
             if k in it and not (_num(it[k]) and it[k] >= 0):
                 e.append("item %d: %s must be seconds (a number)" % (i, k))
-        if "category" in it and it["category"] not in GUIDE_CATEGORIES:   # absent: older output
+        if it.get("category") not in GUIDE_CATEGORIES and not (legacy and "category" not in it):
             e.append("item %d: category must be one of %s" % (i, "/".join(GUIDE_CATEGORIES)))
     if "needs" in data and not (isinstance(data["needs"], list)
                                 and all(_text(n) for n in data["needs"])):
@@ -1010,6 +1011,7 @@ IMPLS = {"guides": guides_impl, "subs": subs_impl, "scan": scan_impl, "scan2": s
          "candidates": candidates_impl, "review": review_impl, "notes": notes_impl}
 VALIDATORS = {"guides": validate_guides, "subs": validate_subs, "scan": validate_scan,
               "scan2": validate_scan2, "candidates": validate_candidates}
+RESUME_VALIDATORS = {"guides": lambda data, projdir: validate_guides(data, projdir, legacy=True)}
 
 
 def register(register_impl):
@@ -1019,4 +1021,4 @@ def register(register_impl):
     for sid, fn in IMPLS.items():
         register_impl(sid, fn)
     for sid, fn in VALIDATORS.items():
-        cl.register(sid, fn)
+        cl.register(sid, fn, resume=RESUME_VALIDATORS.get(sid))

@@ -18,9 +18,11 @@ DESCRIBE_WORDS = ["naked", "nude", "nudity", "breast", "breasts", "topless", "un
 STORY_MAX = 120
 STORY_LEFT_OUT = "story note left out"
 
-# a whole word, or the word with a plain ending ("undresses", "moaned"); not "bedside"
-_DESCRIBE = re.compile(r"\b(?:%s)(?:s|es|d|ed|ing)?\b" % "|".join(map(re.escape, DESCRIBE_WORDS)),
-                       re.I)
+# a whole word, or the word with a plain ending ("undresses", "moaned") or an irregular
+# form ("bared", "stripped", "stripper"); not "bedside", "Brad" or "sexist"
+_FORMS = ["bared", "stripped", "stripper", "strippers"]
+_DESCRIBE = re.compile(r"\b(?:(?:%s)(?:s|es|ed|ing)?|%s)\b"
+                       % ("|".join(map(re.escape, DESCRIBE_WORDS)), "|".join(_FORMS)), re.I)
 
 
 def reason(category_key, note):

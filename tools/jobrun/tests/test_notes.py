@@ -331,16 +331,17 @@ class TestNotes(Base):
 
     def test_describing_reply_is_refused_and_needs_line_has_no_reply(self):
         self.write_proj([ed_note("e1", 61.0, "what is here?"), ed_note("e2", 200.0, "end sooner")])
+        # a live answer with such a reply is invalid (the batch is asked again)
         self.set_plan({"write": {"answers": [
             ans("e1", "She undresses here.", needs_ed=True),
             ans("e2", "A shower scene, ends at 3:00.", {"end": 90.0})]}})
-        data = self.run_notes()
-        got = self.marks()
-        self.assertEqual(got["e1"]["reply"], "reply left out")
-        self.assertTrue(got["e2"]["reply"].endswith("reply left out"))
-        for n in data["needs"]:
-            self.assertNotIn("undress", n)
-            self.assertNotIn("shower", n)
+        with self.assertRaises(cl.Invalid):
+            self.run_notes()
+        # defence in depth: answered() still drops such a reply (e.g. a recorded old answer)
+        snap = ed_note("e1", 61.0, "what is here?")
+        m, _, need = ss.answered(snap, ans("e1", "She undresses here.", needs_ed=True))
+        self.assertEqual(m["reply"], "reply left out")
+        self.assertEqual(need, "Note at 1:01: answered")
 
     def test_bad_change_is_not_applied(self):
         self.write_proj([ed_note("e1", 100.0, "end it sooner")])
@@ -358,7 +359,7 @@ class TestNotes(Base):
         with self.assertRaises(cl.Invalid):
             ss.notes_impl(self.projdir, self.req)
         projects.update_marks(self.root, self.slug, lambda ms: ms[:1])   # Ed deletes e2
-        self.set_plan({"write": {"answers": [ans("e1", "Swearing."), ans("e2", "Nudity.")]}})
+        self.set_plan({"write": {"answers": [ans("e1", "Swearing."), ans("e2", "Checked.")]}})
         data = self.run_notes()
         self.assertEqual(data["dropped"], ["e2"])
         self.assertEqual(list(self.marks()), ["e1"])

@@ -44,6 +44,14 @@ class ReasonsTest(unittest.TestCase):
         self.assertEqual(R.clean_story(" a bedside lamp. "), "a bedside lamp.")  # whole words only
         self.assertEqual(R.clean_story("y" * 120), "y" * 120)
 
+    def test_clean_story_endings(self):
+        for ok in ("loses Brad's phone call", "Brad quits", "a bedside lamp", "barely there",
+                   "a sexist remark", "breastfeeding talk", "Abraham leaves"):
+            self.assertEqual(R.clean_story(ok), ok, ok)
+        for bad in ("he stripped", "she bared it", "a stripper", "two strippers", "moaned",
+                    "bras", "beds", "showers", "undressed", "thrusting"):
+            self.assertIsNone(R.clean_story(bad), bad)
+
     def test_guide_need_times_only(self):
         self.assertEqual(R.guide_need("nudity", 3730),
                          "Guide lists Nudity near 1:02:10: not found, check")
@@ -146,8 +154,18 @@ class GuideItemTest(unittest.TestCase):
         self.assertEqual(ss.validate_guides(base, "."), [])
         base["items"][0]["category"] = "kissing"
         self.assertTrue(ss.validate_guides(base, "."))
-        del base["items"][0]["category"]       # older output: still valid
-        self.assertEqual(ss.validate_guides(base, "."), [])
+        del base["items"][0]["category"]       # live: category is required
+        self.assertTrue(ss.validate_guides(base, "."))
+        self.assertEqual(ss.validate_guides(base, ".", legacy=True), [])   # older output (resume)
+
+    def test_guides_step_resume_validator_accepts_old_output(self):
+        saved = cl.snapshot()
+        self.addCleanup(cl.restore, saved)
+        ss.register(lambda *a: None)
+        step = next(s for s in cl.CLEAN_STEPS if s.id == "guides")
+        old = {"ok": True, "sites_tried": ["a"], "items": [{"text": "t", "sources": ["a"]}]}
+        self.assertTrue(step.validate(old, "."))
+        self.assertEqual(step.validate_recorded(old, "."), [])
 
 
 if __name__ == "__main__":

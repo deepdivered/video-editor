@@ -90,7 +90,7 @@ class CandidatesTest(Base):
         vit = [{"t0": 138.0, "t1": 150.0, "max": 0.9, "n": 12},   # 8 s after scan: merged
                {"t0": 161.0, "t1": 162.0, "max": 0.7, "n": 1},    # 11 s after: separate
                {"t0": 590.0, "t1": 595.0, "max": 0.65, "n": 5}]   # 5 s before sound: merged
-        guide = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "t0": 2400},
+        guide = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "category": "sex_seen", "t0": 2400},
                  {"text": "nudity after the wedding", "sources": ["Kids-In-Mind"]}]
         out = ss.merge_candidates(scan, vit, guide)
         self.assertEqual([(c["t0"], c["t1"]) for c in out],
@@ -223,8 +223,13 @@ class GuidesTest(Base):
         self.assertTrue(v({"ok": True, "items": [], "sites_tried": ["a", "a", "a", "a"]},
                           self.projdir))
         self.assertEqual(v({"ok": True, "sites_tried": ["IMDb"],
-                            "items": [{"text": "nudity", "sources": ["IMDb"]}]},
+                            "items": [{"text": "nudity", "sources": ["IMDb"],
+                                       "category": "nudity"}]},
                            self.projdir), [])
+        no_cat = {"ok": True, "sites_tried": ["IMDb"],
+                  "items": [{"text": "nudity", "sources": ["IMDb"]}]}
+        self.assertTrue(v(no_cat, self.projdir))          # live: category required
+        self.assertEqual(STEP["guides"].validate_recorded(no_cat, self.projdir), [])  # resume
         self.assertTrue(v({"ok": True, "sites_tried": ["IMDb"],
                            "items": [{"text": "nudity", "sources": ["IMDb"], "t0": "40m"}]},
                           self.projdir))
@@ -236,8 +241,8 @@ class GuidesTest(Base):
 
 
     def test_guides_write_project_guide_items(self):
-        items = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "t0": 2400},
-                 {"text": "nudity after the wedding", "sources": ["CSM"]}]
+        items = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "category": "sex_seen", "t0": 2400},
+                 {"text": "nudity after the wedding", "sources": ["CSM"], "category": "nudity"}]
         self.set_plan({"write": {"ok": True, "sites_tried": ["IMDb", "CSM"], "items": items,
                                  "skipped": ss.SKIPPED}})
         data = self.run_step("guides")

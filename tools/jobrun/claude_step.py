@@ -357,12 +357,16 @@ def _check_review(a, legacy=False):
     return e
 
 
-def _check_note(a):
+def _check_note(a, legacy=False):
+    """legacy=True (a recorded output, checked on resume) skips the reply wording check."""
     e = []
     if a.get("status") != "done":
         e.append('status must be "done"')
     if not _text(a.get("reply")):
         e.append("reply must be a non-empty string")
+    elif not legacy and reasons.clean_story(a["reply"]) is None:
+        e.append("reply must be at most %d characters and not describe what is shown"
+                 % reasons.STORY_MAX)
     ch = a.get("change", "missing")
     if ch is not None:
         if not isinstance(ch, dict):
@@ -401,7 +405,8 @@ def _check_review_item(a, item):
 # prompt / step name -> per-answer check (list of problems)
 ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
 # the same for an already-recorded output (resume): old free-reason reviews stay valid
-LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True)}
+LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True),
+                 "notes": lambda a: _check_note(a, legacy=True)}
 # prompt name -> check of an answer against the item it answers (batch time)
 ITEM_CHECKS = {"review": _check_review_item}
 

@@ -22,7 +22,7 @@ Output file: {out_file}
 Write exactly one JSON object to that file, with one answer per id in the batch, no more and no fewer:
 {"answers": [{"id": "m1a2b3c4d", "status": "done", "reply": "Moved the end to 1:02:14 so the next shot stays.", "change": {"start": 3720.5, "end": 3734.0}}, {"id": "m5e6f7a8b", "status": "done", "reply": "That one is kissing only, so it stays in.", "change": null}]}
 - status: always "done".
-- reply: one or two short plain sentences to Ed.
+- reply: one short plain sentence to Ed, at most 120 characters, with no words that describe what is shown (a longer or describing reply is rejected and asked again).
 - change: null, or an object with only the fields that change: start, end (seconds), mode ("cut", "mute", "blur" or "pan"), gain_db (a negative number, -60 to -1, on a mute that is not a swear mute). A cut, mute, blur or pan needs end after start.
 - needs_ed: leave it out, or true when you could not act on the note (then change is null).
 

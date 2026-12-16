@@ -342,13 +342,23 @@ class ValidatorTest(Base):
         with self.assertRaises(cl.Invalid):
             cl.record(self.projdir, STEP_REVIEW, res)
 
+    def test_old_recorded_notes_reply_still_valid_on_resume(self):
+        ids = cs.ids_path(self.projdir, "notes")
+        os.makedirs(os.path.dirname(ids), exist_ok=True)
+        with open(ids, "w") as f:
+            json.dump(["m1"], f)
+        old = {"ok": True, "answers": [{"id": "m1", "status": "done", "change": None,
+                                        "reply": "Kissing only, so it stays. " * 6}]}
+        self.assertTrue(STEP_NOTES.validate(old, self.projdir))
+        self.assertEqual(STEP_NOTES.validate_recorded(old, self.projdir), [])
+
     def test_notes_answer_checks(self):
         ids = cs.ids_path(self.projdir, "notes")
         os.makedirs(os.path.dirname(ids), exist_ok=True)
         with open(ids, "w") as f:
             json.dump(["m1"], f)
         good = [{"id": "m1", "status": "done", "reply": "Moved it.", "change": {"end": 12.5}},
-                {"id": "m1", "status": "done", "reply": "Kissing only.", "change": None},
+                {"id": "m1", "status": "done", "reply": "Yes, it stays in.", "change": None},
                 {"id": "m1", "status": "done", "reply": "ok",
                  "change": {"start": 1, "end": 2, "mode": "mute", "gain_db": -6}},
                 {"id": "m1", "status": "done", "reply": "Please check.", "change": None,
@@ -358,6 +368,8 @@ class ValidatorTest(Base):
         bad = [{"id": "m1"},
                {"id": "m1", "status": "open", "reply": "x", "change": None},
                {"id": "m1", "status": "done", "reply": "", "change": None},
+               {"id": "m1", "status": "done", "reply": "She undresses.", "change": None},
+               {"id": "m1", "status": "done", "reply": "x" * 121, "change": None},
                {"id": "m1", "status": "done", "reply": "x"},
                {"id": "m1", "status": "done", "reply": "x", "change": {"by": "claude"}},
                {"id": "m1", "status": "done", "reply": "x", "change": {"end": "12"}},
