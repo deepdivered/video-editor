@@ -2,7 +2,10 @@
 
 lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would leave" cuts
         and story cuts; nudity/sex cuts are "edges" items: their start and stop are checked; a story
-        or edges item also carries its story text, the mark's note; the film length clamps spans). They go to
+        or edges item also carries its story text, the mark's note; an edges item also carries
+        captions, the hearing-impaired cues from start-10 to end+10, time-matched with the clean
+        job's subs shift/drift (project subs, else the newest clean run's subs output; [] when
+        none or not hi); the film length clamps spans). They go to
         claude_step.run_batched("lucky_review", ..., "lucky", {movie, recheck: "no"}). The
         answers are applied in ONE projects.update_marks call on the marks read inside it:
         an item whose live mark no longer has the same (id, kind, start, end) (Ed changed marks while the
@@ -31,6 +34,7 @@ Lines and notes may say plainly what is seen (Ed 2026-12-16); Ed is never shown 
 """
 import json
 import os
+import re
 
 from jobrun import approval
 from jobrun import checklist as cl
@@ -38,24 +42,68 @@ from jobrun import claude_step
 from jobrun import gallery
 from jobrun import lucky
 from jobrun import steps_scene
+from jobrun import words
 import projects
 
 CONTAINER_IN = "/videos/in"
+CAPTION_PAD = 10.0   # s: an edges item's captions run from its start - 10 to its end + 10
 
 
 def _text(v):
     return isinstance(v, str) and v.strip() != ""
 
 
-def _items(marks):
-    """lucky_items plus each story cut's story (the mark's note)."""
+def _items(marks, captions=None):
+    """lucky_items plus each story cut's story (the mark's note); each edges item also gets
+    captions: the cues of `captions` from its start - CAPTION_PAD to its end + CAPTION_PAD."""
     notes = {m.get("id"): approval._story(m) for m in marks if isinstance(m, dict)}
     out = []
     for it in lucky.lucky_items(marks):
         if it["kind"] in ("story_cut", "edges"):
             it = dict(it, story=notes.get(it["id"]))
+        if it["kind"] == "edges":
+            a, b = float(it["start"]) - CAPTION_PAD, float(it["end"]) + CAPTION_PAD
+            it["captions"] = [c for c in captions or [] if c["t1"] >= a and c["t0"] <= b]
         out.append(it)
     return out
+
+
+def _subs(proj, projdir):
+    """The clean job's subs result: the project's subs (kept since Task 7), else the newest
+    clean run's recorded subs output (projects cleaned before), else None."""
+    if isinstance(proj.get("subs"), dict):
+        return proj["subs"]
+    step = next(s for s in cl.CLEAN_STEPS if s.id == "subs")
+    runs = os.path.dirname(os.path.abspath(projdir))
+    try:
+        names = sorted(n for n in os.listdir(runs) if re.search(r"-clean(-\d+)?$", n))
+    except OSError:
+        names = []
+    for name in reversed(names):
+        try:
+            with open(cl.out_path(os.path.join(runs, name), step), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _captions(proj, projdir):
+    """[{t0, t1, text}] of the hearing-impaired captions, time-matched with the subs step's
+    shift and drift (words.aligned_lines); [] when there are none (no srt, or hi false)."""
+    subs = _subs(proj, projdir)
+    if not (isinstance(subs, dict) and subs.get("hi") is True and _text(subs.get("srt"))):
+        return []
+    try:
+        with open(subs["srt"], encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        shift, drift = float(subs.get("shift") or 0), float(subs.get("drift") or 0)
+    except (OSError, TypeError, ValueError):
+        return []
+    return [{"t0": round(c["t0"], 3), "t1": round(c["t1"], 3), "text": c["text"]}
+            for c in words.aligned_lines(text, shift, drift)]
 
 
 def _recorded(projdir, step_id):
@@ -117,7 +165,10 @@ def _run(step_id, projdir, req, recheck):
     root, slug = req["root"], req["slug"]
     proj = projects.load(root, slug)
     movie = _movie(req, proj)
-    items = _items(proj.get("marks") or [])
+    marks = proj.get("marks") or []
+    caps = _captions(proj, projdir) if any(
+        i["kind"] == "edges" for i in lucky.lucky_items(marks)) else []
+    items = _items(marks, caps)
     if recheck:
         seen = _reviewed_ids(projdir)
         items = [i for i in items if i["kind"] == "flag" and i["id"] not in seen]

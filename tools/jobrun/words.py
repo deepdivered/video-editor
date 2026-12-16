@@ -126,14 +126,22 @@ def parse_srt(text):
     return out
 
 
+def aligned_lines(srt, shift=0.0, drift=0.0):
+    """parse_srt with each line's times time-matched: t' = max(0, t * (1 + drift) + shift)."""
+    out = []
+    for line in parse_srt(srt):
+        t0 = max(0.0, line["t0"] * (1 + drift) + shift)
+        out.append(dict(line, t0=t0, t1=max(t0, line["t1"] * (1 + drift) + shift)))
+    return out
+
+
 def subtitle_hits(srt, regex, shift=0.0, drift=0.0):
     """[{line_i, word, form, t0, t1, text, c0, c1}], one per occurrence in the SRT text.
 
     t0/t1 are the line's time-matched times; c0/c1 the match's characters in text."""
     hits = []
-    for line in parse_srt(srt):
-        t0 = max(0.0, line["t0"] * (1 + drift) + shift)
-        t1 = max(t0, line["t1"] * (1 + drift) + shift)
+    for line in aligned_lines(srt, shift, drift):
+        t0, t1 = line["t0"], line["t1"]
         for m in regex.finditer(line["text"]):
             hits.append({"line_i": line["i"], "word": word_of(m), "form": m.group(0),
                          "t0": t0, "t1": t1, "text": line["text"],

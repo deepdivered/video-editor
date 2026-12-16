@@ -542,6 +542,9 @@ def subs_impl(projdir, req):
     if not hi:
         needs.append(no_subs_need(tried if fetched else "none, caption fetch did not run"))
     add_needs(req["root"], req["slug"], needs)
+    # kept on the project too: the lucky job (another run folder) reads the captions from it
+    projects.set_subs(req["root"], req["slug"], {"srt": srt, "hi": hi, "shift": shift,
+                                                 "drift": drift})
     return {"ok": True, "srt": srt, "hi": hi, "shift": shift, "drift": drift,
             "notes": "; ".join(n.strip() for n in notes), "needs": needs}
 

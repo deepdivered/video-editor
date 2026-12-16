@@ -415,6 +415,16 @@ def set_words(root, slug, words):
         return proj
 
 
+def set_subs(root, slug, subs):
+    """Keep the clean job's subs result {srt, hi, shift, drift} as project subs, so later jobs
+    (lucky) find the captions, under the project lock. Never changes rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        proj['subs'] = {k: subs.get(k) for k in ('srt', 'hi', 'shift', 'drift')}
+        _write(root, slug, proj)
+        return proj
+
+
 def set_source_probe(root, slug, probe):
     """Keep the job's probe of the movie as source.probe (ruling P24), other source keys kept,
     under the project lock. Never changes rev. Returns the project."""

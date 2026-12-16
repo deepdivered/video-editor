@@ -452,5 +452,70 @@ class EdgesStep(Base):
         self.assertEqual((self.asked, data["items"]), ([], 0))
 
 
+SRT = ("1\n00:01:25,000 --> 00:01:26,000\n[radio plays]\n\n"
+       "2\n00:01:29,500 --> 00:01:31,000\n[moaning]\n\n"
+       "3\n00:02:05,000 --> 00:02:06,000\n<i>[screams]</i>\n\n"
+       "4\n00:02:09,000 --> 00:02:10,000\n[thunder]\n")
+SEX = {"id": "a", "mode": "C", "start": 100.0, "end": 120.0, "by": "claude",
+       "reason": "Sex scene: guide lists it"}
+
+
+class Captions(Base):
+    """Edges items carry the hearing-impaired cues near the cut (Crystal Lake lesson)."""
+
+    def setUp(self):
+        super().setUp()
+        self.srt = os.path.join(self._tmp.name, "Film (2001).en.hi.srt")
+        with open(self.srt, "w") as f:
+            f.write(SRT)
+
+    def batch_items(self):
+        self.seen = []
+        real = self.fake_ask
+
+        def ask(prompt_name, inputs, out_file, timeout=1800, projdir=None):
+            with open(inputs["batch_file"]) as f:
+                self.seen += json.load(f)["items"]
+            return real(prompt_name, inputs, out_file, timeout, projdir)
+        with mock.patch.object(cs, "ask", ask), \
+                mock.patch.object(steps_lucky.steps_scene, "film_duration", return_value=5000.0):
+            data = runner.IMPLS["lucky_review"](self.projdir, self.req)
+        cl.record(self.projdir, STEP["lucky_review"], data)
+        return {i["id"]: i for i in self.seen}
+
+    def subs(self, **kw):
+        return dict({"srt": self.srt, "hi": True, "shift": 2.0, "drift": 0.0}, **kw)
+
+    def test_edges_item_has_captions_in_window(self):
+        self.put_marks([SEX, flag("f", 300, 305)])
+        projects.set_subs(self.root, self.slug, self.subs())
+        items = self.batch_items()
+        # cues shifted by +2 s; kept when they touch 90..130 (mark start-10 .. end+10)
+        self.assertEqual(items["a"]["captions"], [
+            {"t0": 91.5, "t1": 93.0, "text": "[moaning]"},
+            {"t0": 127.0, "t1": 128.0, "text": "[screams]"}])
+        self.assertNotIn("captions", items["f"])
+
+    def test_edges_captions_from_an_older_clean_run(self):
+        # a project cleaned before the subs result was kept on it: the clean run's output
+        self.put_marks([SEX])
+        old = os.path.join(self.root, self.slug, "runs", "20261201T000000-film-2001-clean")
+        step = next(s for s in cl.CLEAN_STEPS if s.id == "subs")
+        os.makedirs(os.path.dirname(cl.out_path(old, step)))
+        with open(cl.out_path(old, step), "w") as f:
+            json.dump(dict(self.subs(), ok=True, notes="", needs=[]), f)
+        self.assertEqual([c["text"] for c in self.batch_items()["a"]["captions"]],
+                         ["[moaning]", "[screams]"])
+
+    def test_edges_item_no_captions_empty_list(self):
+        self.put_marks([SEX])
+        self.assertEqual(self.batch_items()["a"]["captions"], [])      # nothing recorded
+        for subs in (self.subs(hi=False), self.subs(srt=None),
+                     self.subs(srt=self.srt + ".gone")):
+            projects.set_subs(self.root, self.slug, subs)
+            self.assertEqual(steps_lucky._items(self.marks(), steps_lucky._captions(
+                projects.load(self.root, self.slug), self.projdir))[0]["captions"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

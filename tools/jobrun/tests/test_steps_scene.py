@@ -375,6 +375,17 @@ class SubsTest(Base):
         with open(os.path.join(self.finds, "Film_2001", "align.json")) as f:
             self.assertEqual(json.load(f)["name"], "Film (2001).en.hi.srt")
 
+    def test_subs_result_kept_on_the_project_for_later_jobs(self):
+        with open(os.path.join(self.vin, "Film (2001).en.hi.srt"), "w") as f:
+            f.write("1\n00:00:01,000 --> 00:00:02,000\n[moans] [gasps] [panting] (sighs) [music]\n")
+        self.jobs = [{"state": "done", "shift": 1.5, "drift": 0.0001, "msg": "matched"}]
+        rev = self.project()["rev"]
+        self.run_step("subs")
+        proj = self.project()
+        self.assertEqual(proj["subs"], {"srt": os.path.join(self.vin, "Film (2001).en.hi.srt"),
+                                        "hi": True, "shift": 1.5, "drift": 0.0001})
+        self.assertEqual(proj["rev"], rev)
+
 
 FAKE_SCENEFIND = textwrap.dedent("""
     import json, os, sys

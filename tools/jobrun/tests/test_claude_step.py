@@ -179,6 +179,20 @@ class PromptTest(Base):
             with self.assertRaises(KeyError):
                 cs.fill(name, common)
 
+    def test_lucky_prompt_has_kill_after_sex_rule(self):
+        text = cs.fill("lucky", dict(cs.common_inputs(self.projdir, self.out("a.json")), movie="/m.mkv",
+                                     recheck="no", batch_file="/b.json", batch_ids="[]"))
+        for rule in (
+                "When a kill or attack follows sex, the sex ends at the last sex sound or sex "
+                "line in the captions, or where the attacker appears, whichever is first. "
+                "Keep from there.",
+                "After that, cut only shots that show breasts, butts or genitals. Backs and "
+                "shoulders are fine.",
+                "A shot with no sex and no nudity at the start (for example the killer "
+                "watching) is kept."):
+            self.assertIn(rule, text)
+        self.assertIn('"captions"', text)
+
     def test_container_path(self):
         c = cs.common_inputs(self.projdir, self.out("a.json"))
         self.assertEqual(c["container_scratch"], "/work/projects/film/runs/req1/scratch")
