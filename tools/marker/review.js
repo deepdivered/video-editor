@@ -80,6 +80,64 @@ var RV = (function () {
     return true;
   }
 
+  // ---- a job writing the marks while a tab is open (I2) ----
+  function jobBusy(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done'); }
+  // What a poll result means. local {rev, dirty (a save is pending), busy (the job ran at the
+  // last look)}, server {rev, job}: 'reload' the marks when they changed (newer rev) or the job
+  // just finished, and nothing is unsaved; else only 'status' (an unsaved change gets the 409).
+  function pollAction(local, server) {
+    var newer = typeof server.rev === 'number' && server.rev > local.rev;
+    var finished = !!local.busy && !jobBusy(server.job);
+    return (newer || finished) && !local.dirty ? 'reload' : 'status';
+  }
+  // The mark in `marks` with m's id (a selection kept across a reload), or null.
+  function sameMark(m, marks) {
+    if (!m || !m.id) return null;
+    for (var i = 0; i < (marks || []).length; i++) if (marks[i] && marks[i].id === m.id) return marks[i];
+    return null;
+  }
+  // After a 409: redo Ed's change (base -> mine) on the server's marks. Pure adds, deletes and
+  // edits of marks the server still has unchanged are kept: {ok: true, marks}. An edit of a mark
+  // the server removed or changed too gives {ok: false, why} (the caller keeps the server's).
+  // An id-less mark is matched by its content (the job may have given it an id since).
+  function reapply(base, mine, server) {
+    base = base || []; mine = mine || []; server = server || [];
+    var used = {}, pair = [];
+    mine.forEach(function (l) {
+      var j = -1;
+      for (var i = 0; i < base.length && j < 0; i++) {
+        if (used[i]) continue;
+        if (l.id ? base[i].id === l.id : (!base[i].id && noId(base[i]) === noId(l))) j = i;
+      }
+      if (j >= 0) used[j] = true;
+      pair.push(j);
+    });
+    var out = server.slice();
+    var find = function (b) {
+      for (var i = 0; i < out.length; i++) {
+        if (b.id ? out[i].id === b.id : noId(out[i]) === noId(b)) return i;
+      }
+      return -1;
+    };
+    for (var i = 0; i < base.length; i++) {         // deletes (one already gone is fine)
+      if (used[i]) continue;
+      var k = find(base[i]);
+      if (k >= 0) out.splice(k, 1);
+    }
+    for (var n = 0; n < mine.length; n++) {
+      var l = mine[n], b = pair[n] >= 0 ? base[pair[n]] : null;
+      if (!b) { out.push(l); continue; }           // an add
+      if (canon(b) === canon(l)) continue;         // unchanged by Ed
+      var at = find(b);
+      if (at < 0) return {ok: false, why: 'a mark you changed was removed by the job'};
+      if (canon(out[at]) !== canon(b)) return {ok: false, why: 'the job changed the same mark'};
+      out[at] = l;
+    }
+    out = out.map(function (m, i) { return [m, i]; });
+    out.sort(function (a, c) { return (a[0].start - c[0].start) || (a[1] - c[1]); });
+    return {ok: true, marks: out.map(function (x) { return x[0]; })};
+  }
+
   function openCount(marks) {
     return (marks || []).filter(function (m) { return m.status === 'open'; }).length;
   }
@@ -325,7 +383,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

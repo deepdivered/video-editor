@@ -49,7 +49,7 @@ async function init(){await fillList();$('sel').onchange=pick;
  v.addEventListener('loadedmetadata',()=>{if(T)v.currentTime=+T;lastOK=true},{once:true});setTimeout(()=>{lastOK=true},5000);try{history.replaceState(null,'',location.pathname)}catch(e){}
  setInterval(saveLast,1500);addEventListener('pagehide',saveLast);document.addEventListener('visibilitychange',saveLast);v.addEventListener('seeked',saveLast)}
 let lastOK=false;function saveLast(){try{if(lastOK&&file&&isFinite(v.currentTime))localStorage.setItem('mk_last',JSON.stringify({file,t:+v.currentTime.toFixed(3)}))}catch(e){}}
-async function load(){const lf=file;let r;try{const x=await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')));if(!x.ok)throw 0;r=await x.json()}catch(e){if(file===lf){if(window.RVUI)RVUI.loading(false);say('Could not load the marks for this clip: nothing will be saved. Reload to try again.')}return}if(file!==lf)return;LOADED=lf;window.PROJ=file.startsWith('proj/')?{file,rev:typeof r.rev==='number'?r.rev:0,words:r.words,guide_items:r.guide_items,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];sel=null;AUTOF=!!r.auto_loaded;LEGACY=!r.v&&!r.auto_loaded&&(r.marks||[]).length>0;cur=null;navM=null;TW0=0;lastVT=null;window.TVIEW={};HIST.reset(JSON.stringify(marks));selDot=null;
+async function load(){const lf=file;let r;try{const x=await fetch('/api/marks?file='+encodeURIComponent(file.replace('/','_')));if(!x.ok)throw 0;r=await x.json()}catch(e){if(file===lf){if(window.RVUI)RVUI.loading(false);say('Could not load the marks for this clip: nothing will be saved. Reload to try again.')}return}if(file!==lf)return;LOADED=lf;window.PROJ=file.startsWith('proj/')?{file,rev:typeof r.rev==='number'?r.rev:0,words:r.words,guide_items:r.guide_items,job:r.job,music_tools:r.music_tools}:null;marks=r.marks||[];BASE=JSON.stringify(marks);sel=null;AUTOF=!!r.auto_loaded;LEGACY=!r.v&&!r.auto_loaded&&(r.marks||[]).length>0;cur=null;navM=null;TW0=0;lastVT=null;window.TVIEW={};HIST.reset(JSON.stringify(marks));selDot=null;
 
  if(window.RVUI)RVUI.loading(false);render();autoOpen(lf)}
 let AUTOF=false,LEGACY=false;async function autoOpen(lf){if(lf.startsWith('proj/')||AUTOF)return;let A=[];try{A=(await(await fetch('/api/auto?file='+encodeURIComponent(lf))).json()).marks||[]}catch(e){return}if(file!==lf)return;const R=RV.autoFirstOpen(marks,A,AUTOF,LEGACY);if(R.done&&!AUTOF){AUTOF=true;marks=R.marks;save();render();if(R.added)say('Loaded '+R.added+' detector blurs');else if(R.skipped&&A.length)say('Detector blurs not added: this clip was marked in the old tool. Use Reset detector blurs to add them.')}}
@@ -64,14 +64,25 @@ function pickMark(m){navM=m;v.pause();v.currentTime=m.start;sel=null;selDot=null
  const row=[...document.querySelectorAll('#list .seg')].find(d=>d._m===m);if(row)row.scrollIntoView({block:'nearest'})}
 window.pickMark=pickMark;
 function jumpMark(dir){const m=RV.nextMark(marks,v.currentTime,dir,navM);if(!m){say(dir>0?'No more marks after here':'No marks before here');return}pickMark(m)}
-let saving=null,saveSnap=null;const HIST=RV.history(200);let selDot=null;const savedNow=()=>$('saved').textContent='saved '+new Date().toLocaleTimeString();
+let saving=null,saveSnap=null,BASE='[]';const HIST=RV.history(200);
+// The server's marks and rev, taken without leaving the clip (a job wrote marks): the playhead, the timeline view and a
+// recording in progress stay; a selected mark stays selected if it still exists. mine: redo this local change on top (409).
+function takeServer(r,mine){const R=mine?RV.reapply(JSON.parse(BASE),mine,r.marks||[]):null;const ks=sel,kn=navM,kd=selDot;
+ marks=R&&R.ok?R.marks:(r.marks||[]);BASE=JSON.stringify(r.marks||[]);const same=m=>m&&(marks.includes(m)?m:RV.sameMark(m,marks));
+ Object.assign(PROJ,{rev:typeof r.rev==='number'?r.rev:PROJ.rev,words:r.words,guide_items:r.guide_items,job:r.job,music_tools:r.music_tools});
+ sel=ks&&same(ks.m)?{m:same(ks.m),id:ks.id}:null;navM=same(kn)||null;selDot=kd&&same(kd.m)?{m:same(kd.m),t:kd.t}:null;HIST.reset(JSON.stringify(marks));render();return R}
+window.takeServer=takeServer;window.setBase=m=>{BASE=JSON.stringify(m)};window.midEdit=()=>!!(pd||drag);let selDot=null;const savedNow=()=>$('saved').textContent='saved '+new Date().toLocaleTimeString();
 function save(){if(LOADED!==file){say('Still loading this clip: not saved');return Promise.resolve()}HIST.record(JSON.stringify(marks),Date.now());saveSnap=file.startsWith('proj/')?{file,pj:1,m:JSON.stringify(marks)}:{file,body:JSON.stringify(AUTOF?{file,marks,auto_loaded:true,v:2}:{file,marks,v:2})};if(!saving)saving=saveLoop().finally(()=>{saving=null});return saving}
 async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u='/api/marks?file='+encodeURIComponent(S.file.replace('/','_'));
  if(!S.pj){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:S.body});if(r.status>=400&&r.status<500){say('Save refused by the server ('+r.status+')');continue}if(!r.ok)throw 0;savedNow()}catch(e){say('Save failed, trying again');if(!saveSnap)saveSnap=S;await new Promise(z=>setTimeout(z,3000))}continue}
  if(!window.PROJ||PROJ.file!==S.file){say('Not loaded yet, not saved');continue}
  let r,j={};try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"marks":'+S.m+',"rev":'+JSON.stringify(PROJ.rev)+'}'});j=await r.json().catch(()=>({}))}catch(e){say('Save failed');continue}
- if(r.status==409){saveSnap=null;if(file===S.file){const keep=cur;await load();saveSnap=null;if(keep){cur=keep;draw();say('Changed elsewhere, reloaded. Your recording is kept: press End to save it.')}else say('Changed elsewhere, reloaded')}continue}
- if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file)PROJ.rev=j.rev;savedNow()}}
+ if(r.status==409){saveSnap=null;if(file===S.file){const keep=cur,mine=marks;let d=null;try{const x=await fetch(u);if(x.ok)d=await x.json()}catch(e){}
+ const rec=keep?' Your recording is kept: press End to save it.':'';
+ if(!d||file!==S.file||!window.PROJ||PROJ.file!==S.file){await load();saveSnap=null;if(keep){cur=keep;draw()}say('Changed elsewhere, reloaded. Your last change was not kept.'+rec);continue}
+ const R=takeServer(d,mine);if(keep){cur=keep;draw()}
+ if(R.ok){save();say('Changed elsewhere (the job wrote marks): reloaded, your change is kept.'+rec)}else say('Changed elsewhere, reloaded. Your last change was not kept: '+R.why+'.'+rec)}continue}
+ if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file){PROJ.rev=j.rev;BASE=S.m}savedNow()}}
 function setMode(m){mode=m;for(const k of 'CPBDSN')if($('m'+k))$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m;document.querySelectorAll('#tools [data-m]').forEach(e=>e.hidden=!e.dataset.m.includes(m));draw()}
 function start(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t>sel.m.end){say('Start must be before the end');return}sel.m.start=t;marks.sort((a,b)=>a.start-b.start);save();say('Start moved to '+fmtc(t));render();return}
 cur={mode,start:+v.currentTime.toFixed(3),pts:[],shape};say('Start '+fmtc(cur.start)+' ('+mode+')');render()}

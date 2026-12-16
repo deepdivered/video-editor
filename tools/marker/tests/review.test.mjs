@@ -503,3 +503,61 @@ test('adoptIds takes ids only when our marks are the server marks', () => {
                             {mode:'N', start:5, end:5, pts:[], status:'open'}], server), false);
   assert.equal(RV.adoptIds(ms, undefined), false);
 });
+
+// ---- I2: a job's write to the marks never silently drops Ed's edit ----
+test('pollAction reloads on a newer rev or a finished job, only with nothing unsaved', () => {
+  const run = {state: 'running'}, ready = {state: 'ready'};
+  assert.equal(RV.pollAction({rev: 3, dirty: false, busy: true}, {rev: 4, job: run}), 'reload');
+  assert.equal(RV.pollAction({rev: 3, dirty: true, busy: true}, {rev: 4, job: run}), 'status');
+  assert.equal(RV.pollAction({rev: 3, dirty: false, busy: true}, {rev: 3, job: run}), 'status');
+  assert.equal(RV.pollAction({rev: 3, dirty: false, busy: true}, {rev: 3, job: ready}), 'reload');
+  assert.equal(RV.pollAction({rev: 3, dirty: true, busy: true}, {rev: 3, job: ready}), 'status');
+  assert.equal(RV.pollAction({rev: 3, dirty: false, busy: false}, {rev: 3, job: ready}), 'status');
+  assert.equal(RV.jobBusy(run), true);
+  assert.equal(RV.jobBusy(ready), false);
+  assert.equal(RV.jobBusy({state: 'done'}), false);
+  assert.equal(RV.jobBusy(null), false);
+});
+
+test('sameMark finds the reloaded mark by id, else null', () => {
+  const a = {id: 'm1', mode: 'C', start: 1, end: 2};
+  const fresh = [{id: 'm0', mode: 'M', start: 0, end: 1}, {id: 'm1', mode: 'C', start: 1, end: 3}];
+  assert.equal(RV.sameMark(a, fresh), fresh[1]);
+  assert.equal(RV.sameMark({mode: 'C', start: 1, end: 2}, fresh), null);   // no id
+  assert.equal(RV.sameMark({id: 'gone'}, fresh), null);
+  assert.equal(RV.sameMark(null, fresh), null);
+});
+
+const C = (id, start, end, kw = {}) => Object.assign(id ? {id} : {}, {mode: 'C', start, end, by: 'ed'}, kw);
+
+test('reapply keeps an add, a delete and an edit on top of the job write', () => {
+  const base = [C('m1', 10, 20), C('m2', 30, 40), C('m3', 50, 60)];
+  const job = {id: 'mj', mode: 'M', start: 70, end: 71, by: 'claude'};
+  const server = base.map((m) => ({...m})).concat([job]);                   // the job added a mute
+  const mine = [C('m1', 10, 25), C('m3', 50, 60), C(null, 80, 90)];         // edit m1, delete m2, add one
+  const r = RV.reapply(base, mine, server);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.marks, [C('m1', 10, 25), C('m3', 50, 60), job, C(null, 80, 90)]);
+});
+
+test('reapply matches id-less marks the job gave an id to', () => {
+  const base = [C(null, 10, 20), C(null, 30, 40)];
+  const server = [C('ma', 10, 20), C('mb', 30, 40)];                        // _ensure_ids
+  const r = RV.reapply(base, [C(null, 10, 20)], server);                    // Ed deleted 30-40
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.marks, [C('ma', 10, 20)]);
+});
+
+test('reapply refuses an edit of a mark the job removed or changed too', () => {
+  const base = [C('m1', 10, 20)];
+  let r = RV.reapply(base, [C('m1', 10, 25)], []);
+  assert.equal(r.ok, false); assert.match(r.why, /removed/);
+  r = RV.reapply(base, [C('m1', 10, 25)], [C('m1', 10, 20, {unsure: true})]);
+  assert.equal(r.ok, false); assert.match(r.why, /changed/);
+  r = RV.reapply(base, base.map((m) => ({...m})), [C('m1', 10, 20, {unsure: true})]);  // nothing of mine
+  assert.equal(r.ok, true); assert.deepEqual(r.marks, [C('m1', 10, 20, {unsure: true})]);
+  // deleting a mark the job already removed is fine
+  r = RV.reapply([C('m1', 10, 20), C('m2', 1, 2)], [C('m2', 1, 2)], [C('m2', 1, 2)]);
+  assert.equal(r.ok, true); assert.deepEqual(r.marks, [C('m2', 1, 2)]);
+});
+

@@ -640,13 +640,18 @@ var RVUI = (function () {
     s.textContent = 'Job: ' + (j.state || '?') + (j.step ? ' · ' + j.step : '') + (log ? ' — ' + log : '');
     s.className = 'rv-js-' + String(j.state || '').replace(/[^a-z]/g, '');
   }
-  function busyState(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done'); }
-  // Every 10 s while the job runs: refresh job / words / guide_items only (never marks or rev), and only with no save pending.
+  function busyState(j) { return window.RV.jobBusy(j); }
+  // Every 10 s while the job runs: refresh job / words / guide_items; when the job wrote marks (newer rev) or just
+  // finished, and nothing is unsaved, take the server's marks and rev too (takeServer keeps the playhead and selection).
+  // With a save pending, that save gets the 409 and redoes Ed's change on top.
   function poll() {
     if (!isProj() || !busyState(PROJ.job) || saving || saveSnap || document.hidden) return;
     var f = PROJ.file;
     fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
       if (!d || !isProj() || PROJ.file !== f) return;
+      var mid = typeof window.midEdit === 'function' && window.midEdit();  // a drag on the picture
+      var act = window.RV.pollAction({rev: PROJ.rev, dirty: !!(saving || saveSnap || mid), busy: busyState(PROJ.job)}, d);
+      if (act === 'reload' && typeof window.takeServer === 'function') { window.takeServer(d); return; }
       PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
       renderReview();
     }).catch(function () {});
@@ -696,7 +701,10 @@ var RVUI = (function () {
       // the server may have given id-less marks an id (one rev bump): take the ids and its rev
       // only when our marks are its marks (ids aside); else the next save gets 409 and reloads
       if (isProj() && PROJ.file === f && !saving && !saveSnap && typeof r.j.rev === 'number'
-          && window.RV.adoptIds(marks, r.j.marks)) PROJ.rev = r.j.rev;
+          && window.RV.adoptIds(marks, r.j.marks)) {
+        PROJ.rev = r.j.rev;
+        if (typeof window.setBase === 'function') window.setBase(r.j.marks);
+      }
       return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
         if (!isProj() || PROJ.file !== f) return;
         PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
