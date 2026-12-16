@@ -11,6 +11,7 @@ UMask=0002
 Nice=19
 WorkingDirectory=/srv/mergerfs/storage/storage/videos/library/editor/work/tools/jobrun
 Environment=JOB_WORK=/srv/mergerfs/storage/storage/videos/library/editor/work
+Environment=JOB_SKILLS=/srv/mergerfs/storage/storage/videos/library/editor/work/skills
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 runner.py --loop
 Restart=on-failure
