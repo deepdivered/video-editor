@@ -472,6 +472,17 @@ class Scan2Test(Base):
                                      "/work/projects/film-2001/runs/req1/scratch/scan2.json",
                                      "1", "0.6"])
 
+    def test_scan2_argv_and_done_take_ranges(self):
+        out = os.path.join(self.projdir, "scratch", "scan2.json")
+        argv = ss.scan2_argv("/v.mp4", out, 2.0, 0.6, [[1.0, 2.5], [10.0, 12.0]])
+        self.assertEqual(argv[-1], "1.00-2.50,10.00-12.00")
+        done = {"done": True, "video": "/v.mp4", "fps": 2.0, "scores": [],
+                "ranges": [[1.0, 2.5]]}
+        self.assertTrue(ss._scan2_done(done, "/v.mp4", 2.0, [[1.0, 2.5]]))
+        self.assertFalse(ss._scan2_done(done, "/v.mp4", 2.0))          # whole needs no ranges
+        self.assertFalse(ss._scan2_done(dict(done, ranges=None), "/v.mp4", 2.0, [[1.0, 2.5]]))
+        self.assertTrue(ss._scan2_done(dict(done, ranges=None), "/v.mp4", 2.0))
+
 
 class ReviewTest(Base):
     def cands(self, n):

@@ -104,8 +104,8 @@ class Base(unittest.TestCase):
             self.calls.append(("rescan", draft, ranges, step))
             return list(self.rescan)
 
-        def vit_scores(projdir, draft):
-            self.calls.append(("vit", draft))
+        def vit_scores(projdir, draft, ranges=None):
+            self.calls.append(("vit", draft, ranges))
             return list(self.vit)
         # stub claude: one action per call, the last repeats
         self.plan = os.path.join(self._tmp.name, "plan.json")
@@ -929,6 +929,161 @@ class RescanTest(Base):
         self.assertEqual(V.hit_ranges([5.0, 6.0, 7.5, 3.0, 12.5, 18.0], 100.0),
                          [{"start": 3.0, "end": 13.0}, {"start": 18.0, "end": 18.5}])
         self.assertEqual(V.outside([[0.0, 10.0], [20.0, 30.0]], 30.0), [[10.0, 20.0]])
+
+
+class ChangedSpansTest(unittest.TestCase):
+    def test_changed_spans_detects_move_add_delete(self):
+        old = [B("b1", 100.0, 105.0), {"id": "c1", "mode": "C", "start": 50.0, "end": 60.0},
+               {"id": "p1", "mode": "P", "start": 300.0, "end": 310.0, "pts": []}]
+        new = [B("b1", 200.0, 205.0), {"id": "c2", "mode": "C", "start": 0.0, "end": 1.0},
+               {"id": "p1", "mode": "P", "start": 300.0, "end": 310.0, "pts": []}]
+        self.assertEqual(V.changed_spans(old, new),
+                         [[0.0, 3.0], [48.0, 62.0], [98.0, 107.0], [198.0, 207.0]])
+        self.assertEqual(V.changed_spans(old, old), [])
+        self.assertEqual(V.changed_spans([], []), [])
+
+    def test_changed_spans_sees_pts_shape_style_and_pad(self):
+        old = [B("b1", 100.0, 105.0, pts=[{"t": 100.0, "w": 0.1}], shape="oval")]
+        for edit in ({"pts": [{"t": 100.0, "w": 0.2}]}, {"shape": "box"}, {"style": "pixel"},
+                     {"mode": "C"}):
+            new = [dict(old[0], **edit)]
+            self.assertEqual(V.changed_spans(old, new), [[98.0, 107.0]], edit)
+        self.assertEqual(V.changed_spans([], old, pad=0.5), [[99.5, 105.5]])
+        # touching padded spans merge
+        two = [B("x", 10.0, 11.0), B("y", 14.0, 15.0)]
+        self.assertEqual(V.changed_spans([], two), [[8.0, 17.0]])
+
+    def test_changed_spans_ignores_mutes_and_notes(self):
+        old = [B("b1", 100.0, 105.0, reason="Blur: short", note="a"), M("m1", 10.0, 11.0)]
+        new = [B("b1", 100.0, 105.0, reason="Blur: detector hit", note="b", unsure=True,
+                 conf=0.2, by="ed"), M("m1", 12.0, 13.0),
+               M("m2", 40.0, 41.0), {"id": "n1", "mode": "S", "start": 5.0, "end": 6.0,
+                                      "status": "open"},
+               {"id": "n2", "mode": "N", "start": 7.0, "end": 8.0}]
+        self.assertEqual(V.changed_spans(old, new), [])
+
+
+class RescanCacheTest(Base):
+    """Ed 2026-12-15: Send notes rescans only the parts whose marks changed."""
+    kind = "notes"
+
+    def setUp(self):
+        super().setUp()
+        self.vin = os.path.join(self._tmp.name, "in")
+        os.makedirs(self.vin)
+        self.movie_file = os.path.join(self.vin, MOVIE)
+        with open(self.movie_file, "wb") as f:
+            f.write(b"x" * 10)
+        p = mock.patch.object(V.ss, "IN_DIR", self.vin)
+        p.start()
+        self.addCleanup(p.stop)
+        self.cut = {"id": "c1", "mode": "C", "start": 50.0, "end": 80.0, "by": "claude"}
+        self.marks = [self.cut, B("b1", 100.0, 105.0, by="ed"), M("m1", 300.0, 300.4)]
+        self.write_project(marks=self.marks, rev=6)
+        self.cache = os.path.join(self.root, self.slug, "rescan.json")
+
+    def run_notes(self, marks=None, hits=(), vit=()):
+        if marks is not None:
+            self.write_project(marks=marks, rev=7)
+        self.rescan, self.vit = list(hits), list(vit)
+        self.calls.clear()
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.record("verify_picture", data)
+        return data
+
+    def scans(self, name="rescan"):
+        return [c[2] for c in self.calls if c[0] == name]
+
+    def first_run(self):
+        self.run_notes(hits=[400.0, 400.5, 900.0], vit=[(2000.0, 0.7)])
+
+    def test_first_run_scans_whole_and_writes_cache(self):
+        self.first_run()
+        self.assertEqual(self.scans(), [[[0.0, 50.0], [80.0, 100.0], [105.0, 5400.0]]])
+        with open(self.cache) as f:
+            c = json.load(f)
+        self.assertEqual((c["movie"], c["size"]), (MOVIE, 10))
+        self.assertEqual(c["mtime"], os.stat(self.movie_file).st_mtime)
+        self.assertEqual([m["id"] for m in c["marks"]], ["c1", "b1"])
+        self.assertEqual(c["hits"], [400.0, 400.5, 900.0, 2000.0])
+
+    def test_notes_rescan_scans_only_changed(self):
+        self.first_run()
+        moved = [self.cut, B("b1", 200.0, 205.0, by="ed"), M("m1", 300.0, 300.4)]
+        self.run_notes(moved)
+        want = [[98.0, 107.0], [198.0, 200.0], [205.0, 207.0]]  # the blur itself is excluded
+        self.assertEqual(self.scans(), [want])
+        self.assertEqual(self.scans("vit"), [want])
+        with open(self.cache) as f:
+            self.assertEqual(json.load(f)["marks"][1]["start"], 200.0)
+
+    def test_notes_rescan_reuses_cached_hits_outside(self):
+        self.first_run()
+        moved = [self.cut, B("b1", 200.0, 205.0, by="ed")]
+        data = self.run_notes(moved, hits=[101.0])
+        self.assertEqual(data["left"], [{"start": 101.0, "end": 101.5},
+                                        {"start": 400.0, "end": 401.0},
+                                        {"start": 900.0, "end": 900.5},
+                                        {"start": 2000.0, "end": 2000.5}])
+        with open(self.cache) as f:
+            self.assertEqual(json.load(f)["hits"], [101.0, 400.0, 400.5, 900.0, 2000.0])
+
+    def test_hits_inside_new_cut_dropped(self):
+        self.first_run()
+        marks = self.marks + [{"id": "c2", "mode": "C", "start": 890.0, "end": 910.0,
+                               "by": "ed"}]
+        data = self.run_notes(marks)
+        self.assertEqual(self.scans(), [[[888.0, 890.0], [910.0, 912.0]]])
+        self.assertEqual([r["start"] for r in data["left"]], [400.0, 2000.0])
+
+    def test_removed_cut_is_rescanned(self):
+        self.first_run()
+        data = self.run_notes([self.marks[1]], hits=[60.0])
+        self.assertEqual(self.scans(), [[[48.0, 82.0]]])
+        self.assertEqual(data["left"][0], {"start": 60.0, "end": 60.5})
+
+    def test_mute_only_change_scans_nothing(self):
+        self.first_run()
+        data = self.run_notes([self.cut, self.marks[1], M("m1", 310.0, 310.4)])
+        self.assertEqual(self.scans(), [])
+        self.assertEqual(self.scans("vit"), [])
+        self.assertEqual([r["start"] for r in data["left"]], [400.0, 900.0, 2000.0])
+
+    def test_cache_mismatch_does_whole_rescan(self):
+        whole = [[[0.0, 50.0], [80.0, 100.0], [105.0, 5400.0]]]
+        self.first_run()
+        os.utime(self.movie_file, (1, 1))               # a different mtime
+        self.run_notes()
+        self.assertEqual(self.scans(), whole)
+        with open(self.movie_file, "ab") as f:          # a different size
+            f.write(b"y")
+        self.run_notes()
+        self.assertEqual(self.scans(), whole)
+        with open(self.cache, "w") as f:                # corrupt
+            f.write("{nope")
+        self.run_notes()
+        self.assertEqual(self.scans(), whole)
+        with open(self.cache, "w") as f:                # wrong shape
+            json.dump({"movie": MOVIE, "size": 11, "mtime": 1, "marks": "x", "hits": [1]}, f)
+        self.run_notes()
+        self.assertEqual(self.scans(), whole)
+
+    def test_clean_job_does_whole_rescan(self):
+        self.first_run()
+        proj = self.project()
+        self.calls.clear()
+        V._rescan(self.projdir, proj, "/d.mp4", 12, 5400.0, dict(self.req, kind="clean"))
+        self.assertEqual(self.scans(), [[[0.0, 50.0], [80.0, 100.0], [105.0, 5400.0]]])
+
+    def test_no_cache_without_movie_file_and_no_write_when_invalid(self):
+        os.unlink(self.movie_file)
+        self.first_run()
+        self.assertFalse(os.path.exists(self.cache))
+        with open(self.movie_file, "wb") as f:
+            f.write(b"x" * 10)
+        with mock.patch.object(V.cl, "_check", return_value=["bad"]):
+            V.verify_picture_impl(self.projdir, self.req)
+        self.assertFalse(os.path.exists(self.cache))
 
 
 class RescanMergeTest(Base):

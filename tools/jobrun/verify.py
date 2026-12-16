@@ -514,14 +514,15 @@ def rescan_hits(projdir, draft, ranges, step):
     return [h["t"] for h in _scan(projdir, "verify-rescan", draft, ranges, step)]
 
 
-def vit_scores(projdir, draft):
-    """[[t, score]] of scan2.py (ViT, same preprocessing as the scan2 step) over the whole
-    draft at 2 frames/s; frames are read in memory only."""
+def vit_scores(projdir, draft, ranges=None):
+    """[[t, score]] of scan2.py (ViT, same preprocessing as the scan2 step) over the ranges
+    of the draft (the whole draft with none) at 2 frames/s; frames are read in memory only."""
     out = ss._scratch(projdir, "verify-vit.json")
     fps = 1.0 / SAMPLE_EVERY
-    data = sd._cached_run(projdir, "verify-vit", {"movie": draft, "fps": fps},
-                          ss.scan2_argv(draft, out, fps, VIT_THR), SCAN_TIMEOUT, "scan2.py",
-                          out, lambda d: ss._scan2_done(d, draft, fps))
+    ranges = [[round(a, 2), round(b, 2)] for a, b in ranges] if ranges else None
+    data = sd._cached_run(projdir, "verify-vit", {"movie": draft, "fps": fps, "ranges": ranges},
+                          ss.scan2_argv(draft, out, fps, VIT_THR, ranges), SCAN_TIMEOUT,
+                          "scan2.py", out, lambda d: ss._scan2_done(d, draft, fps, ranges))
     return [(t, sc) for t, sc in data["scores"]]
 
 
@@ -837,27 +838,117 @@ def _verify_picture(projdir, req):
         if t is not None:
             flagged.append({"id": x["id"], "t": t})
     _set_unsure(root, slug, [f["id"] for f in flagged])
-    left = _add_left_marks(root, slug, _rescan(projdir, proj, draft, step, dur))
+    found, cache = _rescan(projdir, proj, draft, step, dur, req)
+    left = _add_left_marks(root, slug, found)
     needs = (["Blur may miss at %s" % sd.mmss(f["t"]) for f in flagged]
              + [left_need(r) for r in left])
     ss.add_needs(root, slug, needs)
-    return dict(base, checked=len(marks), step=step, flagged=flagged, needs=needs,
-                cleared=len(misses) - len(flagged), left=left,
-                summary="%d blurs checked, %d fixed, %d may miss; %d possible nudity left in"
-                        % (len(marks), len(fixed), len(flagged), len(left)))
+    result = dict(base, checked=len(marks), step=step, flagged=flagged, needs=needs,
+                  cleared=len(misses) - len(flagged), left=left,
+                  summary="%d blurs checked, %d fixed, %d may miss; %d possible nudity left in"
+                          % (len(marks), len(fixed), len(flagged), len(left)))
+    _save_rescan_cache(req, projdir, result, cache)
+    return result
 
 
-def _rescan(projdir, proj, draft, step, dur):
-    """Whole-draft rescan (brief, ruling R29) outside C and B ranges: hit ranges [{start, end}]."""
-    excluded = sd._merged([list(_span(m)) for m in proj.get("marks") or []
-                           if isinstance(m, dict) and m.get("mode") in ("C", "B") and _span(m)])
-    ranges = outside(excluded, dur)
-    if not ranges:
-        return []
-    times = rescan_hits(projdir, draft, ranges, step)
-    times += [t for t, sc in vit_scores(projdir, draft) if sc >= VIT_THR]
-    times = [t for t in times if not any(a <= t <= b for a, b in excluded)]
-    return hit_ranges(times, dur)
+PIC_MODES = ("C", "B", "P")
+# fields of a C/B/P mark that do not change the picture (everything else counts)
+NOT_PICTURE = ("id", "by", "reason", "conf", "note", "unsure", "status", "answer", "reply")
+CHANGE_PAD = 2.0     # s each side of a changed mark that the notes rescan covers
+CACHE = "rescan.json"
+
+
+def _picture_marks(marks):
+    return [m for m in marks or [] if isinstance(m, dict) and m.get("mode") in PIC_MODES
+            and _span(m)]
+
+
+def _sig(m):
+    return json.dumps({k: v for k, v in m.items() if k not in NOT_PICTURE and k != "id"},
+                      sort_keys=True, default=str)
+
+
+def changed_spans(old_marks, new_marks, pad=CHANGE_PAD):
+    """[[a, b]] merged spans of C/B/P marks added, removed or changed (start, end, mode, pts,
+    shape, style ...; not reasons or notes) between the lists, padded, clipped at 0.
+    M, S and N marks do not change the picture."""
+    def keyed(marks):
+        return {(m.get("id") or _sig(m)): m for m in _picture_marks(marks)}
+    old, new = keyed(old_marks), keyed(new_marks)
+    spans = []
+    for k in set(old) | set(new):
+        o, n = old.get(k), new.get(k)
+        if o is not None and n is not None and _sig(o) == _sig(n):
+            continue
+        spans += [_span(m) for m in (o, n) if m is not None]
+    return sd._merged([[round(max(0.0, a - pad), 3), round(b + pad, 3)] for a, b in spans])
+
+
+def _clip(spans, ranges):
+    """Pieces of the spans that lie inside the ranges."""
+    out = []
+    for a, b in spans:
+        for c, d in ranges:
+            lo, hi = max(a, c), min(b, d)
+            if hi > lo:
+                out.append([round(lo, 3), round(hi, 3)])
+    return sd._merged(out)
+
+
+def _cache_path(req):
+    return os.path.join(req["root"], req["slug"], CACHE)
+
+
+def _cache_stamp(req, proj):
+    name = req.get("movie") or os.path.basename((proj.get("source") or {}).get("file") or "")
+    return ss.movie_stamp(name) if name else None
+
+
+def _read_cache(req, stamp):
+    """The saved rescan if it fits this very movie file, else None (never raises)."""
+    c = ss._read_json(_cache_path(req))
+    ok = (isinstance(c, dict) and stamp and all(c.get(k) == stamp[k]
+                                                for k in ("movie", "size", "mtime"))
+          and isinstance(c.get("marks"), list) and all(isinstance(m, dict) for m in c["marks"])
+          and isinstance(c.get("hits"), list) and all(sd._num(t) for t in c["hits"]))
+    return c if ok else None
+
+
+def _save_rescan_cache(req, projdir, result, cache):
+    """Write the rescan cache once the step's output validates; a failure here never fails the job."""
+    if not cache:
+        return
+    step = next(s for s in _steps(req.get("kind")) if s.id == "verify_picture")
+    if cl._check(step, result, projdir):
+        return
+    try:
+        ss._write_json(_cache_path(req), cache)
+    except OSError:
+        pass
+
+
+def _rescan(projdir, proj, draft, step, dur, req):
+    """Whole-draft rescan (brief, ruling R29) outside C and B ranges -> (hit ranges
+    [{start, end}], cache to save). A notes job with a cache for this movie rescans only
+    inside changed_spans and reuses the cached hits elsewhere (Ed 2026-12-15)."""
+    pic = _picture_marks(proj.get("marks"))
+    excluded = sd._merged([list(_span(m)) for m in pic if m["mode"] in ("C", "B")])
+    full = outside(excluded, dur)
+    stamp = _cache_stamp(req, proj)
+    cache = _read_cache(req, stamp) if req.get("kind") == "notes" else None
+    times = []
+    if cache:
+        spans = changed_spans(cache["marks"], pic)
+        ranges = _clip(spans, full)
+        times = [t for t in cache["hits"] if not any(a <= t <= b for a, b in spans)]
+    else:
+        ranges = full
+    if ranges:
+        times += rescan_hits(projdir, draft, ranges, step)
+        times += [t for t, sc in vit_scores(projdir, draft, ranges) if sc >= VIT_THR]
+    times = sorted(t for t in times if not any(a <= t <= b for a, b in excluded))
+    saved = dict(stamp, marks=pic, hits=times) if stamp else None
+    return hit_ranges(times, dur), saved
 
 
 def _overlaps(r, x):

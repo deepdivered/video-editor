@@ -567,10 +567,14 @@ def scan_impl(projdir, req):
             "report": report}
 
 
-def scan2_argv(movie, out, fps, thr):
-    """docker exec command for scan2.py (movie: container path; out: host path)."""
-    return ["docker", "exec", EDITOR, "nice", "-n", "19", "python3", SCAN2_SCRIPT,
+def scan2_argv(movie, out, fps, thr, ranges=None):
+    """docker exec command for scan2.py (movie: container path; out: host path;
+    ranges: [[a, b]] seconds, else the whole film)."""
+    argv = ["docker", "exec", EDITOR, "nice", "-n", "19", "python3", SCAN2_SCRIPT,
             movie, claude_step.container_path(out), "%g" % fps, "%g" % thr]
+    if ranges:
+        argv.append(",".join("%.2f-%.2f" % (a, b) for a, b in ranges))
+    return argv
 
 
 def _kill_scan2(out):
@@ -582,9 +586,10 @@ def _kill_scan2(out):
         pass
 
 
-def _scan2_done(data, movie, fps):
+def _scan2_done(data, movie, fps, ranges=None):
     return (isinstance(data, dict) and data.get("done") is True and data.get("video") == movie
-            and data.get("fps") == fps and isinstance(data.get("scores"), list))
+            and data.get("fps") == fps and isinstance(data.get("scores"), list)
+            and (data.get("ranges") or None) == ([list(r) for r in ranges] if ranges else None))
 
 
 def scan2_impl(projdir, req):
