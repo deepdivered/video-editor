@@ -134,6 +134,19 @@ class CandidatesTest(Base):
         self.assertEqual((out[0]["t0"], out[-1]["t1"]), (0.0, round(scan[-1]["end"], 1)))
         self.assertEqual([c["id"] for c in out], ["c%03d" % i for i in range(1, len(out) + 1)])
 
+    def test_long_chain_without_a_real_gap_stays_one_piece(self):
+        """I4 re-review: overlapping parts are never split into nested/overlapping candidates."""
+        scan = [{"kind": "STRONG", "start": 600.0, "end": 610.0, "body": 0.8, "n": 3}]
+        guide = [{"text": "sex scene", "sources": ["IMDb"], "t0": 600, "t1": 620}]
+        out = ss.merge_candidates(scan, [], guide)
+        self.assertEqual([(c["t0"], c["t1"], c["evidence"]) for c in out],
+                         [(540.0, 680.0, True)])
+        self.assertEqual(out[0]["why"], ["picture", "sound", "guide"])
+        scan = [{"kind": "PICTURE", "start": 0.0, "end": 100.0, "body": 0.7, "n": 2},
+                {"kind": "PICTURE", "start": 50.0, "end": 150.0, "body": 0.3, "n": 2}]
+        out = ss.merge_candidates(scan, [], [])
+        self.assertEqual([(c["t0"], c["t1"], c["evidence"]) for c in out], [(0.0, 150.0, True)])
+
     def test_vit_only_hit_becomes_candidate(self):
         self.record("scan", {"ok": True, "candidates": []})
         self.record("scan2", {"ok": True, "fps": 1.0, "thr": 0.6, "frames": 7200,

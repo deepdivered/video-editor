@@ -373,7 +373,9 @@ def vit_ranges(scores, thr=SCAN2_THR, gap=SCAN2_GAP, step=1.0 / SCAN2_FPS):
 def split_chain(parts, cap=MAX_CANDIDATE):
     """Split a merged chain of (t0, t1, ...) parts (sorted by t0) that spans more than
     `cap` s at its widest internal gap, again for each half, until every piece is at most
-    `cap` s or is a single part (ruling I4: run 4's c001 grew to 137 s)."""
+    `cap` s or has no real gap (ruling I4: run 4's c001 grew to 137 s). Only a positive gap
+    (nothing on either side covers it) is a split point, so pieces never overlap; a chain
+    with no real gap stays one piece with the combined evidence."""
     if len(parts) < 2 or max(p[1] for p in parts) - parts[0][0] <= cap:
         return [parts]
     best, end = None, parts[0][1]
@@ -382,6 +384,8 @@ def split_chain(parts, cap=MAX_CANDIDATE):
         if best is None or gap > best[0]:
             best = (gap, k)
         end = max(end, parts[k][1])
+    if best[0] <= 0:
+        return [parts]
     k = best[1]
     return split_chain(parts[:k], cap) + split_chain(parts[k:], cap)
 
