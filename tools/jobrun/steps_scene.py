@@ -30,8 +30,10 @@ subs        Best sidecar .srt next to the movie (most bracketed sound notes,
             clears job.needs when a job resumes; the report step should
             gather needs from step outputs.
 scan        scenefind.py <movie> --max 999 run in the foreground (no --bg),
-            cwd its folder, 6 h timeout; with --scan-json when finds/<slug>/scan.json
-            already holds a picture scan. Its candidates.json is copied in
+            cwd its folder, 6 h timeout; with --scan-json only when the runner's
+            own cache finds/<slug>_<hash>/scan.json has a sidecar scan.meta.json
+            matching the movie's name, size and mtime (scenefind's folder slug is
+            cut to 40 characters and can be another film's). Its candidates.json is copied in
             without the contact-sheet fields: {ok, candidates:[{kind, start,
             end, body, n, notes}], kept, left_out, finds_dir, scan_json,
             sound_json, report}; left_out is the count report.md says
@@ -88,6 +90,7 @@ notes       (notes job) The notes Ed sent are req["snapshot"] (ruling R31:
             write) is left alone, so a rerun writes nothing twice.
             Output {ok, answers, done, changed, open, dropped, needs}.
 """
+import hashlib
 import json
 import os
 import re
@@ -174,8 +177,59 @@ def _wait_job(jid, polls):
 # ---- helpers ----
 
 def finds_slug(movie):
-    """scenefind's folder name for a movie."""
+    """scenefind's folder name for a movie (mirrors scenefind.py; two films whose names
+    share the first 40 characters share it)."""
     return re.sub(r"[^A-Za-z0-9]+", "_", os.path.splitext(movie)[0]).strip("_")[:40]
+
+
+def cache_slug(movie):
+    """The runner's own picture-scan cache folder: scenefind's slug plus a short hash of
+    the full file name, so it is never shared between two films."""
+    return "%s_%s" % (finds_slug(movie), hashlib.sha1(movie.encode("utf-8")).hexdigest()[:8])
+
+
+def movie_stamp(movie):
+    """{movie, size, mtime} of the file in /videos/in, or None if it cannot be read."""
+    try:
+        st = os.stat(os.path.join(IN_DIR, movie))
+    except OSError:
+        return None
+    return {"movie": movie, "size": st.st_size, "mtime": st.st_mtime}
+
+
+def _scan_cache(movie):
+    d = os.path.join(FINDS_DIR, cache_slug(movie))
+    return os.path.join(d, "scan.json"), os.path.join(d, "scan.meta.json")
+
+
+def cached_scan(movie):
+    """Path of a picture scan made from this very file (name, size and mtime match its
+    sidecar), else None."""
+    scan, meta = _scan_cache(movie)
+    stamp = movie_stamp(movie)
+    prev = _read_json(scan)
+    if (stamp is None or _read_json(meta) != stamp
+            or not (isinstance(prev, dict) and isinstance(prev.get("samples"), list))):
+        return None
+    return scan
+
+
+def keep_scan(movie, src, stamp):
+    """Copy scenefind's fresh scan.json into the runner's cache with its sidecar (stamp
+    taken before the scan). Best effort: a missing cache only costs a new scan."""
+    scan, meta = _scan_cache(movie)
+    data = _read_json(src)
+    if stamp is None or stamp != movie_stamp(movie) or not (
+            isinstance(data, dict) and isinstance(data.get("samples"), list)):
+        return
+    try:
+        os.makedirs(os.path.dirname(scan), exist_ok=True)
+        if os.path.exists(meta):
+            os.unlink(meta)  # the sidecar goes last, so a cut-short copy never matches
+        _write_json(scan, data)
+        _write_json(meta, stamp)
+    except OSError:
+        pass
 
 
 def title_query(movie):
@@ -460,9 +514,10 @@ def scan_impl(projdir, req):
     fdir = os.path.join(FINDS_DIR, finds_slug(movie))
     paths = {k: os.path.join(fdir, k + ".json") for k in ("scan", "sound", "candidates")}
     argv = [sys.executable, SCENEFIND, movie, "--max", str(SCAN_MAX)]
-    prev = _read_json(paths["scan"])
-    if isinstance(prev, dict) and isinstance(prev.get("samples"), list):
-        argv += ["--scan-json", paths["scan"]]
+    stamp = movie_stamp(movie)
+    reuse = cached_scan(movie)  # never scenefind's own folder: another film may share it
+    if reuse:
+        argv += ["--scan-json", reuse]
     start = time.time()
     rc, tail = _run("scenefind", argv, SCAN_TIMEOUT, _log(projdir, "scan"),
                     cwd=os.path.dirname(SCENEFIND))
@@ -475,6 +530,8 @@ def scan_impl(projdir, req):
     cands = _read_json(paths["candidates"]) if fresh else None
     if not isinstance(cands, list):
         raise cl.Invalid(["scenefind wrote no new candidates.json: %s" % tail])
+    if not reuse:
+        keep_scan(movie, paths["scan"], stamp)
     sounds = _read_json(paths["sound"])
     report = os.path.join(fdir, "report.md")
     kept = [{k: c[k] for k in SCENE_FIELDS if k in c} for c in cands if isinstance(c, dict)]

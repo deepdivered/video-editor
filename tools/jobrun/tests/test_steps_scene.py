@@ -329,6 +329,14 @@ class ScanTest(Base):
         p = mock.patch.object(ss, "FINDS_DIR", os.path.join(self.sfdir, "finds"))
         p.start()
         self.addCleanup(p.stop)
+        self.vin = os.path.join(self._tmp.name, "in")
+        os.makedirs(self.vin)
+        self.movie_file = os.path.join(self.vin, MOVIE)
+        with open(self.movie_file, "wb") as f:
+            f.write(b"movie")
+        p = mock.patch.object(ss, "IN_DIR", self.vin)
+        p.start()
+        self.addCleanup(p.stop)
 
     def argv(self):
         with open(os.path.join(self.sfdir, "argv.json")) as f:
@@ -342,9 +350,36 @@ class ScanTest(Base):
                                                "body": 0.7, "n": 3, "notes": ["moans"]}])
         self.assertEqual(data["scan_json"],
                          os.path.join(self.sfdir, "finds", "Film_2001", "scan.json"))
-        # a second run reuses the existing picture scan
+        # a second run reuses the picture scan the runner kept for this very file
         self.run_step("scan")
-        self.assertEqual(self.argv(), [MOVIE, "--max", "999", "--scan-json", data["scan_json"]])
+        cache = os.path.join(self.sfdir, "finds", ss.cache_slug(MOVIE), "scan.json")
+        self.assertEqual(self.argv(), [MOVIE, "--max", "999", "--scan-json", cache])
+
+    def test_scan_cache_needs_same_name_size_and_mtime(self):
+        # I3: a picture scan is reused only for the file it was made from
+        self.run_step("scan")
+        meta = os.path.join(self.sfdir, "finds", ss.cache_slug(MOVIE), "scan.meta.json")
+        with open(meta) as f:
+            self.assertEqual(json.load(f)["movie"], MOVIE)
+        with open(self.movie_file, "ab") as f:  # replaced by another cut / another file
+            f.write(b"more")
+        self.run_step("scan")
+        self.assertNotIn("--scan-json", self.argv())
+
+    def test_scan_never_reuses_another_films_scan(self):
+        # I3: scenefind's own folder (40-char slug) can hold another film's scan.json
+        out = os.path.join(self.sfdir, "finds", "Film_2001")
+        os.makedirs(out)
+        with open(os.path.join(out, "scan.json"), "w") as f:
+            json.dump({"samples": [[1.0, 0.9]]}, f)
+        self.run_step("scan")
+        self.assertNotIn("--scan-json", self.argv())
+
+    def test_cache_slug_is_unique_past_40_chars(self):
+        a = "The Very Long Title Of A Film Part One Two (2001).mkv"
+        b = "The Very Long Title Of A Film Part One Two (2003).mkv"
+        self.assertEqual(ss.finds_slug(a), ss.finds_slug(b))  # scenefind's folder clashes
+        self.assertNotEqual(ss.cache_slug(a), ss.cache_slug(b))
 
     def test_scan_records_left_out_from_report(self):
         report = os.path.join(self.sfdir, "finds", "Film_2001", "report.md")
