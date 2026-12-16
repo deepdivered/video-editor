@@ -100,55 +100,108 @@ def set_job(jid, **kw):
 
 def run_subfetch(jid, p, query):
     import urllib.request, urllib.parse, base64, zipfile, io
+    import subfetch as sf
     H = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) video-cockpit", "Accept-Language": "en"}
-    BR = r"[\[\(][^\]\)]{2,60}[\]\)]"
-    def get(u, raw=False, ref=None):
+    BR = sf.BR
+    def get(u, raw=False, ref=None, ua=None):
         h = dict(H)
         if ref: h["Referer"] = ref
+        if ua: h["User-Agent"] = ua
         d = urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=25).read()
         return d if raw else d.decode("utf-8", "replace")
-    try:
-        q = str(query or "").strip()
-        if not q: raise ValueError("type a movie title or its IMDb number first")
-        if re.fullmatch(r"tt\d{6,9}", q): imdb, title = q, q
-        else:
-            set_job(jid, msg="Looking up the title")
-            j = json.loads(get("https://v2.sg.media-imdb.com/suggestion/t/" + urllib.parse.quote(q.lower()) + ".json"))
-            hit = next((d for d in j.get("d", []) if str(d.get("id", "")).startswith("tt")), None)
-            if not hit: raise ValueError("could not find that title; try its IMDb number (starts with tt)")
-            imdb, title = hit["id"], "%s (%s)" % (hit.get("l"), hit.get("y"))
-        set_job(jid, msg="Finding English subtitles for " + title, progress=0.1)
+    def srt_from_zip(b):
+        z = zipfile.ZipFile(io.BytesIO(b))
+        nm = next(x for x in z.namelist() if x.lower().endswith(".srt"))
+        raw = z.read(nm)
+        try: return nm, raw.decode("utf-8")
+        except UnicodeDecodeError: return nm, raw.decode("latin-1")
+    def yts_files(imdb):
         page = get("https://yts-subs.com/movie-imdb/" + imdb)
         links = []
         for r in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
             m = re.search(r'href="(/subtitles/[^"]+)"', r)
             if m and "English" in r and m.group(1) not in links: links.append(m.group(1))
-        if not links: raise ValueError("no English subtitles listed for " + title)
-        best = None; tried = 0; withcc = 0
-        for i, l in enumerate(links[:12]):
-            set_job(jid, msg="Checking subtitle %d of %d for sound descriptions" % (i + 1, min(12, len(links))), progress=0.1 + 0.8 * i / 12)
+        def one(l):
+            sp = get("https://yts-subs.com" + l)
+            u = base64.b64decode(re.search(r'data-link="([^"]+)"', sp).group(1)).decode()
+            return srt_from_zip(get(u, True, "https://yts-subs.com/"))
+        return [(lambda l=l: one(l)) for l in links[:12]]
+    def os_files(url):
+        ids = sf.rss_items(get(url))
+        def one(i):
+            return srt_from_zip(get(sf.OS_DOWNLOAD + i, True, sf.OS_REFERER, "Mozilla/5.0"))
+        return [(lambda i=i: one(i)) for i, _ in ids[:12]]
+    st = {"best": None, "tried": 0, "withcc": 0}
+    def check(fetchers, label, title):
+        n = len(fetchers)
+        for i, f in enumerate(fetchers):
+            set_job(jid, msg="Checking %s subtitle %d of %d for sound descriptions" % (label, i + 1, n), progress=0.1 + 0.8 * i / max(n, 1) / 2)
             try:
-                sp = get("https://yts-subs.com" + l)
-                u = base64.b64decode(re.search(r'data-link="([^"]+)"', sp).group(1)).decode()
-                z = zipfile.ZipFile(io.BytesIO(get(u, True, "https://yts-subs.com/")))
-                nm = next(x for x in z.namelist() if x.lower().endswith(".srt"))
-                raw = z.read(nm)
-                try: txt = raw.decode("utf-8")
-                except UnicodeDecodeError: txt = raw.decode("latin-1")
-                subs = fx.parse_subs(txt); tried += 1
+                nm, txt = f()
+                subs = fx.parse_subs(txt); st["tried"] += 1
                 if not subs: continue
                 sc = sum(1 for c in subs if re.search(BR, c["text"]))
-                if sc > 0: withcc += 1
-                if best is None or sc > best[0]: best = (sc, txt, nm, len(subs))
+                if sc > 0: st["withcc"] += 1
+                best = sf.best_by_notes([st["best"], (sc, txt, nm, len(subs))])
+                st["best"] = best
             except Exception:
                 continue
-        if not best: raise ValueError("could not download any subtitle file right now")
+    sources = []
+    try:
+        q = str(query or "").strip()
+        if not q: raise ValueError("type a movie title or its IMDb number first")
+        ep = sf.parse_episode(q) or sf.parse_episode(os.path.basename(p))
+        if ep:
+            series, se, epn = ep
+            title = "%s S%02dE%02d" % (series, se, epn)
+            set_job(jid, msg="Looking up the series", progress=0.05)
+            sid, sname = None, series
+            try:
+                j = json.loads(get("https://v2.sg.media-imdb.com/suggestion/%s/%s.json" % (re.sub(r"[^a-z0-9]", "x", series.lower()[:1]) or "x", urllib.parse.quote(series.lower()))))
+                ps = sf.pick_series(j, series)
+                if ps: sid, sname = ps[0], ps[1]
+            except Exception: pass
+            if sid: title += " (IMDb %s)" % sid
+            set_job(jid, msg="Finding English subtitles for " + title, progress=0.1)
+            sources.append("OpenSubtitles")
+            def os_ep(url):
+                ids = sf.only_series(sf.rss_items(get(url)), sname)
+                return [(lambda i=i: srt_from_zip(get(sf.OS_DOWNLOAD + i, True, sf.OS_REFERER, "Mozilla/5.0"))) for i, _ in ids[:12]]
+            try: check(os_ep(sf.episode_url(sname, se, epn)), "OpenSubtitles", title)
+            except Exception: pass
+            if not st["tried"] and sid:
+                try: check(os_ep(sf.episode_imdb_url(sid, se, epn)), "OpenSubtitles (IMDb id)", title)
+                except Exception: pass
+        else:
+            imdb, title = None, q
+            if re.fullmatch(r"tt\d{6,9}", q): imdb = q
+            else:
+                set_job(jid, msg="Looking up the title")
+                try:
+                    j = json.loads(get("https://v2.sg.media-imdb.com/suggestion/t/" + urllib.parse.quote(q.lower()) + ".json"))
+                    hit = next((d for d in j.get("d", []) if str(d.get("id", "")).startswith("tt")), None)
+                    if hit: imdb, title = hit["id"], "%s (%s)" % (hit.get("l"), hit.get("y"))
+                except Exception: pass
+            set_job(jid, msg="Finding English subtitles for " + title, progress=0.1)
+            if imdb:
+                sources.append("yts-subs")
+                try: check(yts_files(imdb), "yts-subs", title)
+                except Exception: pass
+            if not st["best"] or st["best"][0] == 0:
+                sources.append("OpenSubtitles")
+                try: check(os_files(sf.movie_url(re.sub(r"\s*\(\d{4}\)\s*$", "", title) if not imdb else None, imdb)), "OpenSubtitles", title)
+                except Exception: pass
+        tried_txt = "tried: " + ", ".join(sources)
+        best = st["best"]; tried = st["tried"]; withcc = st["withcc"]
+        if not best: raise ValueError("no English subtitles found for %s (%s)" % (title, tried_txt))
         out = os.path.join(os.path.dirname(p), os.path.splitext(os.path.basename(p))[0] + ".en.hi.srt")
         if best[0] > 0: open(out, "w", encoding="utf-8").write(best[1])
-        msg = ("Searched %d files for %s: %d have sound descriptions (cc). Saved the best, with %d sound notes. Pick it under Next to the video." % (tried, title, withcc, best[0])) if best[0] > 0 else ("Checked %d files for %s but none have sound descriptions (no hearing-impaired version on this site)." % (tried, title))
+        msg = ("Searched %d files for %s: %d have sound descriptions (cc). Saved the best, with %d sound notes. Pick it under Next to the video. (%s)" % (tried, title, withcc, best[0], tried_txt)) if best[0] > 0 else ("Checked %d files for %s but none have sound descriptions (no hearing-impaired version found) (%s)." % (tried, title, tried_txt))
         set_job(jid, state="done", progress=1, msg=msg, described=best[0])
     except Exception as e:
-        set_job(jid, state="error", progress=1, msg=str(e), error=str(e))
+        m = str(e)
+        if sources and "tried:" not in m: m += " (tried: %s)" % ", ".join(sources)
+        set_job(jid, state="error", progress=1, msg=m, error=m)
 
 
 def run_align(jid, p, txt):

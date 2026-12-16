@@ -48,6 +48,9 @@ def align(movie, name, out):
         return 0.0, 0.0, "ALIGN FAILED: %s - times NOT corrected" % e
 def title_query(movie):
     t = re.sub(r"[._]+", " ", os.path.splitext(movie)[0])
+    e = re.search(r"\bS(\d{1,2})E(\d{1,3})\b", t, re.I)
+    if e and e.start() > 0:      # a TV episode: "<series> SxxExx"
+        return "%s S%02dE%02d" % (t[:e.start()].strip(" ([-"), int(e.group(1)), int(e.group(2)))
     m = re.search(r"\b(19|20)\d\d\b", t)
     return (t[:m.start()] if m and m.start() > 0 else t).strip(" ([-")
 def main():
