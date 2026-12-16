@@ -306,10 +306,10 @@ def add_draft(root, slug, entry):
         proj = load(root, slug)
         drafts = list(proj.get('drafts') or [])
         same = [d for d in drafts if isinstance(d, dict) and d.get('name') == entry.get('name')]
-        if same and not all(d.get('deleted') for d in same):
-            return False
-        # a number can come round again after its draft was deleted: the new file replaces
-        # the old record, it does not inherit its deleted flag
+        if any(not d.get('deleted') and d.get('made_at') == entry.get('made_at') for d in same):
+            return False  # this very draft is already recorded
+        # a number comes round again (after a delete, by Ed or by the job): the new file
+        # replaces the old record, it does not inherit its flag, made_at or from_rev
         drafts = [d for d in drafts if d not in same]
         proj['drafts'] = drafts + [dict(entry)]
         _write(root, slug, proj)

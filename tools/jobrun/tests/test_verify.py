@@ -1567,6 +1567,20 @@ class OldDraftsTest(Base):
         self.assertIn("could not delete " + self.NAME % 0, self.project()["job"]["log"])
         self.assertFalse(self.project()["drafts"][0].get("deleted"))
 
+    def test_hand_deleted_newest_then_reused_number_is_deleted_later(self):
+        # Ed hand-deletes draft 1; the next job reuses number 1; a later job replaces it
+        self.write_project(drafts=[{"name": self.NAME % 1, "n": 1,
+                                    "made_at": "2020-01-01T00:00:00Z", "from_rev": 1}])
+        V.report_impl(self.projdir, self.req)  # the file on disk is the new draft 1
+        rec = self.project()["drafts"]
+        self.assertEqual(len(rec), 1)
+        self.assertEqual(rec[0]["made_at"], V._made(self.draft["draft"]))
+        self.assertFalse(rec[0].get("deleted"))
+        self.set_draft(2)
+        V.report_impl(self.projdir, self.req)
+        self.assertFalse(os.path.exists(self.paths(1)[0]))
+        self.assertTrue(self.project()["drafts"][0]["deleted"])
+
     def test_report_deletes_only_when_ready(self):
         old1 = self.make(0)
         self.write_project(drafts=[self.entry(0)])

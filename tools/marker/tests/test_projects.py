@@ -49,7 +49,15 @@ class T(unittest.TestCase):
         self.assertTrue(P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'new'}))
         d = P.load(self.root, slug)['drafts']
         self.assertEqual([(x['made_at'], x.get('deleted', False)) for x in d], [('new', False)])
-        self.assertFalse(P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'new2'}))
+        self.assertFalse(P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'new'}))
+
+    def test_reused_number_replaces_a_stale_live_record(self):
+        slug = P.new_project(self.root, 'A.mp4', {})['slug']
+        name = 'A - draft 2 (low-res).mp4'
+        P.add_draft(self.root, slug, {'name': name, 'n': 2, 'made_at': 'old', 'from_rev': 1})
+        self.assertTrue(P.add_draft(self.root, slug, {'name': name, 'n': 2, 'made_at': 'new', 'from_rev': 5}))
+        d = P.load(self.root, slug)['drafts']
+        self.assertEqual([(x['made_at'], x['from_rev']) for x in d], [('new', 5)])
 
     def test_title_from_file(self):
         self.assertEqual(P.title_from_file('Halloween (2007) [Bluray-1080p].mkv'), 'Halloween (2007)')
