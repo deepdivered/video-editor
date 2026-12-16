@@ -519,6 +519,27 @@ class UncoveredTest(unittest.TestCase):
         self.assertEqual(sd.uncovered_mutes(self.C_SPLIT, self.WORDS, self.TICKED, [[10.0, 20.0]]), [])
         self.assertEqual(sd.uncovered_mutes(self.C_SPLIT, self.WORDS, {"shit": "x"}, [[499.4, 505.2]]), [])
 
+    def test_word_at_cut_edge_mutes_kept_part(self):
+        cut = [{"mode": "C", "start": 452.5, "end": 499.4}]
+        w = [{"w": " fuck", "t0": 499.2, "t1": 499.7, "p": 0.8}]
+        got = sd.uncovered_mutes(cut, w, self.TICKED, [[499.0, 505.0]])
+        self.assertEqual([(m["start"], m["end"]) for m in got], [(499.4, 499.7)])
+        mid = [{"mode": "C", "start": 499.3, "end": 499.5}]   # two pieces
+        got = sd.uncovered_mutes(mid, w, self.TICKED, [[499.0, 505.0]])
+        self.assertEqual([(m["start"], m["end"]) for m in got], [(499.2, 499.3), (499.5, 499.7)])
+        tiny = [{"mode": "C", "start": 452.5, "end": 499.68}]  # 0.02 s left: skipped
+        self.assertEqual(sd.uncovered_mutes(tiny, w, self.TICKED, [[499.0, 505.0]]), [])
+
+    def test_film_word_dropped_when_fresh_word_overlaps(self):
+        film = [{"w": " fuck?", "t0": 499.9, "t1": 500.45, "p": 0.7}]
+        fresh = [{"w": " fuck?", "t0": 499.92, "t1": 500.5, "p": 0.64}]
+        merged = sd._merge_words(fresh, film)
+        self.assertEqual(merged, fresh)
+        self.assertEqual(len(sd.uncovered_mutes(self.C_SPLIT, merged, self.TICKED,
+                                                [[499.4, 505.2]])), 1)
+        self.assertEqual(sd._merge_words(fresh, [dict(film[0], t0=510.0, t1=510.4)]),
+                         fresh + [dict(film[0], t0=510.0, t1=510.4)])
+
     def test_already_muted_no_duplicate(self):
         marks = self.C_SPLIT + [{"mode": "M", "by": "ed", "start": 499.8, "end": 500.6}]
         self.assertEqual(sd.uncovered_mutes(marks, self.WORDS, self.TICKED, [[499.4, 505.2]]), [])

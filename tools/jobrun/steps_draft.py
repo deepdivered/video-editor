@@ -561,6 +561,7 @@ def _movie(req, proj):
 
 UNCOVERED_PAD = 0.5   # s each side of an uncovered span that Whisper listens to
 UNCOVERED_CONF = 0.9
+MIN_PIECE = 0.05      # s: a shorter kept piece of a word is not muted
 
 
 def _c_spans(marks):
@@ -596,13 +597,29 @@ def uncovered_mutes(marks, words, ticked, spans):
         a, b = h["t0"], h["t1"]
         if not any(a < y and b > x for x, y in spans):
             continue
-        if any(a < y and b > x for x, y in cuts + mutes):
-            continue
-        out.append({"mode": "M", "start": round(a, 3), "end": round(b, 3), "by": "claude",
-                    "reason": ss.SWEAR_REASON, "conf": UNCOVERED_CONF, "unsure": False,
-                    "note": h["word"]})
-        mutes.append((a, b))
+        pieces, at = [], a
+        for x, y in cuts:   # the word minus the cuts (a kept sliver at an edge still plays)
+            if y <= at or x >= b:
+                continue
+            if x > at:
+                pieces.append((at, x))
+            at = max(at, y)
+        if at < b:
+            pieces.append((at, b))
+        for pa, pb in pieces:
+            if pb - pa < MIN_PIECE or any(pa < y and pb > x for x, y in mutes):
+                continue
+            out.append({"mode": "M", "start": round(pa, 3), "end": round(pb, 3),
+                        "by": "claude", "reason": ss.SWEAR_REASON, "conf": UNCOVERED_CONF,
+                        "unsure": False, "note": h["word"]})
+            mutes.append((pa, pb))
     return out
+
+
+def _merge_words(fresh, film):
+    """fresh Whisper words plus film words that overlap no fresh word (fresh wins)."""
+    keep = [w for w in film if not any(w["t0"] < f["t1"] and w["t1"] > f["t0"] for f in fresh)]
+    return fresh + keep
 
 
 def _previous_c_marks(req, proj):
@@ -652,18 +669,18 @@ def notes_marks(projdir, req):
     wins = _merged([[max(0.0, a - UNCOVERED_PAD),
                      b + UNCOVERED_PAD if dur is None else min(dur, b + UNCOVERED_PAD)]
                     for a, b in spans])
-    words = _film_words(projdir, wins) + sw._whisper_words(
-        projdir, _movie(req, proj), wins, "uncovered-words")
+    words = _merge_words(sw._whisper_words(projdir, _movie(req, proj), wins, "uncovered-words"),
+                         _film_words(projdir, wins))
     ids, needs = [], []
 
     def fn(marks):
+        del ids[:], needs[:]   # fn may be called again
         new = uncovered_mutes(marks, words, ticked, wins)
         for n in new:
             n["id"] = projects._new_id()
             ids.append(n["id"])
             needs.append("Swear muted at %s (part no longer cut)" % mmss(n["start"]))
         return marks + new
-    del ids[:]
     projects.update_marks(root, slug, fn)
     ss.add_needs(root, slug, needs)
     return {"ok": True, "ids": ids, "needs": needs,
