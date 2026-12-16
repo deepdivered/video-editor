@@ -751,19 +751,43 @@ class CheckTest(Base):
         self.assertEqual(data["fixes"], [{"kind": "cut", "start": 59.5, "end": 62.0}])
         self.assertEqual(data["detector_only"], [])
 
-    def test_picture_kept_part_not_asked(self):
-        self.claude(hits_plan("no"))
+    def kept_hit(self, word, rescan=(50.0,)):
+        """A hit in a left range Ed removed (film 58-63, file 50 = film 60), Claude says word."""
+        self.claude(hits_plan(word))
         self.steps_to("check_joins")
-        before = self.claude_count()
+        self.before = self.claude_count()
         self.write_project(marks=self.live_marks, rev=7,
                            left_ranges=[{"start": 58.0, "end": 63.0}])
-        self.rescan = [50.0]
-        data = self.step("check_picture")
-        self.assertEqual(self.claude_count(), before)     # nothing to ask
-        self.assertEqual(data["fixes"], [])
-        self.assertEqual(data["failed"],
-                         ["Possible nudity left in at file 0:50 (film 1:00): you kept this part"])
-        self.assertEqual((data["asked"], data["detector_only"]), ([], []))
+        self.rescan = list(rescan)
+        return self.step("check_picture")
+
+    def test_kept_hits_sent_to_claude(self):
+        # Crystal Lake Clean 3: all 15 "you kept this part" lines were false alarms
+        data = self.kept_hit("no", rescan=(30.0, 50.0))
+        self.assertEqual(self.claude_count(), self.before + 1)   # one batch, both ranges
+        self.assertEqual(data["asked"], ["h01", "h02"])
+        frames = [c for c in self.calls if c[0] == "frames" and c[2] == "h02"][0]
+        self.assertEqual(frames[3], [49.5, 50.0, 50.5, 51.0])
+        self.assertEqual(cl.VALIDATORS["check_picture"](data, self.projdir), [])
+
+    def test_kept_hit_no_becomes_detector_only(self):
+        data = self.kept_hit("no")
+        self.assertEqual((data["failed"], data["fixes"]), ([], []))
+        self.assertEqual(data["detector_only"],
+                         ["Detector only at file 0:50 (film 1:00): Claude saw none"])
+
+    def kept_line_only(self, word):
+        data = self.kept_hit(word)
+        self.assertEqual(data["failed"], ["Possible nudity left in at file 0:50 (film 1:00): "
+                                          "you kept this part"])
+        self.assertEqual((data["fixes"], data["detector_only"]), ([], []))   # ruling P29
+        self.assertEqual(data["asked"], ["h01"])
+
+    def test_kept_hit_yes_is_line_not_fix(self):
+        self.kept_line_only("yes")
+
+    def test_kept_hit_unsure_is_line_not_fix(self):
+        self.kept_line_only("unsure")
 
     def test_picture_frames_capped_for_a_long_range(self):
         self.claude(hits_plan("yes"))

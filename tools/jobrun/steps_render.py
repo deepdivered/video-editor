@@ -59,7 +59,9 @@ check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_h
         "Nudity: possible nudity left in"); one inside a blur or pan too (ruling P21:
         Ed never sees nudity), and the report then says "Blur at m:ss missed; cut
         instead". A hit in a part Ed already decided (a Claude S/N flag he OK'd, or a
-        left range whose N mark he deleted) is a line only, never a fix (ruling P29).
+        left range whose N mark he deleted) is never a fix (ruling P29): Claude looks at
+        it too (in the same batches, after the others), "no" is a detector_only line and
+        "yes" or "unsure" the failed line "... : you kept this part".
         Every other hit range is shown to Claude first (prompts/hits.md, frames every 0.5 s
         over the range +-0.5 s, at most HIT_FRAMES): "yes" or "unsure" is the problem and fix
         above; "no" is no fix and a "Detector only at ...: Claude saw none" line in
@@ -115,6 +117,7 @@ HIT_EVERY = 0.5      # s between the frames Claude sees of a picture hit range
 HIT_W = 640          # px
 HIT_FRAMES = 12      # most frames of one hit range (a long range is spaced out evenly)
 HIT_BATCH = 6        # hit ranges per Claude call
+KEPT = "kept"        # check_picture: a hit range in a part Ed kept (line only, never a fix)
 DETECTOR_ONLY_NEEDS = 3   # detector-only lines listed in Needs; the rest are one summary line
 HITS = "hits"        # scratch folder for hit frames (deleted after the step)
 FIX_FILE = "fix-%d.json"
@@ -779,10 +782,9 @@ def _check_picture(projdir, req):
         return any(a <= f <= b for a, b in kept)
     times = sorted(times)
     lines, fixes = [], []
-    # Ed already decided these parts: a line, never a fix cut (ruling P29)
-    for rg in V.hit_ranges([t for t in times if ed_kept(t)], length):
-        lines.append((rg["start"], "Possible nudity left in at %s: you kept this part"
-                      % where(rg, cuts)))
+    # Ed already decided these parts: Claude looks too (Crystal Lake Clean 3: all such lines
+    # were false alarms), but they are never a fix cut (ruling P29)
+    kept_ts = [t for t in times if ed_kept(t)]
     times = [t for t in times if not ed_kept(t)]
     groups = (("Blur may miss", [t for t in times if inside(t, "B")]),
               ("Pan may miss", [t for t in times if not inside(t, "B") and inside(t, "P")]))
@@ -797,6 +799,7 @@ def _check_picture(projdir, req):
     # "unsure" are a problem and a fix (unsure = cut, Ed).
     todo = [(label, rg) for label, ts in groups for rg in V.hit_ranges(ts, length)]
     todo += [(None, rg) for rg in V.hit_ranges(left, length)]
+    todo += [(KEPT, rg) for rg in V.hit_ranges(kept_ts, length)]   # last: earlier ids stay
     folder = os.path.join(projdir, "scratch", HITS)
     items = []
     for k, (_, rg) in enumerate(todo, 1):
@@ -814,6 +817,9 @@ def _check_picture(projdir, req):
         if said.get("h%02d" % k) == "no":
             detector_only.append((rg["start"], "Detector only at %s: Claude saw none"
                                   % where(rg, cuts)))
+        elif label == KEPT:
+            lines.append((rg["start"], "Possible nudity left in at %s: you kept this part"
+                          % where(rg, cuts)))
         elif label:
             lines.append((rg["start"], "%s at %s" % (label, where(rg, cuts))))
             fix_cut(rg, missed=label.split()[0],
