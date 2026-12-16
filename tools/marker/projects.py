@@ -151,10 +151,11 @@ def update_marks(root, slug, fn):
         return _update(root, slug, {'marks': fn(marks)})['rev']
 
 
-def merge_claude_marks(root, slug, new_marks):
+def merge_claude_marks(root, slug, new_marks, ids=None):
     """Replace untouched open/missing claude marks with new_marks (forced by:"claude"); keep all else.
 
-    A new mark matching a replaced mark on (mode, start, end) keeps that mark's id. Bumps rev once."""
+    A new mark matching a replaced mark on (mode, start, end) keeps that mark's id. Bumps rev once.
+    If ids is a list, the id each new mark got is appended to it, in new_marks order."""
     def fn(marks):
         kept, old = [], {}
         for m in marks:
@@ -168,6 +169,9 @@ def merge_claude_marks(root, slug, new_marks):
             n = dict(n, by='claude')
             n['id'] = old.pop((n.get('mode'), n.get('start'), n.get('end')), None) or _new_id()
             out.append(n)
+        if ids is not None:
+            del ids[:]
+            ids.extend(n['id'] for n in out)
         return kept + out
     return update_marks(root, slug, fn)
 
@@ -216,6 +220,28 @@ def set_guide_items(root, slug, items):
         proj['guide_items'] = list(items)
         _write(root, slug, proj)
         return proj
+
+
+def set_guide_found(root, slug, found):
+    """Set guide_items[].found_mark_id from found {item text: mark id} under the project lock.
+
+    Text matches exactly or ignoring case and outer spaces. Never changes rev. Returns the count set."""
+    key = lambda s: s.strip().lower() if isinstance(s, str) else None
+    want = {key(k): v for k, v in found.items()}
+    n = 0
+    with _lock(root, slug):
+        proj = load(root, slug)
+        items = proj.get('guide_items') or []
+        for it in items:
+            if isinstance(it, dict):
+                mid = found.get(it.get('text')) or want.get(key(it.get('text')))
+                if mid:
+                    it['found_mark_id'] = mid
+                    n += 1
+        if n:
+            proj['guide_items'] = items
+            _write(root, slug, proj)
+    return n
 
 
 def set_words(root, slug, words):

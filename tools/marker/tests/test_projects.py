@@ -136,6 +136,23 @@ class JobState(unittest.TestCase):
         j = P.load(self.root, self.slug)
         self.assertEqual((j['guide_items'], j['rev']), (g, 1))
 
+    def test_merge_reports_ids_in_order(self):
+        P.save_marks(self.root, self.slug, [{'id': 'old1', 'by': 'claude', 'mode': 'C', 'start': 1, 'end': 2}], 0)
+        ids = ['stale']
+        P.merge_claude_marks(self.root, self.slug, [{'mode': 'M', 'start': 5, 'end': 6},
+                                                    {'mode': 'C', 'start': 1, 'end': 2}], ids)
+        self.assertEqual(ids[1], 'old1')
+        self.assertEqual(ids, [m['id'] for m in self.marks()])
+
+    def test_set_guide_found_keeps_rev_and_matches_text(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        P.set_guide_items(self.root, self.slug, [{'text': 'Nudity, 40 min', 'found_mark_id': None},
+                                                 {'text': 'sex scene', 'found_mark_id': None}])
+        self.assertEqual(P.set_guide_found(self.root, self.slug, {' nudity, 40 MIN ': 'm1', 'other': 'm2'}), 1)
+        j = P.load(self.root, self.slug)
+        self.assertEqual([g['found_mark_id'] for g in j['guide_items']], ['m1', None])
+        self.assertEqual(j['rev'], 1)
+
     def test_set_words_keeps_rev(self):
         P.save_marks(self.root, self.slug, [], 0)
         w = [{'word': 'fuck', 'cat': 'profanity', 't': 1.0, 'end': 1.3, 'muted': True}]
