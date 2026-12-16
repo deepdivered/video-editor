@@ -29,6 +29,18 @@ class T(unittest.TestCase):
         self.assertEqual(P.slugify('***'), 'project')
         self.assertLessEqual(len(P.slugify('a' * 200)), 60)
 
+    def test_mark_drafts_deleted_no_rev_bump(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        slug = p['slug']
+        P.add_draft(self.root, slug, {'name': 'A - draft 1 (low-res).mp4', 'n': 1})
+        P.add_draft(self.root, slug, {'name': 'A - draft 2 (low-res).mp4', 'n': 2})
+        rev = P.load(self.root, slug)['rev']
+        got = P.mark_drafts_deleted(self.root, slug, ['A - draft 1 (low-res).mp4', 'nope.mp4'])
+        drafts = P.load(self.root, slug)['drafts']
+        self.assertEqual([(d['n'], d.get('deleted', False)) for d in drafts], [(1, True), (2, False)])
+        self.assertEqual(P.load(self.root, slug)['rev'], rev)
+        self.assertEqual(got['rev'], rev)
+
     def test_title_from_file(self):
         self.assertEqual(P.title_from_file('Halloween (2007) [Bluray-1080p].mkv'), 'Halloween (2007)')
         self.assertEqual(P.title_from_file("Rob Zombie's Halloween - (The 1978 Cut).m4v"), "Rob Zombie's Halloween -")

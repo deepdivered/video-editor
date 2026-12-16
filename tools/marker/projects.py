@@ -312,6 +312,19 @@ def add_draft(root, slug, entry):
         return True
 
 
+def mark_drafts_deleted(root, slug, names):
+    """Set deleted: true on the drafts[] entries with these names, under the project lock.
+
+    The entries stay in drafts[]. Never changes rev. Returns the project."""
+    names = set(names)
+    with _lock(root, slug):
+        proj = load(root, slug)
+        proj['drafts'] = [dict(d, deleted=True) if isinstance(d, dict) and d.get('name') in names else d
+                          for d in proj.get('drafts') or []]
+        _write(root, slug, proj)
+        return proj
+
+
 def add_left_ranges(root, slug, ranges):
     """Remember ranges the job marked as possible nudity left in (left_ranges), so a range
     Ed deleted is not marked again. Under the project lock; never changes rev."""
