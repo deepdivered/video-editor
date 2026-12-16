@@ -3,13 +3,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import serve
 
 
-def post(port, path, body):
+def post(port, path, body, ctype='application/json', raw=False):
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
     req = urllib.request.Request('http://127.0.0.1:%d%s' % (port, path), data=data, method='POST',
-                                 headers={'Content-Type': 'application/json'})
+                                 headers={'Content-Type': ctype})
     try:
         with urllib.request.urlopen(req) as r:
-            return r.status
+            return (r.status, json.load(r)) if raw else r.status
     except urllib.error.HTTPError as e:
         return e.code
 
@@ -60,6 +60,39 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(post(self.xp, '/g1/answer', b'x' * 65537), 413)
         self.assertEqual(post(self.xp, '/g1/answer', b'not json'), 400)
         self.assertEqual(self.files(), [])
+
+    def test_concurrent_posts_one_wins(self):
+        codes = []
+        def go(n):
+            codes.append(post(self.xp, '/g1/answer', {'who': n, 'pad': 'x' * 5000}))
+        ts = [threading.Thread(target=go, args=(n,)) for n in (1, 2)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(codes, [200, 200])
+        fs = self.files()
+        late = [f for f in fs if f.startswith('answer-late-')]
+        self.assertEqual(len(late), 1)
+        self.assertEqual(len(fs), 2)
+        a = json.load(open(os.path.join(self.root, 'g1', 'answer.json')))
+        b = json.load(open(os.path.join(self.root, 'g1', late[0])))
+        self.assertEqual({a['who'], b['who']}, {1, 2})
+
+    def test_bad_content_length_400(self):
+        import socket
+        s = socket.create_connection(('127.0.0.1', self.xp))
+        s.sendall(b'POST /g1/answer HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: abc\r\n\r\n')
+        self.assertIn(b' 400 ', s.recv(200)); s.close()
+        self.assertEqual(self.files(), [])
+
+    def test_timeout_set(self):
+        self.assertEqual(self.local.RequestHandlerClass.timeout, 30)
+
+    def test_non_json_content_type_415(self):
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}, ctype='text/plain'), 415)
+        self.assertEqual(self.files(), [])
+
+    def test_late_reply_flag(self):
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}, raw=True), (200, {'ok': True}))
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 2}, raw=True), (200, {'ok': True, 'late': True}))
 
     def test_get_works_on_both(self):
         open(os.path.join(self.root, 'g1', 'index.html'), 'w').write('hi')

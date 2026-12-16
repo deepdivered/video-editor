@@ -23,12 +23,13 @@ function load(render = false) {
   const el = (id) => els[id] ||= { id, style: {}, textContent: '', innerHTML: '', value: '', checked: false,
     clientWidth: 1000, clientHeight: 500, set src(v) { this._src = v; } };
   const document = { getElementById: el };
-  const posts = [];
-  const fetch = async (u, o) => { posts.push({ u, body: JSON.parse(o.body) }); return { ok: true, status: 200 }; };
+  const posts = []; let resp = { ok: true };
+  const fetch = async (u, o) => { posts.push({ u, body: JSON.parse(o.body) }); return { ok: true, status: 200, json: async () => resp }; };
   const cur = { prompt: () => null };
   const api = new Function('document', 'fetch', 'prompt', src +
     ';return {setAll,pick,go,send,i:()=>k,addDot:(x,y,t)=>addDot(x,y,t),editDot,setNote:(v)=>setNote(v),P:()=>P};')(
     document, fetch, (m, d) => cur.prompt(m, d));
+  api.setResp = (v) => { resp = v; };
   api.setPrompt = (f) => { cur.prompt = f; };
   return { api, els, posts, el };
 }
@@ -88,4 +89,16 @@ test('render sends render true', async () => {
   await api.send(true);
   assert.equal(posts[0].body.render, true);
   assert.equal(posts[0].u, 'answer');
+});
+
+test('late answer shows already-answered text', async () => {
+  const { api, els } = load();
+  api.setResp({ ok: true, late: true });
+  api.setAll('keep');
+  await api.send();
+  assert.match(els.st.textContent, /Already answered: this one was saved but not used\./);
+});
+
+test('fetch sends json content type', () => {
+  assert.match(html(false), /'Content-Type':'application\/json'/);
 });

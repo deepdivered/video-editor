@@ -6,7 +6,7 @@ Two listeners over the same folder:
 POST saves <root>/<gallery>/answer.json if none exists yet, else answer-late-<stamp>.json.
 Usage: serve.py <root>
 """
-import http.server, json, os, sys, time
+import http.server, json, os, sys, tempfile, time
 
 MAX_BODY = 65536
 
@@ -15,6 +15,8 @@ def _handler(root, allow_post):
     root_real = os.path.realpath(root)
 
     class H(http.server.SimpleHTTPRequestHandler):
+        timeout = 30
+
         def __init__(self, *a, **k):
             super().__init__(*a, directory=root, **k)
 
@@ -27,7 +29,12 @@ def _handler(root, allow_post):
             gal = os.path.join(root, parts[0])
             if not os.path.isdir(gal) or os.path.realpath(gal) != os.path.join(root_real, parts[0]):
                 return self.send_error(404)
-            n = int(self.headers.get('Content-Length') or 0)
+            if (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() != 'application/json':
+                return self.send_error(415)
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                return self.send_error(400)
             if n <= 0 or n > MAX_BODY:
                 return self.send_error(413)
             try:
@@ -37,18 +44,21 @@ def _handler(root, allow_post):
             if not isinstance(data, dict):
                 return self.send_error(400)
             data['received'] = time.strftime('%Y-%m-%d %H:%M:%S')
-            tmp = os.path.join(gal, '.answer.tmp')
-            with open(tmp, 'w') as f:
+            fd, tmp = tempfile.mkstemp(dir=gal, prefix='.answer-')
+            with os.fdopen(fd, 'w') as f:
                 json.dump(data, f, indent=1)
+                f.flush(); os.fsync(f.fileno())
+            late = False
             try:
                 os.link(tmp, os.path.join(gal, 'answer.json'))   # fails if one exists: first answer wins
             except FileExistsError:
-                stamp = time.strftime('%Y%m%dT%H%M%S') + '%03d' % (int(time.time() * 1000) % 1000)
+                late = True
+                stamp = time.strftime('%Y%m%dT%H%M%S') + os.path.basename(tmp)[len('.answer-'):]
                 os.replace(tmp, os.path.join(gal, 'answer-late-%s.json' % stamp))
             else:
                 os.remove(tmp)
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
-            self.wfile.write(b'{"ok":true}')
+            self.wfile.write(b'{"ok":true,"late":true}' if late else b'{"ok":true}')
 
     return H
 

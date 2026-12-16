@@ -1,10 +1,15 @@
 [Unit]
 Description=lanshow: gallery show folder (LAN GET on 8798, local POST on 8796)
+Wants=network-online.target
 After=network-online.target
 
 [Service]
+User=claude-code
+Nice=19
+ExecStartPre=/bin/mkdir -p /portainer/Files/AppData/Config/hal9000-ops/tmp/show
 ExecStart=/usr/bin/python3 /home/claude-code/video-editor/tools/lanshow/serve.py /portainer/Files/AppData/Config/hal9000-ops/tmp/show
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

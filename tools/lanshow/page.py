@@ -49,7 +49,8 @@ document.onkeydown=e=>{if(e.target&&e.target.tagName=='TEXTAREA')return;if(e.key
 async function send(render){const a={question:Q,render:!!render,frames:F.map((f,j)=>({t:f.t,choice:C[j]||null,note:N[j]||'',dots:P[j]||[]}))};
  if(!render&&a.frames.every(f=>!f.choice&&!f.note&&!f.dots.length)){st.textContent='Nothing ticked yet: tick Keep/Skip or Keep all / Cut all first.';return}
  try{const r=await fetch('answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a)});
- st.textContent=r.ok?'Sent. Thanks!':'Could not send ('+r.status+')'}catch(e){st.textContent='Could not send: '+e}}
+ let j={};try{j=await r.json()}catch(e){}
+ st.textContent=!r.ok?'Could not send ('+r.status+')':j.late?'Already answered: this one was saved but not used.':'Sent. Thanks!'}catch(e){st.textContent='Could not send: '+e}}
 draw();
 </script></body></html>"""
 
