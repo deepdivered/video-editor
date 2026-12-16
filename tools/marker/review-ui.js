@@ -549,7 +549,7 @@ var RVUI = (function () {
   function openJob() {
     var b = jobPanel(), sp = $id('setp');
     close(); if (sp) sp.hidden = true;
-    J.drawnStep = 0; J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false; J.lucky = false; J.auto = false;
+    J.drawnStep = 0; J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false; J.mode = 'normal';
     b.hidden = false;
     document.body.classList.add('rvj-on');
     drawJob();
@@ -681,9 +681,16 @@ var RVUI = (function () {
       ms.appendChild(fl);
       if (J.missing && P.music.folder !== J.missing) ms.appendChild(el('div', 'rvj-warn', 'Your saved folder "' + J.missing + '" is gone, so this uses "' + P.music.folder + '". Pick one and Save as default to keep it.'));
     }
-    var hs = sec(body, 'Hands-off');
-    hs.appendChild(tick("I'm feeling lucky", J.lucky, function (on) { J.lucky = on; if (!on) J.auto = false; drawJob(); }).label);
-    if (J.lucky) hs.appendChild(tick('Auto render', J.auto, function (on) { J.auto = on; }).label);
+    var hs = sec(body, 'Mode');
+    var mr = el('div', 'rvj-row');
+    window.RV.MODES.forEach(function (m) {
+      var lb = el('label', 'rvj-mode'), rb = document.createElement('input');
+      rb.type = 'radio'; rb.name = 'rvj-mode'; rb.value = m[0]; rb.checked = J.mode === m[0];
+      rb.onchange = function () { J.mode = m[0]; drawJob(); };
+      lb.appendChild(rb); lb.appendChild(el('div', null, m[1]));   // the words under the button
+      mr.appendChild(lb);
+    });
+    hs.appendChild(mr);
     var bb = el('div', 'rvj-row');
     var rs = el('button', null, "Reset to Ed's rule");
     rs.onclick = function () { J.prof = JSON.parse(JSON.stringify(J.data.defaults)); fixFolder(); drawJob(); };
@@ -705,7 +712,7 @@ var RVUI = (function () {
     var sc = Object.keys(P.scenes).map(function (k) { return P.scenes[k].label + ': ' + P.scenes[k].value; });
     return [['Movie', J.movie], ['Mute', on.length ? on.join(', ') : 'nothing'], ['Scenes', sc.join(' · ')],
       ['Music', P.music.change_music ? 'change, folder ' + P.music.folder + (P.music.no_repeats ? ', no repeats' : '') : 'keep'],
-      ['Hands-off', !J.lucky ? 'no' : J.auto ? 'Claude reviews and renders' : 'Claude reviews, then hands off to you']];
+      window.RV.modeRow(J.mode)];
   }
   function drawGo(body) {
     var s = sec(body, 'Ready to start');
@@ -719,7 +726,7 @@ var RVUI = (function () {
   function go() {
     if (J.busy) return;
     J.busy = true; drawJob(); jobErr('Starting…');
-    postJSON('/api/job', window.RV.jobBody(J.movie, J.prof, J.lucky, J.auto)).then(function (r) {
+    postJSON('/api/job', window.RV.jobBody(J.movie, J.prof, J.mode)).then(function (r) {
       J.busy = false;
       if (!r.ok) { drawJob(); jobErr(errText(r)); say(errText(r)); return; }
       closeJob();

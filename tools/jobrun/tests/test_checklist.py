@@ -168,3 +168,24 @@ class ChecklistTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModeOfTest(unittest.TestCase):
+    def test_explicit_mode_wins(self):
+        for m in ("normal", "quick", "lucky"):
+            self.assertEqual(cl.mode_of({"mode": m, "lucky": False}), m)
+
+    def test_old_fields_map_to_mode(self):
+        self.assertEqual(cl.mode_of({"lucky": True, "auto_render": True}), "lucky")
+        self.assertEqual(cl.mode_of({"lucky": True, "auto_render": False}), "quick")
+        self.assertEqual(cl.mode_of({"lucky": True}), "quick")
+        self.assertEqual(cl.mode_of({}), "normal")
+        self.assertEqual(cl.mode_of({"lucky": False, "auto_render": True}), "normal")
+
+    def test_old_lucky_request_has_no_lucky_field(self):
+        self.assertEqual(cl.mode_of({"kind": "lucky", "auto_render": True}), "lucky")
+        self.assertEqual(cl.mode_of({"kind": "lucky", "auto_render": False}), "quick")
+
+    def test_bad_mode_falls_back_to_old_fields(self):
+        self.assertEqual(cl.mode_of({"mode": "turbo"}), "normal")
+        self.assertEqual(cl.mode_of({"mode": 3, "lucky": True, "auto_render": True}), "lucky")

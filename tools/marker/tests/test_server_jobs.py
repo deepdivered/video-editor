@@ -85,28 +85,52 @@ class Jobs(unittest.TestCase):
     def _job_flags(self, extra):
         body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
         body.update(extra)
+        before = set(self.queue())
         s, _, b = self.post('/api/job', body)
         self.assertEqual(s, 200, b)
-        return self.rj(os.path.join(self.PROJ, 'queue', self.queue()[-1]))
+        new = [n for n in self.queue() if n not in before]
+        self.assertEqual(len(new), 1)
+        return self.rj(os.path.join(self.PROJ, 'queue', new[0]))
 
-    def test_job_carries_lucky_flags(self):
-        j = self._job_flags({'lucky': True, 'auto_render': True})
-        self.assertIs(j['lucky'], True); self.assertIs(j['auto_render'], True)
+    def test_job_mode_values(self):
+        for m in ('normal', 'quick', 'lucky'):
+            j = self._job_flags({'mode': m})
+            self.assertEqual(j['mode'], m)
+        before = len(self.queue())
+        for bad in ('turbo', '', 'Lucky', 1, True, None, ['lucky']):
+            body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults, 'mode': bad}
+            self.assertEqual(self.post('/api/job', body)[0], 400, bad)
+        self.assertEqual(len(self.queue()), before)
 
-    def test_job_auto_render_ignored_without_lucky(self):
-        j = self._job_flags({'lucky': False, 'auto_render': True})
-        self.assertIs(j['lucky'], False); self.assertIs(j['auto_render'], False)
+    def test_job_mode_default_normal(self):
+        self.assertEqual(self._job_flags({})['mode'], 'normal')
 
-    def test_job_lucky_flags_default_false(self):
-        j = self._job_flags({})
-        self.assertIs(j['lucky'], False); self.assertIs(j['auto_render'], False)
+    def test_old_fields_map_to_mode(self):
+        self.assertEqual(self._job_flags({'lucky': True, 'auto_render': True})['mode'], 'lucky')
+        self.assertEqual(self._job_flags({'lucky': True})['mode'], 'quick')
+        self.assertEqual(self._job_flags({'lucky': False, 'auto_render': True})['mode'], 'normal')
+        self.assertEqual(self._job_flags({'lucky': False})['mode'], 'normal')
 
-    def test_job_lucky_must_be_bool(self):
+    def test_job_old_flags_must_be_bool(self):
         for extra in ({'lucky': 'yes'}, {'lucky': True, 'auto_render': 1}):
             body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
             body.update(extra)
             self.assertEqual(self.post('/api/job', body)[0], 400)
         self.assertEqual(self.queue(), [])
+
+    def test_job_keeps_old_lucky_fields_for_old_runner(self):
+        j = self._job_flags({'mode': 'lucky'})
+        self.assertIs(j['lucky'], True); self.assertIs(j['auto_render'], True)
+        j = self._job_flags({'mode': 'quick'})
+        self.assertIs(j['lucky'], True); self.assertIs(j['auto_render'], False)
+        j = self._job_flags({'mode': 'normal'})
+        self.assertIs(j['lucky'], False); self.assertIs(j['auto_render'], False)
+
+    def test_queue_request_allows_gallery_and_apply(self):
+        slug = self.projects.new_project(self.PROJ, 'Movie One [1080p].mkv', self.defaults)['slug']
+        for k in ('gallery', 'apply'):
+            self.assertTrue(self.projects.queue_request(self.PROJ, k, slug, {}))
+        with self.assertRaises(ValueError): self.projects.queue_request(self.PROJ, 'bogus', slug, {})
 
     def test_queue_dir_created_when_missing(self):
         import shutil; shutil.rmtree(os.path.join(self.PROJ, 'queue'))

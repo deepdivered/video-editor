@@ -447,14 +447,20 @@ var RV = (function () {
   function modeTag(mode) {
     return Object.prototype.hasOwnProperty.call(TAG, mode) ? {cls: mode, label: TAG[mode]} : {cls: 'B', label: 'BLUR'};
   }
-  // Body for POST /api/job. auto_render only counts while lucky is on (the server ignores it otherwise too).
-  function jobBody(movie, prof, lucky, autoRender) {
-    return {movie: movie, filters: prof, lucky: !!lucky, auto_render: !!lucky && !!autoRender};
+  var MODES = [['normal', 'Normal'], ['quick', 'Quick check'], ['lucky', "I'm feeling lucky"]];
+  function modeLabel(mode) {
+    for (var i = 0; i < MODES.length; i++) if (MODES[i][0] === mode) return MODES[i][1];
+    return MODES[0][1];
+  }
+  function modeRow(mode) { return ['Mode', modeLabel(mode)]; }
+  // Body for POST /api/job. A missing or unknown mode is Normal.
+  function jobBody(movie, prof, mode) {
+    return {movie: movie, filters: prof, mode: MODES.some(function (m) { return m[0] === mode; }) ? mode : 'normal'};
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, edgeStep:edgeStep, edgeClamp:edgeClamp, edgeSeek:edgeSeek, pullDir:pullDir, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, edgeStep:edgeStep, edgeClamp:edgeClamp, edgeSeek:edgeSeek, pullDir:pullDir, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody, MODES:MODES, modeLabel:modeLabel, modeRow:modeRow};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

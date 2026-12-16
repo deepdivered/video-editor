@@ -619,16 +619,30 @@ test('canApprove only when the job is ready or rendered; rendered is not busy', 
   assert.equal(RV.jobBusy({state: 'render queued'}), true);
 });
 
-test('jobBody drops auto_render without lucky', () => {
-  const prof = {a: 1};
-  assert.deepEqual(RV.jobBody('m.mkv', prof, false, true), {movie: 'm.mkv', filters: prof, lucky: false, auto_render: false});
-  assert.deepEqual(RV.jobBody('m.mkv', prof), {movie: 'm.mkv', filters: prof, lucky: false, auto_render: false});
+test('MODES are normal, quick, lucky with their labels', () => {
+  assert.deepEqual(RV.MODES, [['normal', 'Normal'], ['quick', 'Quick check'], ['lucky', "I'm feeling lucky"]]);
 });
 
-test('jobBody passes both', () => {
+test('jobBody carries the mode', () => {
   const prof = {a: 1};
-  assert.deepEqual(RV.jobBody('m.mkv', prof, true, true), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: true});
-  assert.deepEqual(RV.jobBody('m.mkv', prof, true, false), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: false});
+  for (const m of ['normal', 'quick', 'lucky']) assert.deepEqual(RV.jobBody('m.mkv', prof, m), {movie: 'm.mkv', filters: prof, mode: m});
+});
+
+test('jobBody defaults to normal for a missing or unknown mode', () => {
+  const prof = {a: 1};
+  assert.deepEqual(RV.jobBody('m.mkv', prof), {movie: 'm.mkv', filters: prof, mode: 'normal'});
+  assert.deepEqual(RV.jobBody('m.mkv', prof, 'turbo'), {movie: 'm.mkv', filters: prof, mode: 'normal'});
+});
+
+test('summary row reads "Mode: Quick check"', () => {
+  assert.deepEqual(RV.modeRow('quick'), ['Mode', 'Quick check']);
+  assert.deepEqual(RV.modeRow(undefined), ['Mode', 'Normal']);
+});
+
+test('modeLabel names each mode', () => {
+  assert.equal(RV.modeLabel('quick'), 'Quick check');
+  assert.equal(RV.modeLabel('lucky'), "I'm feeling lucky");
+  assert.equal(RV.modeLabel('nope'), 'Normal');
 });
 
 test('edgeStep moves one frame on the grid', () => {

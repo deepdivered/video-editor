@@ -18,6 +18,21 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 
+MODES = ("normal", "quick", "lucky")
+
+
+def mode_of(req):
+    """The job's mode: "normal", "quick" or "lucky". A request with no valid mode maps from the
+    old fields: lucky + auto_render -> lucky, lucky alone -> quick, neither -> normal. A lucky
+    request has no `lucky` field of its own; being a lucky job counts as lucky."""
+    m = req.get("mode")
+    if isinstance(m, str) and m in MODES:
+        return m
+    if req.get("lucky") is True or req.get("kind") == "lucky":
+        return "lucky" if req.get("auto_render") is True else "quick"
+    return "normal"
+
+
 class Invalid(Exception):
     """Output failed validation. `.errors` is a list of messages."""
 

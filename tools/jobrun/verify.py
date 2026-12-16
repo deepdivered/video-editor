@@ -1137,13 +1137,14 @@ def report_impl(projdir, req):
     counts = mark_counts(projects.load(root, slug).get("marks") or [])
     mutes = _output(projdir, kind, "verify_mutes")
     summary = report_summary(counts, mutes, needs)
-    if kind == "clean" and req.get("lucky"):
-        # hand off: Claude reviews next; the lucky job's report sets ready
+    if kind == "clean":
+        # hand off, in every mode: Claude reviews next; the lucky job's report sets ready
+        mode = cl.mode_of(req)
         qd = os.path.join(root, "queue")
         if not [n for n in projects._requests_for(qd, slug) if n.endswith("-lucky.json")]:
             projects.queue_request(root, "lucky", slug, {  # once, even if report reruns
                 "movie": req.get("movie"), "filters": req.get("filters"),
-                "auto_render": bool(req.get("auto_render"))})
+                "mode": mode, "auto_render": mode == "lucky"})
         projects.job_update(root, slug, state="queued", step="report",
                             log=[summary, "lucky: Claude reviews next"])
     else:

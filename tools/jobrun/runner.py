@@ -535,8 +535,12 @@ def run_once(root, impl=None, **opts):
             result = "failed"
         _move(path, "done" if result == "done" else "failed")
         _say("[%s] %s" % (slug, result))
-        if result == "done" and kind == "lucky" and body.get("auto_render") is True:
-            _auto_render(root, slug)
+        if result == "done" and kind == "lucky":
+            mode = cl.mode_of(body)
+            if mode == "lucky":
+                _auto_render(root, slug)
+            elif mode == "quick":
+                projects.queue_request(root, "gallery", slug, {"scope": "edges", "render_button": True})
         return result
     finally:
         release_lock(qd)

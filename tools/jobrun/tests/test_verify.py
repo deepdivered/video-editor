@@ -312,7 +312,7 @@ class BriefTests(Base):
         self.assertEqual(data["needs"][:2], [nd1, nd2])
         self.assertEqual(data["needs"][2:], ["blur at 1:40: draw the blur", "Swear still heard at 0:10",
                                               "subs: pick a subtitle"])
-        self.assertEqual(self.project()["job"]["state"], "ready")
+        self.assertEqual(self.project()["job"]["state"], "queued")
 
     def test_report_lists_needs(self):
         self.write_project(marks=[M("a", 10.0, 10.5), B("b1", 100.0, 105.0),
@@ -339,11 +339,11 @@ class BriefTests(Base):
                                          "Swear still heard at 0:10"])
         proj = self.project()
         self.assertEqual(sorted(proj["job"]["needs"]), sorted(data["needs"]))
-        self.assertEqual(proj["job"]["state"], "ready")
+        self.assertEqual(proj["job"]["state"], "queued")
         self.assertEqual(proj["rev"], rev)
         self.assertEqual(data["counts"], {"B": 1, "C": 1, "M": 1})
-        self.assertIn("4 needs", proj["job"]["log"][-1])
-        self.assertIn("M 1", proj["job"]["log"][-1])
+        self.assertIn("4 needs", proj["job"]["log"][-2])
+        self.assertIn("M 1", proj["job"]["log"][-2])
         d = proj["drafts"]
         self.assertEqual(len(d), 1)
         self.assertEqual((d[0]["name"], d[0]["n"], d[0]["path"], d[0]["file"], d[0]["from_rev"]),
@@ -1415,7 +1415,7 @@ class ReportTest(Base):
         data = V.report_impl(self.projdir, self.req)
         self.record("report", data)
         self.assertEqual(len(self.project()["drafts"]), 1)
-        self.assertEqual(self.project()["job"]["state"], "ready")
+        self.assertEqual(self.project()["job"]["state"], "queued")
 
     def test_next_draft_is_appended(self):
         self.write_project(drafts=[{"name": "Film (2001) - draft 0 (low-res).mp4", "n": 0}])
@@ -1671,7 +1671,7 @@ class LuckyChainTest(Base):
         self._record_checks()
         self.write_project(job={"state": "running", "step": "", "log": [],
                                 "needs": ["blur at 1:40: draw the blur", nd]})
-        self.req.update({"lucky": True, "auto_render": True, "filters": {"a": 1}})
+        self.req.update({"mode": "lucky", "filters": {"a": 1}})
         data = V.report_impl(self.projdir, self.req)
         files = [f for f in self.queued() if f.endswith("-lucky.json")]
         self.assertEqual(len(files), 1)
@@ -1688,19 +1688,33 @@ class LuckyChainTest(Base):
         V.report_impl(self.projdir, self.req)
         self.assertEqual(len([f for f in self.queued() if f.endswith("-lucky.json")]), 1)
 
-    def test_clean_report_lucky_without_auto_render(self):
-        self._record_checks()
-        self.req["lucky"] = True
-        V.report_impl(self.projdir, self.req)
-        f = [x for x in self.queued() if x.endswith("-lucky.json")][0]
-        with open(os.path.join(self.root, "queue", f)) as fh:
-            self.assertIs(json.load(fh)["auto_render"], False)
+    def test_clean_report_always_chains_lucky_with_mode(self):
+        for mode in ("normal", "quick", "lucky"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self._record_checks()
+                self.req["mode"] = mode
+                V.report_impl(self.projdir, self.req)
+                files = [x for x in self.queued() if x.endswith("-lucky.json")]
+                self.assertEqual(len(files), 1)
+                with open(os.path.join(self.root, "queue", files[0])) as fh:
+                    body = json.load(fh)
+                self.assertEqual(body["mode"], mode)
+                self.assertIs(body["auto_render"], mode == "lucky")
+                job = self.project()["job"]
+                self.assertEqual((job["state"], job["step"]), ("queued", "report"))
 
-    def test_clean_report_not_lucky_unchanged(self):
-        self._record_checks()
-        V.report_impl(self.projdir, self.req)
-        self.assertEqual([f for f in self.queued() if f.endswith("-lucky.json")], [])
-        self.assertEqual(self.project()["job"]["state"], "ready")
+    def test_clean_report_old_fields_map_to_mode(self):
+        for fields, mode in (({"lucky": True, "auto_render": True}, "lucky"),
+                             ({"lucky": True}, "quick"), ({}, "normal")):
+            with self.subTest(fields=fields):
+                self.setUp()
+                self._record_checks()
+                self.req.update(fields)
+                V.report_impl(self.projdir, self.req)
+                f = [x for x in self.queued() if x.endswith("-lucky.json")][0]
+                with open(os.path.join(self.root, "queue", f)) as fh:
+                    self.assertEqual(json.load(fh)["mode"], mode)
 
     def test_notes_report_ignores_lucky_flag(self):
         self.kind = "notes"

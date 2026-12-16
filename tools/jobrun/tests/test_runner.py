@@ -474,7 +474,8 @@ class AutoRenderTest(Base):
 
     def run_lucky(self, auto_render, **kw):
         projects.queue_request(self.root, "lucky", self.slug,
-                               {"movie": "m.mkv", "auto_render": auto_render})
+                               {"movie": "m.mkv", "mode": "lucky" if auto_render else "normal",
+                                "auto_render": auto_render})
         return runner.run_once(self.root, self.lucky_impl(**kw), **self.opts())
 
     def renders(self):
@@ -516,6 +517,34 @@ class AutoRenderTest(Base):
         self.assertEqual(self.renders(), [])
         self.assertEqual(self.job()["state"], "ready")
 
+    def galleries(self):
+        return [f for f in os.listdir(self.qd) if f.endswith("-gallery.json")]
+
+    def test_runner_after_lucky_by_mode(self):
+        self.assertEqual(self.run_lucky(True), "done")
+        self.assertEqual((len(self.renders()), self.galleries()), (1, []))
+
+    def test_runner_after_lucky_quick_queues_gallery(self):
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        self.assertEqual(self.renders(), [])
+        g = self.galleries()
+        self.assertEqual(len(g), 1)
+        with open(os.path.join(self.qd, g[0])) as f:
+            body = json.load(f)
+        self.assertEqual((body["kind"], body["scope"], body["render_button"]),
+                         ("gallery", "edges", True))
+
+    def test_runner_after_lucky_normal_does_nothing(self):
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "normal"})
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        self.assertEqual((self.renders(), self.galleries()), ([], []))
+
+    def test_runner_after_old_lucky_request_maps(self):
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "auto_render": False})
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        self.assertEqual((self.renders(), len(self.galleries())), ([], 1))   # old lucky alone = quick
+
     def test_runner_auto_render_only_for_lucky_kind(self):
         projects.queue_request(self.root, "notes", self.slug, {"auto_render": True})
         impl = ok_impl([], NOTES_IDS)
@@ -523,7 +552,7 @@ class AutoRenderTest(Base):
         self.assertEqual(self.renders(), [])
 
     def test_runner_failed_lucky_job_no_render(self):
-        projects.queue_request(self.root, "lucky", self.slug, {"auto_render": True})
+        projects.queue_request(self.root, "lucky", self.slug, {"mode": "lucky", "auto_render": True})
         impl = self.lucky_impl()
         impl["blur"] = lambda projdir, req: (_ for _ in ()).throw(RuntimeError("boom"))
         self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")

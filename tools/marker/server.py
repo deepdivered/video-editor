@@ -265,11 +265,17 @@ def _job_post(self,path,q):
             m=D.get('movie')
             if not isinstance(m,str) or m not in movies(): return bad('unknown movie')
             prof=_profile_ok(D.get('filters'))
-            lucky=D.get('lucky',False); auto=D.get('auto_render',False)
-            if type(lucky) is not bool or type(auto) is not bool: return bad('lucky and auto_render must be true or false')
+            if 'mode' in D:
+                mode=D['mode']
+                if type(mode) is not str or mode not in ('normal','quick','lucky'): return bad('mode must be normal, quick or lucky')
+            else:  # old clients: lucky + auto_render -> lucky, lucky alone -> quick, neither -> normal
+                lucky=D.get('lucky',False); auto=D.get('auto_render',False)
+                if type(lucky) is not bool or type(auto) is not bool: return bad('lucky and auto_render must be true or false')
+                mode='lucky' if lucky and auto else 'quick' if lucky else 'normal'
+            lucky=mode!='normal'; auto=mode=='lucky'  # old fields kept so an old runner still behaves
             projects.save_profile(PROJ,prof)
             slug=projects.new_project(PROJ,m,prof)['slug']
-            try: projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof,'lucky':lucky,'auto_render':lucky and auto})
+            try: projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof,'mode':mode,'lucky':lucky,'auto_render':auto})
             except Exception:
                 shutil.rmtree(PROJ+'/'+slug,ignore_errors=True)
                 return self.send(500,b'{"error":"could not queue job"}')
