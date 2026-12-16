@@ -365,6 +365,11 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                             % (step.n, total, step.id, text))
         return "needs you"
 
+    # job.request names this request before anything can raise, so Retry takes back
+    # exactly the request that failed (final review I1, ruling P30 M4)
+    rid = req.get("request_id")
+    if rid:
+        projects.job_update(root, slug, request=rid + ".json")
     if finish_pending(projdir, steps):
         log("finished a rerun reset that was cut short")
     started = False
@@ -375,10 +380,7 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
         if started:
             projects.job_update(root, slug, state="running", step=step.id)
         else:  # clear old needs only when there is work to do
-            # job.request names this request, so Retry takes back exactly it (final review I1)
-            rid = req.get("request_id")
-            projects.job_update(root, slug, state="running", step=step.id, needs=[],
-                                request=rid + ".json" if rid else None)
+            projects.job_update(root, slug, state="running", step=step.id, needs=[])
             started = True
         fn = impl.get(step.id)
         if fn is None:

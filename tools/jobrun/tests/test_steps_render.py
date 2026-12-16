@@ -22,6 +22,8 @@ from jobrun import steps_render as R  # noqa: E402
 import projects  # noqa: E402
 import render_final  # noqa: E402
 
+REAL_FILE_INFO = R.file_info
+
 STEP = {s.id: s for s in cl.RENDER_STEPS}
 MOVIE = "Film (2001).mkv"
 TITLE = "Film (2001)"
@@ -655,6 +657,81 @@ class FinalWaveTest(Base):
         self.steps_to("check_joins")
         self.rescan = [50.0]                              # file 50 = film 60
         return self.step("check_picture")
+
+    def test_left_range_turned_into_a_blur_is_not_kept(self):
+        # Ed changed Claude's N mark into a blur: the range is not "deleted", P21 cuts the miss
+        data = self.keep_case([{"id": "n1", "mode": "B", "start": 58.0, "end": 63.0, "by": "claude",
+                                "pts": [{"t": 58.0, "id": 0, "x": .5, "y": .5, "w": .2, "h": .2,
+                                         "a": 0}]}],
+                              left_ranges=[{"start": 58.0, "end": 63.0}])
+        self.assertEqual(len(data["fixes"]), 1)
+        self.assertNotIn("you kept this part", " ".join(data["failed"]))
+
+    def test_ok_swear_span_does_not_keep_the_picture(self):
+        data = self.keep_case([{"id": "s1", "mode": "S", "start": 58.0, "end": 63.0,
+                                "by": "claude", "status": "ok"}])
+        self.assertEqual(len(data["fixes"]), 1)
+
+    def test_deleted_left_range_hit_is_a_line_only(self):
+        data = self.keep_case([], left_ranges=[{"start": 58.0, "end": 63.0}])
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["failed"],
+                         ["Possible nudity left in at file 0:50 (film 1:00): you kept this part"])
+
+    def mkv_probe(self, j, rc=0):
+        return mock.patch.object(R.subprocess, "run", return_value=mock.Mock(
+            returncode=rc, stdout=json.dumps(j), stderr="no such file"))
+
+    def test_file_info_reads_mkv_duration_tags(self):
+        mkv = {"streams": [
+            {"codec_type": "video", "codec_name": "h264", "start_time": "0.000",
+             "tags": {"DURATION": "01:39:59.500000000"}},
+            {"codec_type": "audio", "codec_name": "ac3", "start_time": "0.000",
+             "tags": {"duration": "01:40:00.000000000"}}],
+            "format": {"duration": "6000.000"}}
+        with self.mkv_probe(mkv):
+            got = REAL_FILE_INFO("/videos/in/x.mkv")
+        self.assertEqual((got["vdur"], got["adur"], got["dur"]), (5999.5, 6000.0, 6000.0))
+        # no tag at all: the format duration (the longest stream's)
+        del mkv["streams"][1]["tags"]
+        with self.mkv_probe(mkv):
+            self.assertEqual(REAL_FILE_INFO("/videos/in/x.mkv")["adur"], 6000.0)
+
+    def test_mkv_source_with_longer_sound_passes(self):
+        mkv = {"streams": [
+            {"codec_type": "video", "codec_name": "h264", "start_time": "0.000",
+             "tags": {"DURATION": "00:10:00.000000000"}},
+            {"codec_type": "audio", "codec_name": "aac", "start_time": "0.000",
+             "tags": {"DURATION": "00:10:00.500000000"}}], "format": {"duration": "600.5"}}
+        with self.mkv_probe(mkv):
+            self.infos["/videos/in/" + MOVIE] = REAL_FILE_INFO("/videos/in/" + MOVIE)
+        self.steps_to("render")
+        self.info = {"video": "h264", "audio": "aac", "vdur": 590.0, "adur": 590.5, "dur": 590.5}
+        self.assertEqual(self.step("check_file")["failed"], [])
+
+    def test_failed_source_probe_counts_as_no_gap(self):
+        self.steps_to("render")
+        real = self.fake_info
+
+        def info(path):
+            if path.startswith("/videos/in/"):
+                raise cl.Invalid(["ffprobe /videos/in/x: gone"])
+            return real(path)
+        with mock.patch.object(R, "file_info", info):
+            data = self.step("check_file")
+        self.assertEqual(data["failed"], [])
+        self.assertEqual(data["notes"], ["source sync gap not measured"])
+        for s in ("check_mutes", "check_joins", "check_picture", "render_report"):
+            self.step(s)
+        job = self.project()["job"]
+        self.assertEqual(job["state"], "rendered")
+        self.assertIn("source sync gap not measured", job["needs"])
+
+    def test_request_is_recorded_before_anything_can_fail(self):
+        with mock.patch.object(runner, "finish_pending", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.run_job()
+        self.assertEqual(self.project()["job"]["request"], "req1.json")
 
     def test_hit_in_a_part_ed_kept_is_a_line_only(self):
         data = self.keep_case([{"id": "k1", "mode": "N", "start": 58.0, "end": 63.0,

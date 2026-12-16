@@ -33,7 +33,10 @@ render  (heavy) The plan is steps_draft.build_plan's from the snapshot (same mut
 check_file  (heavy) ffprobe of the output: h264 picture, aac sound, length = expected
         +-0.5 s, and the sound-end minus picture-end gap (per stream: start_time +
         duration) within 0.1 s of the source's own gap, probed the same way ("sound out
-        of sync by X s"). Reported only, never fixed.
+        of sync by X s"). Reported only, never fixed. MKV streams carry no per-stream
+        duration: tags.DURATION (any case) is used, then format.duration. A source
+        that cannot be probed counts as gap 0 and adds the line "source sync gap not
+        measured" (data.notes, ending up in job.needs); it never stops the job.
 check_mutes  (heavy) Each M mark of the snapshot mapped through approval.out_time (one
         wholly inside a cut is skipped, one partly inside is checked on its kept part);
         verify.py's mute check on the output: loudness (RMS above -50 dBFS fails,
@@ -47,7 +50,8 @@ check_joins  (batch, heavy) One join per cut end (approval.joins; a cut ending w
         frames are deleted when the step ends, however it ends. Whisper re-hears +-2 s
         around each join for ticked words (reported only). "leaked picture" and
         "flash of cut shot" are fixes: the cut is extended by 0.5 s past the join
-        (the frames looked at are after the join, so the leak is there, ruling P22),
+        (one frame is just before the join for comparison; a leak or flash shows in the
+        frames after it, so the cut is extended there, ruling P22),
         reason "<the cut's category>: check the edges" (Nudity when it has none).
 check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_hits,
         vit_scores, same thresholds). Hits merge within 5 s (verify.hit_ranges). A hit
@@ -110,6 +114,7 @@ CHECKS = (("file", "check_file"), ("mutes", "check_mutes"), ("joins", "check_joi
 NO_SOUND = "File check: no sound, mutes not checked"
 REV_LINE = ("Marks changed after you approved (rev %s → %s); "
             "this file is the approved version")
+SOURCE_GAP_LINE = "source sync gap not measured"
 MUSIC_OFF = "Not checked: music level (Music tools off)"
 MUSIC_ON = "Not checked: music level (no music check in renders yet)"
 NAME_RX = re.compile(r"^.+ - Clean(?: \d+)?\.mp4$")
@@ -219,16 +224,18 @@ def cut_category(marks, a, b):
 
 
 def kept_spans(marks, left_ranges):
-    """Film spans Ed already decided to keep: Claude's S/N flags he OK'd (status ok, the
-    approval list's KEEP) and the job's left ranges whose N mark he deleted (left_ranges
-    with no N mark over them in the snapshot)."""
-    out = [sd._span(m) for m in marks if m.get("mode") in ("S", "N") and m.get("by") == "claude"
+    """Film spans where Ed already decided to keep the picture: Claude's N flags he OK'd
+    (status ok, the approval list's KEEP; an OK'd S swear span keeps the words, not the
+    picture) and the job's left ranges he removed (no mark of any mode over them in the
+    snapshot: an N he turned into a blur or pan is changed in place, not removed, ruling
+    P30)."""
+    out = [sd._span(m) for m in marks if m.get("mode") == "N" and m.get("by") == "claude"
            and m.get("status") == "ok" and sd._span(m)]
-    ns = [sd._span(m) for m in marks if m.get("mode") == "N" and sd._span(m)]
+    spans = [sd._span(m) for m in marks if sd._span(m)]
     for r in left_ranges or []:
         if not (isinstance(r, dict) and _num(r.get("start")) and _num(r.get("end"))):
             continue
-        if not any(a <= r["end"] and b >= r["start"] for a, b in ns):
+        if not any(a <= r["end"] and b >= r["start"] for a, b in spans):
             out.append((r["start"], r["end"]))
     return out
 
@@ -285,11 +292,38 @@ def run_render(projdir, plan_file):
                    on_kill=lambda: sd._pkill("render_final.py", plan_file))
 
 
+def _tag_duration(stream):
+    """Seconds from a stream's tags.DURATION ('HH:MM:SS.nnnnnnnnn', the key in any case,
+    as MKV writes it), or None."""
+    tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
+    text = next((v for k, v in tags.items() if str(k).lower() == "duration"), None)
+    if not isinstance(text, str):
+        return None
+    try:
+        h, m, s = text.strip().split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+    except ValueError:
+        return None
+
+
+def _stream_duration(stream, fmt_dur):
+    """A stream's duration: its own, else tags.DURATION, else the format duration (which
+    is the longest stream's)."""
+    if not stream:
+        return None
+    d = sd._float(stream.get("duration"), None)
+    if d is None:
+        d = _tag_duration(stream)
+    return fmt_dur if d is None else d
+
+
 def file_info(path):
     """{video, audio (codec names or None), vstart, astart, vdur, adur, dur} of a container
-    path (ffprobe; per-stream start_time and duration, format duration)."""
+    path (ffprobe; per-stream start_time and duration, falling back to tags.DURATION and
+    then format duration for MKV, which has no per-stream duration)."""
     r = subprocess.run(["docker", "exec", ss.EDITOR, "ffprobe", "-v", "error", "-show_entries",
-                        "stream=codec_type,codec_name,start_time,duration:format=duration",
+                        "stream=codec_type,codec_name,start_time,duration:stream_tags"
+                        ":format=duration",
                         "-of", "json",
                         path], capture_output=True, text=True, timeout=PROBE_TIMEOUT)
     if r.returncode != 0:
@@ -298,11 +332,11 @@ def file_info(path):
     streams = j.get("streams") or []
     v = next((s for s in streams if s.get("codec_type") == "video"), {})
     a = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    dur = sd._float((j.get("format") or {}).get("duration"), None)
     return {"video": v.get("codec_name"), "audio": a.get("codec_name"),
             "vstart": sd._float(v.get("start_time"), None),
             "astart": sd._float(a.get("start_time"), None),
-            "vdur": sd._float(v.get("duration"), None), "adur": sd._float(a.get("duration"), None),
-            "dur": sd._float((j.get("format") or {}).get("duration"), None)}
+            "vdur": _stream_duration(v, dur), "adur": _stream_duration(a, dur), "dur": dur}
 
 
 def loudness(projdir, path, ranges):
@@ -511,12 +545,18 @@ def _render(projdir, req, ctx):
 def check_file_impl(projdir, req):
     r, ctx = _rendered(projdir, req)
     info = file_info(r["file"])
-    source = file_info(ctx["chk"]["movie"])   # its own sound/picture end gap is kept
+    notes = []
+    try:
+        source = file_info(ctx["chk"]["movie"])   # its own sound/picture end gap is kept
+    except Exception:  # noqa: BLE001 - never stops the job: gap 0 (ruling P30)
+        source = None
+    if source is None or (source.get("audio") and end_gap(source) is None):
+        notes.append(SOURCE_GAP_LINE)
     expected = approval.expected_length(ctx["dur"], ctx["cuts"])
     failed = file_problems(info, expected, source)
     length = next((x for x in (info.get("dur"), info.get("vdur")) if _num(x)), expected)
     return {"ok": True, "file": r["name"], "length": length, "expected": expected,
-            "info": info, "source": source, "failed": failed, "fixes": [],
+            "info": info, "source": source, "failed": failed, "fixes": [], "notes": notes,
             "summary": "%s, %s: %s" % (r["name"], clock(length),
                                        "; ".join(failed) or "file checks passed")}
 
@@ -734,6 +774,7 @@ def render_report_impl(projdir, req):
     if first_line:
         needs.append(first_line)
     needs += missed
+    needs += [x for x in outs["file"].get("notes") or [] if isinstance(x, str)]
     needs.append(MUSIC_ON if proj.get("music_tools") else MUSIC_OFF)
     if proj.get("rev") != approved:
         needs.append(REV_LINE % (approved, proj.get("rev")))
