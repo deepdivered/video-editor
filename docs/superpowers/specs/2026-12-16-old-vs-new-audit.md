@@ -86,6 +86,11 @@ Date: 2026-12-16. Read-only audit (nothing changed, nothing run).
    - sex scene: cut, unless something plot-important happens during it. Then pan, and mute only the sex sounds, keeping the other sounds.
 9. **Swear-heavy lines** (3 or more swears, or swears are half the words or more): NEVER cut. Mute the voice for the whole sentence, keeping music and effects.
 10. **Crude sex talk:** NO. Mute only the swears Ed selected.
-11. **No parents guide:** YES. Claude does a quick look through the whole film, on top of the detectors.
+11. **Story read** (changed the same day): runs on EVERY film, in this order:
+    1. **Hearing-impaired subtitles exist:** Claude reads the whole file (the sound notes plus the story) and lists the likely nudity and sex spots. Only those spots get frame checks.
+    2. **Only normal subtitles exist:** Claude reads them and works out, from the story, where a nude or sex scene is likely.
+    3. **No subtitles at all:** Claude does the quick whole-film frame look (one frame every 10-15 s).
+
+    The detectors still run in every case.
 12. **Alerts:** YES. Email or text when a job is done or needs Ed, using the old mail settings with the password moved into the secrets folder.
 13. **5.1 sound:** keep the original channel layout in final renders (5.1 stays 5.1). Drafts may stay stereo.
