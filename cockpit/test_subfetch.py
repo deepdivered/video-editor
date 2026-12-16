@@ -56,12 +56,28 @@ class SubfetchTest(unittest.TestCase):
         j = {"d": [{"id": "tt15219326", "l": "Crystal Lake", "y": 2023, "q": "feature"},
                    {"id": "tt23148340", "l": "Crystal Lake", "y": 2026, "q": "TV series"}]}
         self.assertEqual(sf.pick_series(j, "Crystal Lake"), ("tt23148340", "Crystal Lake", 2026))
-        self.assertIsNone(sf.pick_series({"d": [j["d"][0]]}))
-        self.assertIsNone(sf.pick_series({}))
+        self.assertIsNone(sf.pick_series({"d": [j["d"][0]]}, "Crystal Lake"))
+        self.assertIsNone(sf.pick_series({}, "x"))
 
     def test_episode_imdb_url(self):
         self.assertEqual(sf.episode_imdb_url("tt23148340", 1, 6),
                          "https://www.opensubtitles.org/en/search/sublanguageid-eng/imdbid-23148340/season-1/episode-6/rss_2_00")
+
+    def test_titles_are_html_unescaped(self):
+        xml = ("<rss><item><title>&quot;Crystal Lake&quot; Kill Them, Mommy</title>"
+               "<link>https://x/en/subtitles/11/a</link></item>"
+               "<item><title>&quot;Ed&#039;s Show&quot; Pilot</title>"
+               "<link>https://x/en/subtitles/12/b</link></item></rss>")
+        items = sf.rss_items(xml)
+        self.assertEqual(items[0][1], '"Crystal Lake" Kill Them, Mommy')
+        self.assertEqual(sf.only_series(items, "Crystal Lake"), [items[0]])
+        self.assertEqual(sf.only_series(items, "Ed's Show"), [items[1]])
+
+    def test_pick_series_without_exact_title_gives_none(self):
+        j = {"d": [{"id": "tt1", "l": "Other Show", "y": 2020, "q": "TV series"}]}
+        self.assertIsNone(sf.pick_series(j, "Crystal Lake"))
+        j = {"d": [{"id": "tt2", "l": "Crystal  Lake", "y": 2026, "q": "TV mini-series"}]}
+        self.assertEqual(sf.pick_series(j, "crystal lake")[0], "tt2")
 
 
 if __name__ == "__main__":

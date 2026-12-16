@@ -518,10 +518,12 @@ def subs_impl(projdir, req):
     notes, needs = [], []
     b = best_srt(movie)
     tried = None
+    fetched = False
     if not (b and b[1] >= MIN_SOUND_NOTES):
         try:
             jid = _post("/api/sub_fetch", {"file": movie, "query": title_query(movie)})["id"]
             j = _wait_job(jid, SUB_FETCH_POLLS)
+            fetched = True
             tried = _tried(j.get("msg")) or tried
             notes.append("sub fetch: %s %s" % (j.get("state"), j.get("msg") or ""))
         except Exception as e:
@@ -538,7 +540,7 @@ def subs_impl(projdir, req):
     else:
         notes.append("no .srt next to the movie")
     if not hi:
-        needs.append(no_subs_need(tried))
+        needs.append(no_subs_need(tried if fetched else "none, caption fetch did not run"))
     add_needs(req["root"], req["slug"], needs)
     return {"ok": True, "srt": srt, "hi": hi, "shift": shift, "drift": drift,
             "notes": "; ".join(n.strip() for n in notes), "needs": needs}
@@ -1037,7 +1039,19 @@ IMPLS = {"guides": guides_impl, "subs": subs_impl, "scan": scan_impl, "scan2": s
          "candidates": candidates_impl, "review": review_impl, "notes": notes_impl}
 VALIDATORS = {"guides": validate_guides, "subs": validate_subs, "scan": validate_scan,
               "scan2": validate_scan2, "candidates": validate_candidates}
-RESUME_VALIDATORS = {"guides": lambda data, projdir: validate_guides(data, projdir, legacy=True)}
+OLD_SUBS_NEED = "subtitles need clicks: sound scan skipped"   # before the NOT DONE wording
+
+
+def _legacy_subs(data, projdir):
+    """A recorded subs output with the old needs line (checked on resume)."""
+    if isinstance(data, dict) and isinstance(data.get("needs"), list):
+        needs = [OLD_SUBS_NEED if n == OLD_SUBS_NEED else n for n in data["needs"]]
+        if data.get("srt") is None and OLD_SUBS_NEED in needs:
+            data = dict(data, needs=[no_subs_need() if n == OLD_SUBS_NEED else n for n in needs])
+    return validate_subs(data, projdir)
+
+
+RESUME_VALIDATORS = {"subs": _legacy_subs, "guides": lambda data, projdir: validate_guides(data, projdir, legacy=True)}
 
 
 def register(register_impl):

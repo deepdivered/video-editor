@@ -343,7 +343,23 @@ class SubsTest(Base):
         self.jobs = [{"state": "error", "msg": "no captions (tried: yts-subs, OpenSubtitles TV)"}]
         data = self.run_step("subs")
         self.assertEqual(data["needs"], [ss.no_subs_need("yts-subs, OpenSubtitles TV")])
-        self.assertEqual(ss.validate_subs(data, self.projdir) if hasattr(ss, "validate_subs") else [], [])
+        self.assertEqual(ss.validate_subs(data, self.projdir), [])
+        self.assertTrue(ss.validate_subs(dict(data, needs=["unrelated"]), self.projdir))
+
+    def test_subs_null_when_fetch_did_not_run_says_so(self):
+        def boom(path, body):
+            raise OSError("down")
+        with mock.patch.object(ss, "_post", boom):
+            data = self.run_step("subs")
+        self.assertEqual(data["needs"], [ss.no_subs_need("none, caption fetch did not run")])
+        self.assertIn("(tried: none, caption fetch did not run)", data["needs"][0])
+        self.assertNotIn("yts-subs", data["needs"][0])
+
+    def test_old_recorded_subs_output_still_validates_on_resume(self):
+        old = {"ok": True, "srt": None, "hi": False, "shift": 0.0, "drift": 0.0, "notes": "",
+               "needs": ["subtitles need clicks: sound scan skipped"]}
+        self.assertTrue(ss.validate_subs(old, self.projdir))
+        self.assertEqual(ss.RESUME_VALIDATORS["subs"](old, self.projdir), [])
 
     def test_subs_found_are_aligned_and_cached(self):
         srt = "1\n00:00:01,000 --> 00:00:02,000\n[moans] [gasps] [panting] (sighs) [music]\n"

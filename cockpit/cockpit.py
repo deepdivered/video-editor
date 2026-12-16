@@ -155,7 +155,7 @@ def run_subfetch(jid, p, query):
             series, se, epn = ep
             title = "%s S%02dE%02d" % (series, se, epn)
             set_job(jid, msg="Looking up the series", progress=0.05)
-            sid, sname = None, series
+            sid, sname = None, series      # no exact IMDb title match: the file's own name, no id
             try:
                 j = json.loads(get("https://v2.sg.media-imdb.com/suggestion/%s/%s.json" % (re.sub(r"[^a-z0-9]", "x", series.lower()[:1]) or "x", urllib.parse.quote(series.lower()))))
                 ps = sf.pick_series(j, series)
