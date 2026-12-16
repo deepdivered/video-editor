@@ -33,7 +33,8 @@ class TimeMapTest(unittest.TestCase):
     def test_out_time_before_inside_after(self):
         cuts = [[10, 20], [30, 35]]
         self.assertEqual(A.out_time(5, cuts), 5)
-        self.assertEqual(A.out_time(10, cuts), 10)
+        self.assertIsNone(A.out_time(10, cuts))  # [a, b): a is in the cut
+        self.assertEqual(A.out_time(20, cuts), 10)  # b is kept
         self.assertIsNone(A.out_time(15, cuts))
         self.assertEqual(A.out_time(20, cuts), 10)
         self.assertEqual(A.out_time(25, cuts), 15)

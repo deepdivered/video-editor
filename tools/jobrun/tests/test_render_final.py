@@ -55,8 +55,19 @@ TB = 1.0 / 90000
 def ev(expr, t):
     """Evaluate an ffmpeg expression for a frame at source time t (PTS in a 1/90000 base)."""
     ns = {"gte": lambda x, y: float(x >= y), "lt": lambda x, y: float(x < y),
-          "T": t, "PTS": t / TB, "TB": TB}
+          "T": t, "t": t, "PTS": t / TB, "TB": TB}
     return eval(expr, {"__builtins__": {}}, ns)
+
+
+def kept(exprs, t):
+    return all(ev(e, t) for e in exprs)
+
+
+def mapped(exprs, t):
+    """Output time after the chained setpts expressions (first in the list runs first)."""
+    for e in exprs:
+        t = ev(e, t) * TB
+    return t
 
 
 class KeepExprTest(unittest.TestCase):
@@ -83,7 +94,7 @@ class KeepExprTest(unittest.TestCase):
         kept = out = 0
         for fi in range(int(dur * fps)):
             t = fi / fps
-            keep = ev(rf.keep_expr(cuts).replace("t,", "T,"), t)
+            keep = ev(rf.keep_expr(cuts), t)
             want = approval.out_time(t, cuts)
             inside = any(a <= t < b for a, b in cuts)
             self.assertEqual(bool(keep), not inside, t)
@@ -122,19 +133,20 @@ class PlainCommandTest(unittest.TestCase):
         self.assertTrue(rf.needs_frames(plan(pans={"3": [0, 0, 0.5, 0.5]})))
 
     def test_select_command(self):
-        cmd = rf.plain_cmd(plan(cuts=[[10, 12]], af="volume=enable='between(t,1,2)':volume=0"),
+        cmd = rf.plain_cmd(plan(cuts=[[10, 12]], fps="25",
+                                af="volume=enable='between(t,1,2)':volume=0"),
                            "/o/.render-req1.tmp.mp4")
         j = " ".join(cmd)
         self.assertEqual(cmd[cmd.index("-vf") + 1],
-                         "select='not(gte(t,10)*lt(t,12))',setpts='PTS-(gte(T,12)*2)/TB'")
+                         "select='not(gte(t,9.98)*lt(t,11.98))',setpts='PTS-(gte(T,11.98)*2)/TB'")
         self.assertEqual(cmd[cmd.index("-af") + 1],
                          "volume=enable='between(t,1,2)':volume=0,"
                          "aselect='not(gte(t,10)*lt(t,12))',asetpts='PTS-(gte(T,12)*2)/TB',"
-                         "aresample=async=1:first_pts=0")
+                         "aresample=async=1:min_hard_comp=0.01:first_pts=0")
         for a, b in (("-c:v", "libx264"), ("-preset", "medium"), ("-crf", "18"),
                      ("-profile:v", "high"), ("-level", "4.1"), ("-pix_fmt", "yuv420p"),
                      ("-c:a", "aac"), ("-b:a", "192k"), ("-ac", "2"), ("-ar", "48000"),
-                     ("-movflags", "+faststart"), ("-f", "mp4"), ("-r", "24000/1001"),
+                     ("-movflags", "+faststart"), ("-f", "mp4"), ("-r", "25"),
                      ("-map_chapters", "-1"), ("-colorspace", "bt709"),
                      ("-color_primaries", "bt709"), ("-color_trc", "bt709")):
             self.assertEqual(cmd[cmd.index(a) + 1], b, a)
@@ -154,13 +166,13 @@ class PlainCommandTest(unittest.TestCase):
         self.assertNotIn("-af", rf.plain_cmd(plan(), "/o/t.mp4"))
 
     def test_cut_only_audio_filter(self):
-        cmd = rf.plain_cmd(plan(cuts=[[1, 2]]), "/o/t.mp4")
+        cmd = rf.plain_cmd(plan(cuts=[[1, 2]], fps="25"), "/o/t.mp4")
         self.assertEqual(cmd[cmd.index("-af") + 1],
                          "aselect='not(gte(t,1)*lt(t,2))',asetpts='PTS-(gte(T,2)*1)/TB',"
-                         "aresample=async=1:first_pts=0")
+                         "aresample=async=1:min_hard_comp=0.01:first_pts=0")
 
     def test_late_video_start_is_not_reset(self):
-        cmd = rf.plain_cmd(plan(cuts=[[10, 12]], t0=0.5), "/o/t.mp4")
+        cmd = rf.plain_cmd(plan(cuts=[[10, 12]], t0=0.5, fps="25"), "/o/t.mp4")
         self.assertNotIn("STARTPTS", " ".join(cmd))
 
     def test_matrix_default_and_tags(self):
@@ -169,6 +181,10 @@ class PlainCommandTest(unittest.TestCase):
         self.assertEqual(sd[sd.index("-color_primaries") + 1], "smpte170m")
         hd = rf.plain_cmd(plan(matrix="bt601"), "/o/t.mp4")
         self.assertEqual(hd[hd.index("-colorspace") + 1], "smpte170m")
+        for w, h, want in ((1280, 536, "bt709"), (1920, 800, "bt709"), (720, 576, "bt601"),
+                           (1024, 576, "bt601"), (720, 480, "bt601"), (854, 577, "bt709")):
+            self.assertEqual(rf.matrix_of({"width": w, "height": h}), want, (w, h))
+        self.assertEqual(rf.matrix_of({"width": 1280, "height": 536, "matrix": "bt601"}), "bt601")
 
 
 class ProgressTest(unittest.TestCase):
@@ -184,12 +200,80 @@ class ProgressTest(unittest.TestCase):
             rf.render_plain(plan(cuts=[[1, 2]]), "/o/t.mp4")
         self.assertEqual(out.getvalue().strip().splitlines(), ["frame 5001 (208 s)"])
 
+    def test_plain_killed_on_interrupt(self):
+        def lines():
+            yield "frame=1\n"
+            raise SystemExit(143)
+        proc = mock.Mock(stdout=lines())
+        with mock.patch.object(rf.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(SystemExit):
+                rf.render_plain(plan(), "/o/t.mp4")
+        proc.kill.assert_called_once()
+        proc.wait.assert_called()
+
     def test_plain_failure_raises(self):
         proc = mock.Mock(stdout=iter([]))
         proc.wait.return_value = 1
         with mock.patch.object(rf.subprocess, "Popen", return_value=proc):
             with self.assertRaises(RuntimeError):
                 rf.render_plain(plan(), "/o/t.mp4")
+
+
+class SnapAndChunkTest(unittest.TestCase):
+    RATE = 24000 / 1001.0
+
+    def random_cuts(self, n, seed=7):
+        import random
+        rnd = random.Random(seed)
+        cuts, t = [], 2.0
+        for _ in range(n):
+            a = round(t + rnd.uniform(1, 9), 3)
+            b = round(a + rnd.uniform(0.05, 4), 3)
+            cuts.append([a, b])
+            t = b
+        return cuts
+
+    def test_snap_cuts_to_the_frame_grid(self):
+        rate, t0 = self.RATE, 0.0417
+        got = rf.snap_cuts([[1.0004, 2.5], [2.5, 3.0], [5.0, 5.0001]], t0, rate)
+        self.assertEqual(len(got), 1)  # touching cuts merge, a zero-length one is dropped
+        for t in got[0]:
+            self.assertAlmostEqual((t - t0) * rate, round((t - t0) * rate), delta=1e-9)
+        self.assertAlmostEqual(got[0][0], t0 + round((1.0004 - t0) * rate) / rate, delta=1e-12)
+        self.assertEqual(rf.snap_cuts(rf.snap_cuts([[1.0004, 2.5]], t0, rate), t0, rate),
+                         rf.snap_cuts([[1.0004, 2.5]], t0, rate))
+
+    def test_sixty_random_ms_cuts_frame_loop_matches_the_mapping(self):
+        rate, t0 = self.RATE, 0.0417
+        p = plan(fps="24000/1001", cuts=self.random_cuts(60), t0=t0)
+        cuts = rf.plan_cuts(p)
+        pad = 0.5 / rate
+        keep, pts = rf.keep_exprs(cuts, pad), rf.pts_exprs(cuts, pad)
+        off = rf.video_offset(t0, rate, cuts)
+        j = 0
+        for fi in range(int(cuts[-1][1] * rate) + 200):
+            t = t0 + fi / rate
+            loop_keeps = not rf.in_cut(t, cuts)
+            self.assertEqual(bool(kept(keep, t)), loop_keeps, fi)
+            if loop_keeps:
+                self.assertAlmostEqual(mapped(pts, t), off + j / rate, delta=1e-6, msg=str(fi))
+                j += 1
+
+    def test_chunked_expressions_equal_one_big_one(self):
+        cuts = [[10.0 * i + 1.0, 10.0 * i + 1.0 + 0.04 * (i % 7 + 1)] for i in range(120)]
+        cuts = [[round(a, 9), round(b, 9)] for a, b in cuts]
+        keep, pts = rf.keep_exprs(cuts), rf.pts_exprs(cuts)
+        self.assertEqual((len(keep), len(pts)), (3, 3))
+        self.assertTrue(all(e.count("lt(t,") <= 40 for e in keep))
+        big_keep, big_pts = rf.keep_expr(cuts), rf.pts_expr(cuts)
+        for fi in range(0, 1300 * 25, 37):
+            t = fi / 25.0
+            self.assertEqual(bool(kept(keep, t)), bool(ev(big_keep, t)), t)
+            if ev(big_keep, t):
+                self.assertAlmostEqual(mapped(pts, t), ev(big_pts, t) * TB, delta=1e-6)
+        cmd = rf.plain_cmd(plan(cuts=cuts, fps="25"), "/o/t.mp4")
+        self.assertEqual(cmd[cmd.index("-vf") + 1].count("select="), 3)
+        self.assertEqual(cmd[cmd.index("-vf") + 1].count("setpts="), 3)
 
 
 class FullSizeTest(unittest.TestCase):
@@ -203,14 +287,14 @@ class FullSizeTest(unittest.TestCase):
 
 class FrameLoopTest(unittest.TestCase):
     def test_frame_commands(self):
-        dec, enc = rf.loop_cmds(plan(blurs={"1": []}, cuts=[[1, 2]], af="anull", t0=0.0),
-                                "/o/t.mp4")
+        dec, enc = rf.loop_cmds(plan(blurs={"1": []}, cuts=[[1, 2]], af="anull", t0=0.0,
+                                     fps="25"), "/o/t.mp4")
         j = " ".join(dec)
-        self.assertIn("scale=1920:1080:in_color_matrix=bt709:out_color_matrix=bt709,fps=24000/1001", j)
+        self.assertIn("scale=1920:1080:in_color_matrix=bt709:out_color_matrix=bt709,fps=25", j)
         self.assertIn("rawvideo", j)
         self.assertEqual(enc[enc.index("-af") + 1],
                          "anull,aselect='not(gte(t,1)*lt(t,2))',asetpts='PTS-(gte(T,2)*1)/TB',"
-                         "aresample=async=1:first_pts=0")
+                         "aresample=async=1:min_hard_comp=0.01:first_pts=0")
         self.assertIn("scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
                       enc[enc.index("-vf") + 1])
         self.assertEqual(enc[enc.index("-colorspace") + 1], "bt709")
@@ -221,7 +305,7 @@ class FrameLoopTest(unittest.TestCase):
         self.assertNotIn("-itsoffset", enc)
 
     def test_offset_with_late_video(self):
-        _, enc = rf.loop_cmds(plan(blurs={"1": []}, t0=0.5), "/o/t.mp4")
+        _, enc = rf.loop_cmds(plan(blurs={"1": []}, t0=0.5, fps="25"), "/o/t.mp4")
         self.assertEqual(enc[enc.index("-itsoffset") + 1], "0.500000")
 
     def test_frames_in_cuts_are_not_written(self):
@@ -340,6 +424,29 @@ class PublishTest(unittest.TestCase):
             rf.main(["render_final.py", pf])
         self.assertEqual(self.read()["length"], 5400.04)
         self.assertTrue(pl.call_args[0][0].endswith(".tmp.mp4"))
+
+    def test_failed_probe_publishes_with_length_none(self):
+        pf = os.path.join(self._tmp.name, "plan.json")
+        with open(pf, "w") as f:
+            json.dump(plan(out_dir=self.out, result=self.result, title="Film"), f)
+        with mock.patch.object(rf, "render", side_effect=lambda p, t: self.write(t)), \
+                mock.patch.object(rf, "probe_length", side_effect=RuntimeError("no duration")):
+            self.assertEqual(rf.main(["render_final.py", pf]), 0)
+        self.assertIsNone(self.read()["length"])
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "Film - Clean.mp4")))
+
+    def test_pending_is_finished_before_the_size_check(self):
+        self.write(self.tmp)
+        final = os.path.join(self.out, "Film - Clean.mp4")
+        draft.write_json(self.result, {"name": "Film - Clean.mp4", "n": 1, "path": final,
+                                       "hash": "h0", "pending": True, "tmp": self.tmp})
+        pf = os.path.join(self._tmp.name, "plan.json")
+        with open(pf, "w") as f:
+            json.dump(plan(out_dir=self.out, result=self.result, title="Film", width=960), f)
+        with self.assertRaises(ValueError):
+            rf.main(["render_final.py", pf])
+        self.assertTrue(os.path.isfile(final))
+        self.assertNotIn("pending", self.read())
 
     def test_pending_keeps_length(self):
         self.write(self.tmp, b"video")

@@ -64,21 +64,65 @@ def finish_pending(result, title):
 # ---- cuts (pure) ----
 
 def _num(x):
-    return ("%.9f" % x).rstrip("0").rstrip(".")
+    return ("%.9f" % x).rstrip("0").rstrip(".") or "0"
 
 
-def keep_expr(cuts):
+CHUNK = 40  # ffmpeg's expression parser fails somewhere between 80 and 100 terms
+
+
+def keep_expr(cuts, pad=0.0):
     """ffmpeg expression true for what stays: not(gte(t,a)*lt(t,b)+...); "" with no cuts.
-    A cut is [a, b): a belongs to the cut, b is kept (approval.out_time's rule)."""
+    A cut is [a, b): a belongs to the cut, b is kept (approval.out_time's rule). pad moves
+    both edges earlier (video uses half a frame so a frame on the grid never sits on an
+    edge)."""
     if not cuts:
         return ""
-    return "not(%s)" % "+".join("gte(t,%s)*lt(t,%s)" % (_num(a), _num(b)) for a, b in cuts)
+    return "not(%s)" % "+".join("gte(t,%s)*lt(t,%s)" % (_num(a - pad), _num(b - pad))
+                                for a, b in cuts)
 
 
-def pts_expr(cuts):
+def pts_expr(cuts, pad=0.0):
     """setpts/asetpts expression: source time minus the cut time before it. Timestamps are
     mapped, not counted, so partial audio frames and late starts cannot drift."""
-    return "PTS-(%s)/TB" % "+".join("gte(T,%s)*%s" % (_num(b), _num(b - a)) for a, b in cuts)
+    return "PTS-(%s)/TB" % "+".join("gte(T,%s)*%s" % (_num(b - pad), _num(b - a))
+                                    for a, b in cuts)
+
+
+def _chunks(cuts):
+    return [cuts[i:i + CHUNK] for i in range(0, len(cuts), CHUNK)]
+
+
+def keep_exprs(cuts, pad=0.0):
+    """keep_expr per group of at most CHUNK cuts: chained select/aselect filters."""
+    return [keep_expr(c, pad) for c in _chunks(cuts)]
+
+
+def pts_exprs(cuts, pad=0.0):
+    """pts_expr per group, latest group first: a later shift never moves an earlier threshold."""
+    return [pts_expr(c, pad) for c in reversed(_chunks(cuts))]
+
+
+def snap_cuts(cuts, t0, rate):
+    """Cut edges moved onto the video frame grid t0 + k / rate, then merged again (a cut that
+    collapses is dropped, touching ones join). Video and sound share these edges."""
+    out = []
+    for a, b in cuts:
+        a2, b2 = [t0 + math.floor((t - t0) * rate + 0.5) / rate for t in (a, b)]
+        if b2 <= a2:
+            continue
+        if out and a2 <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b2)
+        else:
+            out.append([a2, b2])
+    return out
+
+
+def plan_cuts(plan):
+    return snap_cuts(plan.get("cuts") or [], float(plan.get("t0") or 0), draft.frame_rate(plan["fps"]))
+
+
+def _filters(name, exprs):
+    return ",".join("%s='%s'" % (name, e) for e in exprs)
 
 
 def in_cut(t, cuts):
@@ -119,7 +163,7 @@ def matrix_of(plan):
     m = plan.get("matrix")
     if m in ("bt709", "bt601"):
         return m
-    return "bt709" if (plan.get("height") or 0) >= 720 else "bt601"
+    return "bt709" if (plan.get("width") or 0) >= 1280 or (plan.get("height") or 0) > 576 else "bt601"
 
 
 def color_tags(plan):
@@ -141,10 +185,10 @@ def audio_filter(plan):
     fills the gaps a partial frame leaves and starts the sound at 0 (a late start stays
     as silence)."""
     parts = [plan["af"]] if plan.get("af") else []
-    cuts = plan.get("cuts") or []
+    cuts = plan_cuts(plan)
     if cuts:
-        parts += ["aselect='%s'" % keep_expr(cuts), "asetpts='%s'" % pts_expr(cuts),
-                  "aresample=async=1:first_pts=0"]
+        parts += [_filters("aselect", keep_exprs(cuts)), _filters("asetpts", pts_exprs(cuts)),
+                  "aresample=async=1:min_hard_comp=0.01:first_pts=0"]
     return ",".join(parts)
 
 
@@ -152,9 +196,11 @@ def plain_cmd(plan, tmp):
     fps = plan["fps"]
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", "-y",
            "-i", plan["movie"], "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-map_chapters", "-1"]
-    cuts = plan.get("cuts") or []
+    cuts = plan_cuts(plan)
     if cuts:
-        cmd += ["-vf", "select='%s',setpts='%s'" % (keep_expr(cuts), pts_expr(cuts))]
+        pad = 0.5 / draft.frame_rate(fps)
+        cmd += ["-vf", _filters("select", keep_exprs(cuts, pad)) + ","
+                + _filters("setpts", pts_exprs(cuts, pad))]
     af = audio_filter(plan)
     if af:
         cmd += ["-af", af]
@@ -171,7 +217,7 @@ def loop_cmds(plan, tmp):
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     enc = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", "%dx%d" % (W, H), "-r", str(fps)]
-    off = video_offset(plan.get("t0") or 0.0, draft.frame_rate(fps), plan.get("cuts") or [])
+    off = video_offset(plan.get("t0") or 0.0, draft.frame_rate(fps), plan_cuts(plan))
     if off > 0:
         enc += ["-itsoffset", "%.6f" % off]
     enc += ["-i", "-", "-i", plan["movie"], "-map", "0:v", "-map", "1:a:0?", "-sn",
@@ -198,19 +244,24 @@ def probe_length(path):
 def render_plain(plan, tmp):
     proc = subprocess.Popen(plain_cmd(plan, tmp), stdout=subprocess.PIPE, text=True)
     frame, secs, last = 0, 0.0, 0
-    for line in proc.stdout:
-        k, _, v = line.strip().partition("=")
-        try:
-            if k == "frame":
-                frame = int(v)
-            elif k == "out_time_us":
-                secs = int(v) / 1e6
-        except ValueError:
-            continue
-        if k == "progress" and frame // 5000 > last:
-            last = frame // 5000
-            print("frame %d (%.0f s)" % (frame, secs), flush=True)
-    rc = proc.wait()
+    try:
+        for line in proc.stdout:
+            k, _, v = line.strip().partition("=")
+            try:
+                if k == "frame":
+                    frame = int(v)
+                elif k == "out_time_us":
+                    secs = int(v) / 1e6
+            except ValueError:
+                continue
+            if k == "progress" and frame // 5000 > last:
+                last = frame // 5000
+                print("frame %d (%.0f s)" % (frame, secs), flush=True)
+        rc = proc.wait()
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
     if rc != 0:
         raise RuntimeError("ffmpeg failed (exit %s)" % rc)
 
@@ -222,7 +273,7 @@ def render_frames(plan, tmp):
     look, k = draft.load_look(), W / float(plan.get("src_width") or W)
     blurs = {int(i): v for i, v in plan["blurs"].items()}
     pans = {int(i): v for i, v in plan["pans"].items()}
-    cuts, area = plan.get("cuts") or [], plan["area"]
+    cuts, area = plan_cuts(plan), plan["area"]
     dec_cmd, enc_cmd = loop_cmds(plan, tmp)
     dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE)
     enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
@@ -269,21 +320,25 @@ def main(argv):
     signal.signal(signal.SIGTERM, _on_term)
     with open(argv[1]) as f:
         plan = json.load(f)
-    check_full(plan)
     out_dir, result = plan["out_dir"], plan["result"]
     os.makedirs(out_dir, exist_ok=True)
     done = finish_pending(result, plan["title"])
     if done and done["hash"] == plan["hash"]:
         print("render (finished publishing)", json.dumps(done), flush=True)
         return 0
+    check_full(plan)
     # an older pending render is now published under its own N; render this plan anew
     tmp = os.path.join(out_dir, ".render-%s.tmp.mp4" % re.sub(r"[^A-Za-z0-9_.-]", "_", plan["tag"]))
     try:
         if os.path.exists(tmp):
             os.unlink(tmp)  # left by an interrupted render of this same run
         render(plan, tmp)
+        try:
+            length = probe_length(tmp)
+        except RuntimeError:
+            length = None  # the file is whole; publish it, the check step measures it again
         res = draft.publish(tmp, out_dir, plan["title"], result, plan["hash"], RENDER_NAMING,
-                            {"length": probe_length(tmp)})
+                            {"length": length})
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

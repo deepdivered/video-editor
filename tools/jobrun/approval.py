@@ -58,11 +58,11 @@ def merged_cuts(marks, fps=None):
 
 
 def out_time(t, cuts):
-    """Output time of source time t once the (merged, sorted) cuts are removed; None strictly
-    inside a cut (a cut's own start and end are kept)."""
+    """Output time of source time t once the (merged, sorted) cuts are removed; None inside
+    a cut [a, b): a belongs to the cut, b is kept (the rule render_final.py renders by)."""
     removed = 0.0
     for a, b in cuts:
-        if t <= a:
+        if t < a:
             break
         if t < b:
             return None
