@@ -427,6 +427,19 @@ class ReviewTest(Base):
         self.assertIn('"nudity": "leave"', prompt)
         self.assertIn(cl.out_path(self.projdir, STEP["guides"]), prompt)
 
+    def test_review_batch_has_no_evidence_field(self):
+        self.cands(2)
+        data = cs._read_json(cl.out_path(self.projdir, STEP["candidates"]))
+        for c in data["candidates"]:
+            c["evidence"] = True
+        cl.record(self.projdir, STEP["candidates"], data)
+        self.set_plan({"answer_all": True})
+        self.run_step("review", dict(self.req, filters=filters(nudity="leave")))
+        batch = cs._read_json(os.path.join(self.projdir, "scratch", "review-b01-in.json"))
+        self.assertEqual([sorted(it) for it in batch["items"]], [["id", "t0", "t1", "why"]] * 2)
+        kept = cs._read_json(cl.out_path(self.projdir, STEP["candidates"]))["candidates"]
+        self.assertTrue(all(c["evidence"] for c in kept))
+
 
 class LoadImplsTest(Base):
     def test_load_impls_registers_scene_steps_and_batch_validators(self):

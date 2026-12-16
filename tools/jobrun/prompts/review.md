@@ -7,7 +7,7 @@ First read these skill files and follow their rules (they are the method; do not
 Movie (path inside the video-editor container): {movie}
 Guide items (what the parents guides list, a checklist only; read its "items"): {guide_file}
 Ed's scene choices for this film (answer every id by what you see; the next step applies these choices): {scene_actions}
-Ed's choice for a category is the default. Answer "leave" only when the candidate clearly contains none of that category. A "leave" on a category Ed cuts, blurs or mutes is still marked with his action for him to check, so "leave" does not remove the mark; it only tells him you disagree.
+Ed's choice is the default. Answer "leave" only when the candidate clearly contains none of the category. A "leave" you are sure of (conf 0.8 or more) on a candidate the detectors barely flagged removes it; otherwise Ed's mark (cut, blur, mute or pan) stays for him to check. If in doubt, don't answer "leave" with high conf.
 Input file: {batch_file}
 It holds {"items": [{"id": ..., "t0": seconds, "t1": seconds, "why": [...], "notes": [...]}]}. "why" lists what flagged the span: "picture" (body detector), "sound" (subtitle sound note), "vit" (second picture detector), "guide" (a parents-guide time, rough). "notes" holds sound notes, detector scores or guide text, when there are any. The ids in this batch are: {batch_ids}
 
@@ -23,7 +23,7 @@ Write exactly one JSON object to that file, with one answer per id in the batch,
 {"answers": [{"id": "c1", "action": "cut", "category": "sex_seen", "start": 512.0, "end": 547.5, "reason": "sex scene", "conf": 0.9, "unsure": false, "story_note": "loses the line about the job offer", "guide_item": "sex scene, about 40 min in"}]}
 - action: one of "cut", "blur", "pan", "mute", "leave".
 - start, end: seconds (numbers), start < end. For "leave" give the candidate's t0 and t1.
-- category: the scene type this candidate is, one of the keys of Ed's scene choices above: "nudity" (nudity seen), "sex_seen" (sex seen), "hot_heavy" (hot and heavy, heavy petting), "sex_heard" (sex heard, not seen). Pick the one that fits best, also for "leave" answers. The next step applies Ed's choice for that type: a type he set to Leave gets no mark; a "leave" on a type he cuts, blurs or mutes still gets his mark, flagged for him to check; any other action that differs from his choice is flagged for him to check.
+- category: the scene type this candidate is, one of the keys of Ed's scene choices above: "nudity" (nudity seen), "sex_seen" (sex seen), "hot_heavy" (hot and heavy, heavy petting), "sex_heard" (sex heard, not seen). Pick the one that fits best, also for "leave" answers. The next step applies Ed's choice for that type: a type he set to Leave gets no mark; a "leave" you are sure of (conf 0.8 or more) on a candidate the detectors barely flagged gets no mark, any other "leave" on a type he cuts, blurs, mutes or pans still gets his mark, flagged for him to check; any other action that differs from his choice is flagged for him to check.
 - reason: a short category only ("nudity", "sex scene", "sex sounds", "heavy petting", "kissing only", "nothing found"). Never describe bodies or what is seen beyond that.
 - conf: 0 to 1, how sure you are.
 - unsure: true or false. It must be true for "blur" and "pan", and true whenever you could not check the scene on frames.

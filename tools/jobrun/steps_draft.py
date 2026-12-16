@@ -12,13 +12,13 @@ marks   Clean job: review answers + word mutes -> claude marks, written with
         leave no mark. Each answer names its category (a filter scene key,
         ruling R24): when Ed set that type to Leave there is no mark; when the
         answer's action differs from his choice, the answer's action is kept
-        with unsure: true. A "leave" answer on a type Ed cuts/blurs/mutes
+        with unsure: true. A "leave" answer on a type Ed cuts/blurs/mutes/pans
         still gets Ed's mark (ruling R36): by claude, unsure, conf at most
         0.5, reason "Claude thinks leave: <reason>", and a needs line
         "Claude would leave m:ss–m:ss (<reason>); your setting cuts it:
         check" - only when the candidate has evidence (candidates output) or
-        the leave's conf is below 0.8 (ruling R37). Pan answers have no edge or centre: P mark with no
-        dots, unsure, note PAN_NOTE and a needs line.
+        the leave's conf is below 0.8 (ruling R37). Pan answers have no edge
+        or centre: P mark with no dots, unsure, note PAN_NOTE and a needs line.
         One M mark per word mute row (unchecked rows unsure). Every mark has
         by "claude", reason and conf, and no status (status "open" means a
         note for the notes job). guide_items[].found_mark_id is set from the
@@ -120,7 +120,7 @@ def evidence_of(cands):
 
 
 def overruled_leave(a, actions, evidence=None):
-    """Ed's action when the answer is "leave" on a category he cuts/blurs/mutes, else None.
+    """Ed's action when the answer is "leave" on a category he cuts/blurs/mutes/pans, else None.
 
     Ruling R36: Ed's choice wins; the mark is made and he checks it. Ruling R37: only
     when the candidate has real detector evidence or the leave is not sure
@@ -156,7 +156,7 @@ def review_marks(answers, actions, evidence=None):
     """(marks, guide items) for the answers that make a mark, in answer order.
 
     The answer's category (a filter scene key) picks Ed's choice: Leave -> no mark;
-    a leave answer on a category Ed cuts/blurs/mutes -> Ed's action, unsure, conf at
+    a leave answer on a category Ed cuts/blurs/mutes/pans -> Ed's action, unsure, conf at
     most LEAVE_CONF, reason "Claude thinks leave: ..." (ruling R36), when the candidate
     has evidence or the leave is not sure (R37; evidence: {id: bool}); another different
     action than his choice -> the answer's action, unsure (R24).

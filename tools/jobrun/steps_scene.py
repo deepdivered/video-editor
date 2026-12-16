@@ -553,7 +553,8 @@ def review_impl(projdir, req):
     guides = cl.out_path(projdir, next(s for s in cl.CLEAN_STEPS if s.id == "guides"))
     inputs = {"movie": CONTAINER_IN + "/" + req["movie"], "guide_file": guides,
               "scene_actions": actions}
-    return claude_step.run_batched("review", cands, "review", inputs, projdir)
+    items = [{k: v for k, v in c.items() if k != "evidence"} for c in cands]  # marks step only
+    return claude_step.run_batched("review", items, "review", inputs, projdir)
 
 
 # ---- notes ----

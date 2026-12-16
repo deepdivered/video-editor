@@ -239,6 +239,14 @@ class LeaveOverruledTest(Base):
         self.assertIn("your setting blurs it", sd.leave_needs([b], actions)[0])
         self.assertIn("your setting mutes it", sd.leave_needs([m], actions)[0])
 
+    def test_ed_pan_claude_leave_makes_unsure_pan(self):
+        a = answer(1, "leave", 10.0, 20.0, "nothing found", conf=0.7)
+        marks, _ = sd.review_marks([a], {"nudity": "pan"})
+        self.assertEqual([(m["mode"], m["unsure"], m["pts"], m["conf"]) for m in marks],
+                         [("P", True, [], 0.5)])
+        self.assertIn(sd.PAN_NOTE, marks[0]["note"])
+        self.assertIn("your setting pans it", sd.leave_needs([a], {"nudity": "pan"})[0])
+
     def test_leave_on_unknown_category_makes_no_mark(self):
         a = answer(1, "leave", 10.0, 20.0, "nothing found", category="other")
         self.assertEqual(sd.review_marks([a], {"nudity": "cut"}), ([], []))
