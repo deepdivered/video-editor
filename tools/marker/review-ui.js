@@ -227,6 +227,7 @@ var RVUI = (function () {
     add(nb);
     if (m.mode === 'C' && m.id != null && isProj() && window.RV.canGallery(PROJ.job)) {
       var gb = el('button', 'rv-gal', 'Gallery');
+      gb.disabled = galBusy;
       gb.onclick = function () { makeGallery(m.id); };
       add(gb);
     }
@@ -775,9 +776,9 @@ var RVUI = (function () {
   // Gallery: the server makes the page (a job step); the link comes back as a Needs line.
   var galBusy = false;
   function makeGallery(markId) {
-    if (!isProj() || galBusy) return;
+    if (!isProj() || galBusy || !window.RV.canGallery(PROJ.job)) return;
     var f = PROJ.file;
-    galBusy = true; renderJob();
+    galBusy = true; window.render();
     var flush = function () { return saving ? saving.then(flush) : Promise.resolve(); };
     flush().then(function () {
       return postJSON('/api/gallery?slug=' + encodeURIComponent(f.slice(5)) + (markId != null ? '&mark=' + encodeURIComponent(markId) : ''), {});
@@ -1045,7 +1046,12 @@ var RVUI = (function () {
     });
   }
   // Called from index.html render() after the marks list is drawn.
-  function renderReview() { renderJob(); renderNeeds(); renderSend(); renderWords(); }
+  var lastCanGal = false;
+  function renderReview() {
+    var g = isProj() && window.RV.canGallery(PROJ.job);
+    if (g !== lastCanGal) { lastCanGal = g; window.render(); return; }  // row buttons appear or hide; render() comes back here
+    renderJob(); renderNeeds(); renderSend(); renderWords();
+  }
   function initJobs() {
     var sj = $id('startjob'), sn = $id('sendn');
     if (sj) sj.onclick = openJob;

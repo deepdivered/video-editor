@@ -716,3 +716,14 @@ test('waiting for you is busy', () => {
   assert.equal(RV.canApprove({state: 'waiting for you'}), false);
   assert.equal(RV.pollAction({rev: 1, dirty: false, busy: true}, {rev: 1, job: {state: 'waiting for you'}}), 'status');
 });
+
+test('linkify: userinfo host is not linked; links after &amp; or a quote', () => {
+  assert.ok(!RV.linkify('https://evil@hal9000-admin.tailf9328.ts.net:8798/a').includes('<a '));
+  const u = GH + '/a/index.html';
+  assert.ok(RV.linkify('x&' + u).includes('<a href="' + u + '"'));
+  assert.ok(RV.linkify('"' + u + '"').includes('<a href="' + u + '"'));
+  assert.ok(!RV.linkify('x' + u).includes('<a '));
+});
+test('linkify source has no lookbehind', () => {
+  assert.ok(!/\(\?<[=!]/.test(require('fs').readFileSync(new URL('../review.js', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '')));
+});

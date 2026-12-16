@@ -462,10 +462,10 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }  // Escape first; then link only https URLs on the gallery host (the characters after it are plain path ones).
-  var GALLERY_URL = /(?<![A-Za-z0-9])https:\/\/hal9000-admin\.tailf9328\.ts\.net:8798\/(?:[A-Za-z0-9._~%\/-]*[A-Za-z0-9_~%\/-])?/g;
+  var GALLERY_URL = /(^|[^A-Za-z0-9])https:\/\/hal9000-admin\.tailf9328\.ts\.net:8798\/(?:[A-Za-z0-9._~%\/-]*[A-Za-z0-9_~%\/-])?/g;
   function linkify(text) {
     if (text == null) return '';
-    return esc(text).replace(GALLERY_URL, function (u) { return '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>'; });
+    return esc(text).replace(GALLERY_URL, function (all, pre) { var u = all.slice(pre.length); return pre + '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>'; });
   }
   return {linkify:linkify, canGallery:canGallery, pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, edgeStep:edgeStep, edgeClamp:edgeClamp, edgeSeek:edgeSeek, pullDir:pullDir, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody, MODES:MODES, modeLabel:modeLabel, modeRow:modeRow};
 })();
