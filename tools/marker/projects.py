@@ -1,5 +1,5 @@
 """Project files: one work/projects/<slug>/project.json per movie."""
-import contextlib, datetime, fcntl, json, os, re, shutil, tempfile
+import contextlib, copy, datetime, fcntl, json, os, re, shutil, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SLUG_RE = r'[a-z0-9-]{1,60}'
@@ -135,12 +135,66 @@ def save_marks(root, slug, marks, rev):
         return _update(root, slug, {'marks': marks})['rev']
 
 
-def set_job_state(root, slug, state):
-    """Set project.job.state under the project lock, keeping the rest of job; bumps rev."""
+def _new_id():
+    return 'm' + os.urandom(4).hex()
+
+
+def update_marks(root, slug, fn):
+    """Under the project lock: give id-less marks an id, call fn(marks copy) -> new marks, write, bump rev once.
+
+    Returns the new rev."""
     with _lock(root, slug):
-        job = dict(load(root, slug).get('job') or {})
-        job['state'] = state
-        return _update(root, slug, {'job': job})
+        marks = copy.deepcopy(load(root, slug).get('marks') or [])
+        for m in marks:
+            if isinstance(m, dict) and not m.get('id'):
+                m['id'] = _new_id()
+        return _update(root, slug, {'marks': fn(marks)})['rev']
+
+
+def merge_claude_marks(root, slug, new_marks):
+    """Replace untouched open/missing claude marks with new_marks (forced by:"claude"); keep all else.
+
+    A new mark matching a replaced mark on (mode, start, end) keeps that mark's id. Bumps rev once."""
+    def fn(marks):
+        kept, old = [], {}
+        for m in marks:
+            if (isinstance(m, dict) and m.get('by') == 'claude' and not m.get('touched')
+                    and m.get('status', 'open') in ('open', 'missing')):
+                old.setdefault((m.get('mode'), m.get('start'), m.get('end')), m['id'])
+            else:
+                kept.append(m)
+        out = []
+        for n in new_marks:
+            n = dict(n, by='claude')
+            n['id'] = old.pop((n.get('mode'), n.get('start'), n.get('end')), None) or _new_id()
+            out.append(n)
+        return kept + out
+    return update_marks(root, slug, fn)
+
+
+def job_update(root, slug, state=None, step=None, log=None, needs=None):
+    """Set job fields under the project lock. Never changes rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        if state is not None:
+            job['state'] = state
+        if step is not None:
+            job['step'] = step
+        if needs is not None:
+            job['needs'] = list(needs)
+        if log is not None:
+            lines = [log] if isinstance(log, str) else list(log)
+            job['log'] = (list(job.get('log') or []) + lines)[-200:]
+        job['updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        proj['job'] = job
+        _write(root, slug, proj)
+        return proj
+
+
+def set_job_state(root, slug, state):
+    """Set project.job.state, keeping the rest of job; rev unchanged."""
+    return job_update(root, slug, state=state)
 
 
 # ---- filter profile ----

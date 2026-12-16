@@ -98,3 +98,72 @@ class T(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class JobState(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.root = self.tmp.name
+        self.slug = P.new_project(self.root, 'Movie.mp4', {})['slug']
+    def tearDown(self): self.tmp.cleanup()
+    def marks(self): return P.load(self.root, self.slug)['marks']
+
+    def test_job_update_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        p = P.job_update(self.root, self.slug, state='running', step='words', log='hi', needs=['a'])
+        self.assertEqual(p['rev'], 1)
+        j = P.load(self.root, self.slug)
+        self.assertEqual(j['rev'], 1)
+        self.assertEqual((j['job']['state'], j['job']['step'], j['job']['log'], j['job']['needs']), ('running', 'words', ['hi'], ['a']))
+        self.assertRegex(j['job']['updated'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        P.job_update(self.root, self.slug, log=['x', 'y'])
+        j = P.load(self.root, self.slug)['job']
+        self.assertEqual((j['state'], j['log'], j['needs']), ('running', ['hi', 'x', 'y'], ['a']))
+        P.set_job_state(self.root, self.slug, 'done')
+        self.assertEqual(P.load(self.root, self.slug)['rev'], 1)
+
+    def test_job_log_capped_200(self):
+        P.job_update(self.root, self.slug, log=['l%d' % i for i in range(150)])
+        P.job_update(self.root, self.slug, log=['m%d' % i for i in range(150)])
+        log = P.load(self.root, self.slug)['job']['log']
+        self.assertEqual(len(log), 200); self.assertEqual((log[0], log[-1]), ('l100', 'm149'))
+
+    def test_merge_keeps_ed_marks_and_touched_claude_marks(self):
+        old = [{'id': 'e1', 'by': 'ed', 'mode': 'cut', 'start': 1, 'end': 2, 'status': 'open'},
+               {'id': 'c1', 'by': 'claude', 'mode': 'cut', 'start': 3, 'end': 4, 'status': 'open'},
+               {'id': 'c2', 'by': 'claude', 'mode': 'cut', 'start': 5, 'end': 6, 'status': 'open', 'touched': True},
+               {'id': 'c3', 'by': 'claude', 'mode': 'cut', 'start': 7, 'end': 8, 'status': 'ok'},
+               {'id': 'c4', 'by': 'claude', 'mode': 'cut', 'start': 9, 'end': 10, 'status': 'done'},
+               {'id': 'c5', 'by': 'claude', 'mode': 'cut', 'start': 11, 'end': 12, 'status': 'missing'}]
+        P.save_marks(self.root, self.slug, old, 0)
+        P.merge_claude_marks(self.root, self.slug, [{'mode': 'mute', 'start': 20, 'end': 21, 'by': 'ed'}])
+        m = self.marks()
+        self.assertEqual([x['id'] for x in m[:4]], ['e1', 'c2', 'c3', 'c4'])
+        self.assertEqual(len(m), 5)
+        self.assertEqual((m[4]['by'], m[4]['start']), ('claude', 20))
+
+    def test_merge_bumps_rev_once(self):
+        P.save_marks(self.root, self.slug, [{'by': 'claude', 'status': 'open'}], 0)
+        self.assertEqual(P.merge_claude_marks(self.root, self.slug, [{'mode': 'cut', 'start': 1, 'end': 2}] * 3), 2)
+        self.assertEqual(P.load(self.root, self.slug)['rev'], 2)
+
+    def test_ed_save_with_old_rev_after_job_update_succeeds(self):
+        P.job_update(self.root, self.slug, state='running', log='a')
+        P.job_update(self.root, self.slug, step='words')
+        self.assertEqual(P.save_marks(self.root, self.slug, [{'by': 'ed'}], 0), 1)
+        with self.assertRaises(P.StaleRev): P.save_marks(self.root, self.slug, [], 0)
+
+    def test_update_marks_assigns_ids_and_persists(self):
+        P.save_marks(self.root, self.slug, [{'by': 'ed'}, {'id': 'keep', 'by': 'ed'}], 0)
+        seen = []
+        rev = P.update_marks(self.root, self.slug, lambda ms: (seen.append([dict(m) for m in ms]), ms)[1])
+        self.assertEqual(rev, 2)
+        self.assertRegex(seen[0][0]['id'], r'^m[0-9a-f]{8}$'); self.assertEqual(seen[0][1]['id'], 'keep')
+        self.assertEqual(self.marks()[0]['id'], seen[0][0]['id'])
+
+    def test_merge_keeps_id_of_matching_replaced_mark(self):
+        P.save_marks(self.root, self.slug, [{'id': 'old1', 'by': 'claude', 'mode': 'cut', 'start': 1, 'end': 2, 'status': 'open'},
+                                            {'id': 'old2', 'by': 'claude', 'mode': 'cut', 'start': 5, 'end': 6, 'status': 'open'}], 0)
+        P.merge_claude_marks(self.root, self.slug, [{'mode': 'cut', 'start': 1, 'end': 2}, {'mode': 'cut', 'start': 1, 'end': 3}])
+        m = self.marks()
+        self.assertEqual(m[0]['id'], 'old1')
+        self.assertRegex(m[1]['id'], r'^m[0-9a-f]{8}$'); self.assertNotIn(m[1]['id'], ('old1', 'old2'))

@@ -118,10 +118,18 @@ class Jobs(unittest.TestCase):
         q = [x for x in self.queue() if x.endswith('-notes.json')]; self.assertEqual(len(q), 1)
         j = self.rj(os.path.join(self.PROJ, 'queue', q[0])); self.assertEqual((j['kind'], j['slug']), ('notes', slug))
         P = self.projects.load(self.PROJ, slug)
-        self.assertEqual(P['job']['state'], 'notes queued'); self.assertEqual(P['rev'], 1)
+        self.assertEqual(P['job']['state'], 'notes queued'); self.assertEqual(P['rev'], 0)
         for bad in ('nope', '../x', '', 'A%20B'):
             self.assertIn(self.post('/api/notes-job?slug=' + bad, {})[0], (400, 404))
         self.assertEqual(len([x for x in self.queue() if x.endswith('-notes.json')]), 1)
+
+    def test_notes_job_refused_while_running(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='running')
+        s, _, b = self.post('/api/notes-job?slug=' + slug, {})
+        self.assertEqual(s, 409); self.assertEqual(json.loads(b), {'error': 'a job is running'})
+        self.assertEqual([x for x in self.queue() if x.endswith('-notes.json')], [])
+        self.assertEqual(self.projects.load(self.PROJ, slug)['job']['state'], 'running')
 
     def csrf(self, hdr, ctype='application/json'):
         h = dict(TS, **hdr)
