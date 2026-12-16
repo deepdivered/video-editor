@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from combo import combine, hm
 API = "http://192.168.1.111:8766"
 IN = "/srv/mergerfs/storage/storage/videos/in"
-WORK = "/portainer/Files/AppData/Config/video-editor/work"
+WORK = os.path.dirname(os.path.abspath(__file__))  # library copy: same folder the video-editor container mounts as /work
 # Server tests Dec 9: yts-subs.com works by script; opensubtitles.org (bot check), opensubtitles.com and subdl.com (403),
 # subf2m.co (empty page), podnapisi.net (unreachable) only work in the hal browser, which Claude drives, not this script.
 SOURCES = ["yts-subs.com", "opensubtitles.org", "opensubtitles.com", "podnapisi.net", "subdl.com", "subf2m.co", "addic7ed.com"]

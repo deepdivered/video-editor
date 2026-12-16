@@ -51,7 +51,7 @@ def notify(msg):
     try:
         import smtplib, ssl
         from email.message import EmailMessage
-        c = json.load(open("/work/notify.json"))
+        c = json.load(open("/secrets/notify.json"))
         m = EmailMessage(); m["From"] = c["sender"]; m["To"] = c["to"]; m["Subject"] = "Video editor"; m.set_content(msg[:150])
         with smtplib.SMTP_SSL(c["server"], c["port"], context=ssl.create_default_context(), timeout=20) as sm:
             sm.login(c["user"], c["password"]); sm.send_message(m)
