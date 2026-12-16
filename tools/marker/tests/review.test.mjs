@@ -630,3 +630,41 @@ test('jobBody passes both', () => {
   assert.deepEqual(RV.jobBody('m.mkv', prof, true, true), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: true});
   assert.deepEqual(RV.jobBody('m.mkv', prof, true, false), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: false});
 });
+
+test('edgeStep moves one frame on the grid', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + ' vs ' + b);
+  near(RV.edgeStep(1.0, 1, 25), 1.04);
+  near(RV.edgeStep(1.04, -1, 25), 1.0);
+  near(RV.edgeStep(1.01, 1, 25), 1.04);   // off the grid: next boundary in the pull direction
+  near(RV.edgeStep(1.01, -1, 25), 1.0);
+  near(RV.edgeStep(0, 1, 25), 0.04);
+  near(RV.edgeStep(5.04 + 1e-9, 1, 25), 5.08);  // float noise counts as on the grid
+  near(RV.edgeStep(10, 1, 24000 / 1001), 240 * 1001 / 24000);  // 10 s is off the 23.976 grid
+  assert.equal(RV.edgeStep(2, 0, 25), 2);
+  // an edge saved rounded to 1 microsecond still steps a whole frame either way (never stuck)
+  const f = 24000 / 1001, r = k => Math.round(k / f * 1e6) / 1e6;
+  for (let k = 1; k < 3000; k++) {
+    near(RV.edgeStep(r(k), 1, f), (k + 1) / f);
+    near(RV.edgeStep(r(k), -1, f), (k - 1) / f);
+  }
+});
+
+test('edgeClamp keeps one frame between edges', () => {
+  const m = {mode: 'C', start: 10, end: 12};
+  assert.equal(RV.edgeClamp(m, 'start', 11.99, 25, 100), 12 - 1 / 25);
+  assert.equal(RV.edgeClamp(m, 'start', 5, 25, 100), 5);
+  assert.equal(RV.edgeClamp(m, 'start', -3, 25, 100), 0);
+  assert.equal(RV.edgeClamp(m, 'end', 10.001, 25, 100), 10 + 1 / 25);
+  assert.equal(RV.edgeClamp(m, 'end', 50, 25, 100), 50);
+  assert.equal(RV.edgeClamp(m, 'end', 500, 25, 100), 100);
+});
+
+test('pullDir dead zone', () => {
+  assert.equal(RV.pullDir(0), 0);
+  assert.equal(RV.pullDir(6), 0);
+  assert.equal(RV.pullDir(-6), 0);
+  assert.equal(RV.pullDir(6.5), 1);
+  assert.equal(RV.pullDir(-6.5), -1);
+  assert.equal(RV.pullDir(10, 12), 0);
+  assert.equal(RV.pullDir(-13, 12), -1);
+});

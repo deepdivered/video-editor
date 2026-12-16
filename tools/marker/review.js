@@ -207,6 +207,25 @@ var RV = (function () {
     return best;
   }
   function movePin(p, x, y) { p.x = clamp01(x); p.y = clamp01(y); return p; }
+  // Cut edge handles. The next frame boundary from t in direction dir (+1/-1) on the grid k/fps;
+  // a t already on the grid (within float noise) moves a whole frame.
+  function edgeStep(t, dir, fps) {
+    if (!dir) return t;
+    var q = t * fps, k = Math.round(q);
+    if (Math.abs(q - k) < 1e-3) k += dir > 0 ? 1 : -1;
+    else k = dir > 0 ? Math.ceil(q) : Math.floor(q);
+    return k / fps;
+  }
+  // Keep a dragged edge in 0..dur and at least one frame from the other edge. side: 'start' or 'end'.
+  function edgeClamp(mark, side, t, fps, dur) {
+    var f = 1 / fps;
+    return side === 'start' ? Math.max(0, Math.min(t, mark.end - f)) : Math.min(dur, Math.max(t, mark.start + f));
+  }
+  // Direction of a pull of dx px from the press point: -1, 0 (inside the dead zone) or 1.
+  function pullDir(dx, dead) {
+    if (dead == null) dead = 6;
+    return dx > dead ? 1 : dx < -dead ? -1 : 0;
+  }
   // Undo history of whole-marks snapshots (JSON strings). Changes less than 1 s apart
   // (a held nudge, a drag) are one step. reset() on clip load.
   function history(limit) {
@@ -431,7 +450,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, edgeStep:edgeStep, edgeClamp:edgeClamp, pullDir:pullDir, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

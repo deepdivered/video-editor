@@ -330,7 +330,10 @@ var RVUI = (function () {
   function drawStrip() {
     var S = document.getElementById('strip');
     if (!S) return;
+    // Mid-drag the handle being held must stay in the page (rebuilding it would drop the pointer capture): only re-place.
+    if (drag) { edgeEls.forEach(layoutEdge); stripHead(v.currentTime); return; }
     S.textContent = '';
+    edgeEls = [];
     var dur = v.duration;
     if (!(dur > 0)) return;
     var V = window.TVIEW || {}, span = V.span > 0 ? V.span : dur, w0 = V.span > 0 ? V.w0 || 0 : 0;
@@ -352,6 +355,12 @@ var RVUI = (function () {
       d.onpointerdown = function (e) { e.stopPropagation(); };
       d.onclick = function (e) { e.stopPropagation(); if (window.pickMark) window.pickMark(m); };
       S.appendChild(d);
+      if (m.mode === 'C') {
+        var ent = {m: m, blk: d, hs: edgeHandle(m, 'start'), he: edgeHandle(m, 'end')};
+        edgeEls.push(ent);
+        [ent.hs, ent.he].forEach(function (h) { S.appendChild(h._stick); S.appendChild(h); });
+        layoutEdge(ent);
+      }
     });
     S.appendChild(el('div', 'rv-ph'));
     stripHead(v.currentTime);
@@ -363,6 +372,82 @@ var RVUI = (function () {
     var x = (t - (V.w0 || 0)) / V.span * 100;
     h.style.display = x < 0 || x > 100 ? 'none' : '';
     h.style.left = x + '%';
+  }
+
+  // ---- Cut edge handles: every C mark gets a stick + dot at each edge (start: up, end: down). Press a dot and pull
+  // left or right past a 6 px dead zone: the edge steps one frame at a time, 3 per second, while the pull holds.
+  var drag = null, edgeEls = [], STEP_MS = 333;
+  function edgeFps() { return typeof FPS === 'number' && FPS > 0 ? FPS : 25; }
+  function edgeHandle(m, side) {
+    var h = el('div', 'rv-eh ' + (side === 'start' ? 'rv-ehs' : 'rv-ehe'));
+    h.title = (side === 'start' ? 'Start' : 'End') + ' of the cut: press and pull left or right to step frame by frame';
+    var stick = el('div', 'rv-est ' + (side === 'start' ? 'rv-ess' : 'rv-ese'));
+    var dot = el('div', 'rv-edot');
+    h.appendChild(dot);
+    h._stick = stick; h._side = side;
+    h.addEventListener('pointerdown', function (e) { edgeDown(e, m, side, h); });
+    h.addEventListener('pointermove', edgeMove);
+    h.addEventListener('pointerup', function (e) { e.stopPropagation(); endDrag(); });
+    h.addEventListener('pointercancel', function (e) { e.stopPropagation(); endDrag(); });
+    h.addEventListener('lostpointercapture', endDrag);
+    h.addEventListener('click', function (e) { e.stopPropagation(); });
+    return h;
+  }
+  function edgeX(t) {
+    var V = window.TVIEW || {}, dur = v.duration, span = V.span > 0 ? V.span : dur, w0 = V.span > 0 ? V.w0 || 0 : 0;
+    return (t - w0) / span * 100;
+  }
+  function layoutEdge(ent) {
+    var m = ent.m, l = edgeX(m.start), r = edgeX(m.end);
+    ent.blk.style.left = Math.max(0, l) + '%';
+    ent.blk.style.width = Math.max(0, Math.min(100, r) - Math.max(0, l)) + '%';
+    [[ent.hs, l], [ent.he, r]].forEach(function (p) {
+      var h = p[0]; if (!h) return;
+      var vis = p[1] >= 0 && p[1] <= 100;
+      h.style.display = vis ? '' : 'none';
+      h.style.left = p[1] + '%';
+      if (h._stick) { h._stick.style.display = vis ? '' : 'none'; h._stick.style.left = p[1] + '%'; }
+    });
+  }
+  function edgeDown(e, m, side, h) {
+    e.stopPropagation(); e.preventDefault();
+    if (drag) endDrag();
+    try { h.setPointerCapture(e.pointerId); } catch (err) {}
+    v.pause();
+    drag = {m: m, side: side, x0: e.clientX, dir: 0, timer: null, changed: false, h: h};
+    h.classList.add('on');
+  }
+  function edgeMove(e) {
+    if (!drag) return;
+    e.stopPropagation();
+    var d = window.RV.pullDir(e.clientX - drag.x0);
+    if (d === drag.dir) return;
+    drag.dir = d;
+    clearInterval(drag.timer); drag.timer = null;
+    if (!d) return;
+    edgeStep1();   // the first step comes at once, so a short pull still moves one frame
+    drag.timer = setInterval(edgeStep1, STEP_MS);
+  }
+  function edgeStep1() {
+    var d = drag; if (!d || !d.dir) return;
+    var m = d.m, fps = edgeFps(), t = m[d.side], RVh = window.RV;
+    var n = RVh.edgeClamp(m, d.side, RVh.edgeStep(t, d.dir, fps), fps, v.duration);
+    n = Math.round(n * 1e6) / 1e6;
+    if (n === t) return;
+    m[d.side] = n; d.changed = true;
+    marks.sort(function (a, b) { return a.start - b.start; });
+    save();            // same path as the Start/End keys: one drag is one Undo step (changes <1 s apart merge)
+    v.pause(); v.currentTime = n;
+    edgeEls.forEach(layoutEdge); stripHead(v.currentTime);
+    say((d.side === 'start' ? 'Start' : 'End') + ' ' + fmtc(n));
+    draw();
+  }
+  function endDrag() {
+    var d = drag; if (!d) return;
+    clearInterval(d.timer); d.timer = null;
+    drag = null;
+    d.h.classList.remove('on');
+    if (d.changed) render();
   }
   // press or drag on an empty part of the strip: move the playhead there
   var scrub = false;
@@ -400,6 +485,7 @@ var RVUI = (function () {
     v.addEventListener('seeked', function () { skipping = false; clearTimeout(skipT); draw(); });
     var stp = document.getElementById('strip');
     if (stp) { stp.addEventListener('pointerdown', stripDown); stp.addEventListener('pointermove', stripMove); ['pointerup', 'pointercancel'].forEach(function (ev) { stp.addEventListener(ev, stripUp); }); }
+    document.addEventListener('visibilitychange', function () { if (document.hidden) endDrag(); });
     v.addEventListener('durationchange', drawStrip);
     v.addEventListener('loadedmetadata', drawStrip);
     // the page re-sizes the canvas 200 ms after a full-screen change; also do it on the next frame so the overlay covers the new size at once
