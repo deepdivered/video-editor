@@ -539,7 +539,8 @@ def run_once(root, impl=None, **opts):
             mode = cl.mode_of(body)
             if mode == "lucky":
                 _auto_render(root, slug)
-            elif mode == "quick":
+            elif mode == "quick" and not [
+                    n for n in projects._requests_for(qd, slug) if n.endswith("-gallery.json")]:
                 projects.queue_request(root, "gallery", slug, {"scope": "edges", "render_button": True})
         return result
     finally:

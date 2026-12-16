@@ -535,6 +535,14 @@ class AutoRenderTest(Base):
         self.assertEqual((body["kind"], body["scope"], body["render_button"]),
                          ("gallery", "edges", True))
 
+    def test_runner_after_lucky_quick_no_second_gallery(self):
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
+        projects.queue_request(self.root, "gallery", self.slug, {"scope": "edges"})
+        g = self.galleries()[0]   # a later stamp, so the lucky job is picked first
+        os.rename(os.path.join(self.qd, g), os.path.join(self.qd, "99999999T999999-" + g.split("-", 1)[1]))
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        self.assertEqual(len(self.galleries()), 1)
+
     def test_runner_after_lucky_normal_does_nothing(self):
         projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "normal"})
         self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")

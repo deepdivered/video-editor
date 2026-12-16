@@ -267,6 +267,7 @@ def _job_post(self,path,q):
             prof=_profile_ok(D.get('filters'))
             if 'mode' in D:
                 mode=D['mode']
+                if 'lucky' in D or 'auto_render' in D: return bad('send mode only')
                 if type(mode) is not str or mode not in ('normal','quick','lucky'): return bad('mode must be normal, quick or lucky')
             else:  # old clients: lucky + auto_render -> lucky, lucky alone -> quick, neither -> normal
                 lucky=D.get('lucky',False); auto=D.get('auto_render',False)

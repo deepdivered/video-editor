@@ -111,6 +111,16 @@ class Jobs(unittest.TestCase):
         self.assertEqual(self._job_flags({'lucky': False, 'auto_render': True})['mode'], 'normal')
         self.assertEqual(self._job_flags({'lucky': False})['mode'], 'normal')
 
+    def test_job_mode_with_old_fields_refused(self):
+        for extra in ({'mode': 'quick', 'lucky': True}, {'mode': 'normal', 'auto_render': False},
+                      {'mode': 'lucky', 'lucky': True, 'auto_render': True}):
+            body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
+            body.update(extra)
+            s, _, b = self.post('/api/job', body)
+            self.assertEqual(s, 400)
+            self.assertIn('send mode only', json.loads(b)['error'])
+        self.assertEqual(self.queue(), [])
+
     def test_job_old_flags_must_be_bool(self):
         for extra in ({'lucky': 'yes'}, {'lucky': True, 'auto_render': 1}):
             body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
