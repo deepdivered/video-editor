@@ -689,3 +689,30 @@ test('edgeSeek shows the kept frame, never inside the cut', () => {
   assert.equal(RV.edgeSeek('start', 0, 25), 0);
   assert.equal(RV.edgeSeek('end', 12.5, 25), 12.5);
 });
+
+// ---- gallery buttons, links, states (Task 6) ----
+const GH = 'https://hal9000-admin.tailf9328.ts.net:8798';
+test('linkify escapes first and links only the gallery host', () => {
+  const u = GH + '/m-review-20261216T101010Z/index.html';
+  assert.equal(RV.linkify('Gallery ready: ' + u), 'Gallery ready: <a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>');
+  assert.equal(RV.linkify('<b>x</b> & "y"'), '&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;');
+  for (const bad of ['http://hal9000-admin.tailf9328.ts.net:8798/a/index.html', 'https://evil.example/a', 'https://hal9000-admin.tailf9328.ts.net:8799/a',
+    'https://hal9000-admin.tailf9328.ts.net:8798.evil.example/a', 'https://xhal9000-admin.tailf9328.ts.net:8798/a', 'javascript:alert(1)']) {
+    assert.ok(!RV.linkify(bad).includes('<a '), bad);
+  }
+  assert.ok(!RV.linkify('see ' + GH + '/a"><script>x</script>').includes('<script>'));
+  assert.equal(RV.linkify('see ' + GH + '/a/b.html.').endsWith('</a>.'), true);
+  assert.equal(RV.linkify(null), '');
+});
+test('canGallery only when ready or rendered and nothing is busy', () => {
+  assert.equal(RV.canGallery({state: 'ready'}), true);
+  assert.equal(RV.canGallery({state: 'rendered'}), true);
+  for (const s of ['running', 'queued', 'waiting for you', 'needs you', 'render queued', 'done', '', undefined]) assert.equal(RV.canGallery({state: s}), false, String(s));
+  assert.equal(RV.canGallery({state: 'running', stale: true}), false);
+  assert.equal(RV.canGallery(null), false);
+});
+test('waiting for you is busy', () => {
+  assert.equal(RV.jobBusy({state: 'waiting for you'}), true);
+  assert.equal(RV.canApprove({state: 'waiting for you'}), false);
+  assert.equal(RV.pollAction({rev: 1, dirty: false, busy: true}, {rev: 1, job: {state: 'waiting for you'}}), 'status');
+});

@@ -112,3 +112,5 @@ body.rvj-on{overflow:hidden}
 .rv-eh.on .rv-edot{background:#fff;transform:scale(1.4)}
 .rv-est{position:absolute;width:2px;margin-left:-1px;background:#ff6b6b;pointer-events:none;z-index:2}
 .rv-ess{top:14px;height:8px}.rv-ese{top:46px;height:8px}
+.seg .rv-gal,#jobst .rv-gal{font-size:13px;padding:2px 10px;margin-left:4px}.seg .rv-gal{order:2}.rv-needs-i a{color:#6bb6ff;text-decoration:underline}
+#jobst.rv-js-waitingforyou{color:#ffd23f}

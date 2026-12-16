@@ -225,6 +225,11 @@ var RVUI = (function () {
     var nb = el('button', 'rv-nb', 'Note');
     nb.onclick = function () { open(m); };
     add(nb);
+    if (m.mode === 'C' && m.id != null && isProj() && window.RV.canGallery(PROJ.job)) {
+      var gb = el('button', 'rv-gal', 'Gallery');
+      gb.onclick = function () { makeGallery(m.id); };
+      add(gb);
+    }
     if (txt || st) add(el('span', 'rv-br'));   // second line: status, OK / Reopen, note text
   }
   // ---- Cut overlay, skip cuts, timeline strip, settings ----
@@ -759,6 +764,32 @@ var RVUI = (function () {
       s.appendChild(document.createTextNode(' '));
       s.appendChild(ab);
     }
+    if (window.RV.canGallery(j)) {
+      s.appendChild(document.createTextNode(' Review the cuts in a gallery? '));
+      var gb = el('button', 'rv-gal', galBusy ? 'Making…' : 'Make gallery');
+      gb.disabled = galBusy;
+      gb.onclick = function () { makeGallery(null); };
+      s.appendChild(gb);
+    }
+  }
+  // Gallery: the server makes the page (a job step); the link comes back as a Needs line.
+  var galBusy = false;
+  function makeGallery(markId) {
+    if (!isProj() || galBusy) return;
+    var f = PROJ.file;
+    galBusy = true; renderJob();
+    var flush = function () { return saving ? saving.then(flush) : Promise.resolve(); };
+    flush().then(function () {
+      return postJSON('/api/gallery?slug=' + encodeURIComponent(f.slice(5)) + (markId != null ? '&mark=' + encodeURIComponent(markId) : ''), {});
+    }).then(function (r) {
+      if (!r.ok) { say(errText(r)); return; }
+      say('Making gallery… the link appears under Needs in a minute or two');
+      if (isProj() && PROJ.file === f) PROJ.job = Object.assign({}, PROJ.job, {state: 'queued'});
+      return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
+        if (!isProj() || PROJ.file !== f) return;
+        PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items; PROJ.last_render = d.last_render;
+      }).catch(function () {});
+    }).then(function () { galBusy = false; renderReview(); });
   }
 
   // Approve & render: full screen. The server's plain-words list (categories, actions, fixed notes and times only),
@@ -927,7 +958,7 @@ var RVUI = (function () {
     b.hidden = !L.length;
     if (!L.length) return;
     b.appendChild(el('div', 'rv-needs-h', 'Needs you'));
-    L.forEach(function (t) { b.appendChild(el('div', 'rv-needs-i', t)); });
+    L.forEach(function (t) { var d = el('div', 'rv-needs-i'); d.innerHTML = window.RV.linkify(t); b.appendChild(d); });
   }
 
   // Send notes to Claude: project ids only; enabled when there are open notes. Saves are flushed first.
