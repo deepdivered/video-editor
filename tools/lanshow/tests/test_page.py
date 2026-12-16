@@ -1,0 +1,30 @@
+import os, re, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import page
+
+FR = [{"file": "f1.0.jpg", "t": 1.0, "label": "0:01.0", "group": "cut 1"},
+      {"file": "f1.5.jpg", "t": 1.5, "label": "0:01.5", "group": "cut 1"}]
+
+
+class PageTest(unittest.TestCase):
+    def test_page_has_checkboxes_and_buttons(self):
+        h = page.build(FR, "Q?", False)
+        self.assertEqual(len(re.findall(r'<input type=checkbox', h)), 2)
+        for b in ('Back', 'Next', 'Keep all', 'Cut all', 'Send answer'):
+            self.assertIn(b, h)
+        self.assertNotIn('Render', h)
+        self.assertIn('Render', page.build(FR, "Q?", True))
+
+    def test_hidden_tile(self):
+        h = page.build([{"file": None, "t": 2.0, "label": "0:02.0", "group": "g"}], "Q", False)
+        self.assertIn('hidden: could not blur safely', h)
+        self.assertNotIn('<img src', h)
+        self.assertNotIn('null.jpg', h)
+
+    def test_script_close_in_question_is_escaped(self):
+        h = page.build(FR, "</script><b>", False)
+        self.assertEqual(h.count('</script>'), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
