@@ -276,6 +276,22 @@ class BriefTests(Base):
         self.assertNotIn("unsure", m["b2"])
         self.assertNotIn("unsure", m["c1"])
 
+    def test_report_deletes_frame_images_in_scratch(self):
+        # M3: contact sheets and frames never outlive the job (Ed never wants frames kept)
+        scratch = os.path.join(self.projdir, "scratch")
+        os.makedirs(os.path.join(scratch, "blurfix", "b1"))
+        files = {n: os.path.join(scratch, n) for n in ("c001-coarse.jpg", "review-b01.json")}
+        files["deep"] = os.path.join(scratch, "blurfix", "b1", "orig-000101.000.jpg")
+        for f in files.values():
+            open(f, "w").close()
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": []})
+        self.record("report", V.report_impl(self.projdir, self.req))
+        self.assertFalse(os.path.exists(files["c001-coarse.jpg"]))
+        self.assertFalse(os.path.exists(files["deep"]))
+        self.assertTrue(os.path.exists(files["review-b01.json"]))
+
     def test_report_lists_needs(self):
         self.write_project(marks=[M("a", 10.0, 10.5), B("b1", 100.0, 105.0),
                                   {"id": "c1", "mode": "C", "start": 50.0, "end": 80.0,

@@ -895,8 +895,24 @@ def _made(path):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+FRAME_EXTS = (".jpg", ".jpeg", ".png")
+
+
+def delete_frames(projdir):
+    """Remove every frame image / contact sheet under this run's scratch/ (Ed never wants
+    frames kept). Other scratch files (answers, logs) stay."""
+    for d, _, names in os.walk(os.path.join(projdir, "scratch")):
+        for n in names:
+            if n.lower().endswith(FRAME_EXTS):
+                try:
+                    os.unlink(os.path.join(d, n))
+                except OSError:
+                    pass
+
+
 def report_impl(projdir, req):
     root, slug, kind = req["root"], req["slug"], req.get("kind")
+    delete_frames(projdir)
     lists, cleared = [], set()
     for step in _steps(kind):
         if step.id == "report":
