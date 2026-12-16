@@ -15,6 +15,9 @@ the pan (crop scaled back into the picture area only, so the bars stay), then
 the cut overlay (dim black + red label). ffmpeg decodes at width x height and
 encodes libx264 -preset veryfast with the source audio through `af`.
 
+publish() and finish_pending() take a naming (name(title, n), next_number(names, title));
+render_final.py passes its own, so both scripts share one publish path.
+
 Output: <out_dir>/<Title> - draft N (low-res).mp4 with N one above the highest
 existing draft of that title, picked after the render (a reserved name, then
 an atomic replace), so an interrupted render never takes a number. The result
@@ -26,6 +29,7 @@ the video stream's start), and the encoder offsets the video by t0 to match
 the audio. Only cv2/numpy work
 needs the container; the naming functions are pure (tested on the host).
 """
+import collections
 import json
 import math
 import os
@@ -63,6 +67,10 @@ def next_draft_number(names, title):
     return max(ns) + 1 if ns else 1
 
 
+Naming = collections.namedtuple("Naming", "name next_number")
+DRAFT_NAMING = Naming(draft_name, next_draft_number)  # publish()'s default; render_final.py has its own
+
+
 def write_json(path, obj):
     with open(path + ".tmp", "w") as f:
         json.dump(obj, f)
@@ -77,14 +85,14 @@ def read_json(path):
         return None
 
 
-def publish(tmp, out_dir, title, result, h):
+def publish(tmp, out_dir, title, result, h, naming=DRAFT_NAMING):
     """Move tmp to the next free draft name; returns the result {name, n, path, hash}.
 
     The name is written to `result` as pending before it is reserved, so a stop at any
     point leaves a record finish_pending() can complete: no draft N goes unrecorded."""
-    n = next_draft_number(os.listdir(out_dir), title)
+    n = naming.next_number(os.listdir(out_dir), title)
     while True:
-        name = draft_name(title, n)
+        name = naming.name(title, n)
         final = os.path.join(out_dir, name)
         res = {"name": name, "n": n, "path": out_dir + "/" + name, "hash": h}
         write_json(result, dict(res, pending=True, tmp=tmp))
@@ -100,7 +108,7 @@ def publish(tmp, out_dir, title, result, h):
         return res
 
 
-def finish_pending(result, title):
+def finish_pending(result, title, naming=DRAFT_NAMING):
     """Complete a publish that stopped after its pending record; returns the result or None.
 
     tmp still there -> the render was whole (pending is written after it): move it to
@@ -112,7 +120,7 @@ def finish_pending(result, title):
     final, tmp = p["path"], p.get("tmp")
     if tmp and os.path.exists(tmp):
         if os.path.exists(final) and os.path.getsize(final) > 0:
-            return publish(tmp, os.path.dirname(final), title, result, p["hash"])
+            return publish(tmp, os.path.dirname(final), title, result, p["hash"], naming)
         os.replace(tmp, final)
         os.chmod(final, 0o664)
     elif not (os.path.exists(final) and os.path.getsize(final) > 0):
