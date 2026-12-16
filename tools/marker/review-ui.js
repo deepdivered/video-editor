@@ -458,7 +458,7 @@ var RVUI = (function () {
   function openJob() {
     var b = jobPanel(), sp = $id('setp');
     close(); if (sp) sp.hidden = true;
-    J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false;
+    J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false; J.lucky = false; J.auto = false;
     b.hidden = false;
     document.body.classList.add('rvj-on');
     drawJob();
@@ -600,13 +600,17 @@ var RVUI = (function () {
     };
     bb.appendChild(rs); bb.appendChild(sv);
     body.appendChild(bb);
+    var hs = sec(body, 'Hands-off');
+    hs.appendChild(tick("I'm feeling lucky", J.lucky, function (on) { J.lucky = on; if (!on) J.auto = false; drawJob(); }).label);
+    if (J.lucky) hs.appendChild(tick('Auto render', J.auto, function (on) { J.auto = on; }).label);
   }
   function summary(P) {
     var on = [];
     Object.keys(P.words).forEach(function (c) { Object.keys(P.words[c].words).forEach(function (w) { if (P.words[c].words[w]) on.push(w); }); });
     var sc = Object.keys(P.scenes).map(function (k) { return P.scenes[k].label + ': ' + P.scenes[k].value; });
     return [['Movie', J.movie], ['Mute', on.length ? on.join(', ') : 'nothing'], ['Scenes', sc.join(' · ')],
-      ['Music', P.music.change_music ? 'change, folder ' + P.music.folder + (P.music.no_repeats ? ', no repeats' : '') : 'keep']];
+      ['Music', P.music.change_music ? 'change, folder ' + P.music.folder + (P.music.no_repeats ? ', no repeats' : '') : 'keep'],
+      ['Hands-off', !J.lucky ? 'no' : J.auto ? 'Claude reviews and renders' : 'Claude reviews, then hands off to you']];
   }
   function drawGo(body) {
     var s = sec(body, 'Ready to start');
@@ -620,7 +624,7 @@ var RVUI = (function () {
   function go() {
     if (J.busy) return;
     J.busy = true; drawJob(); jobErr('Starting…');
-    postJSON('/api/job', {movie: J.movie, filters: J.prof}).then(function (r) {
+    postJSON('/api/job', window.RV.jobBody(J.movie, J.prof, J.lucky, J.auto)).then(function (r) {
       J.busy = false;
       if (!r.ok) { drawJob(); jobErr(errText(r)); say(errText(r)); return; }
       closeJob();

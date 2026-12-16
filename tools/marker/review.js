@@ -424,10 +424,14 @@ var RV = (function () {
   function modeTag(mode) {
     return Object.prototype.hasOwnProperty.call(TAG, mode) ? {cls: mode, label: TAG[mode]} : {cls: 'B', label: 'BLUR'};
   }
+  // Body for POST /api/job. auto_render only counts while lucky is on (the server ignores it otherwise too).
+  function jobBody(movie, prof, lucky, autoRender) {
+    return {movie: movie, filters: prof, lucky: !!lucky, auto_render: !!lucky && !!autoRender};
+  }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows, jobBody:jobBody};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

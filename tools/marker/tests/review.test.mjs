@@ -618,3 +618,15 @@ test('canApprove only when the job is ready or rendered; rendered is not busy', 
   assert.equal(RV.jobBusy({state: 'rendered'}), false);
   assert.equal(RV.jobBusy({state: 'render queued'}), true);
 });
+
+test('jobBody drops auto_render without lucky', () => {
+  const prof = {a: 1};
+  assert.deepEqual(RV.jobBody('m.mkv', prof, false, true), {movie: 'm.mkv', filters: prof, lucky: false, auto_render: false});
+  assert.deepEqual(RV.jobBody('m.mkv', prof), {movie: 'm.mkv', filters: prof, lucky: false, auto_render: false});
+});
+
+test('jobBody passes both', () => {
+  const prof = {a: 1};
+  assert.deepEqual(RV.jobBody('m.mkv', prof, true, true), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: true});
+  assert.deepEqual(RV.jobBody('m.mkv', prof, true, false), {movie: 'm.mkv', filters: prof, lucky: true, auto_render: false});
+});
