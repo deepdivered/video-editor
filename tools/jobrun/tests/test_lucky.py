@@ -27,7 +27,7 @@ def leave(i, s, e, **kw):
 
 def story(i, s, e, **kw):
     m = {"id": i, "mode": "C", "start": s, "end": e, "by": "claude",
-         "reason": "Sex scene: story matters", "note": "she tells him the truth"}
+         "reason": "Heavy petting: story matters", "note": "she tells him the truth"}
     m.update(kw)
     return m
 
@@ -40,7 +40,7 @@ class Items(unittest.TestCase):
     def test_kinds_and_order(self):
         marks = [story("s", 100, 130), flag("f", 10, 12), leave("l", 50, 60),
                  {"id": "x", "mode": "C", "start": 1, "end": 2, "by": "claude",
-                  "reason": "Nudity: detector hit"}]
+                  "reason": "Swear word: detector hit"}]
         items = lucky.lucky_items(marks)
         self.assertEqual([(i["id"], i["kind"]) for i in items],
                          [("f", "flag"), ("l", "leave_cut"), ("s", "story_cut")])
@@ -123,7 +123,7 @@ class Apply(unittest.TestCase):
         self.assertEqual((b["start"], b["end"]), (115, 130))
         self.assertNotEqual(b["id"], "s")
         for h in (a, b):
-            self.assertEqual(h["reason"], "Sex scene: story matters")
+            self.assertEqual(h["reason"], "Heavy petting: story matters")
             self.assertEqual(h["note"], "she tells him the truth")
         self.assertEqual(lines, ["Lucky: kept 1:50–1:55 inside the cut 1:40–2:10 (story moment)"])
 
@@ -193,3 +193,86 @@ class Apply(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def sexcut(i, s, e, **kw):
+    m = {"id": i, "mode": "C", "start": s, "end": e, "by": "claude",
+         "reason": "Sex scene: guide lists it", "note": "she tells him the truth"}
+    m.update(kw)
+    return m
+
+
+class Edges(unittest.TestCase):
+    def run_one(self, marks, dur=None, **ans):
+        items = lucky.lucky_items(marks)
+        return lucky.apply_lucky(marks, items, [ans], dur=dur)
+
+    def test_edges_item_for_nudity_cut(self):
+        marks = [sexcut("a", 452.5, 517.0),
+                 {"id": "b", "mode": "C", "start": 10, "end": 20, "by": "claude",
+                  "reason": "Nudity: detector hit"},
+                 leave("c", 30, 40), story("d", 50, 60),
+                 sexcut("e", 70, 80, by="ed"), sexcut("f", 90, 95, touched=True),
+                 {"id": "g", "mode": "C", "start": 100, "end": 105, "by": "claude",
+                  "reason": "Swear word: detector hit"}]
+        items = lucky.lucky_items(marks)
+        self.assertEqual([(i["id"], i["kind"]) for i in items],
+                         [("b", "edges"), ("c", "leave_cut"), ("d", "story_cut"), ("a", "edges")])
+        a = [i for i in items if i["id"] == "a"][0]
+        self.assertEqual((a["start"], a["end"]), (452.5, 517.0))
+
+    def test_edges_trim_shorter(self):
+        new, lines = self.run_one([sexcut("a", 452.5, 517.0)], id="a", decision="spans",
+                                  spans=[[480.0, 484.0]])
+        self.assertEqual([(m["id"], m["start"], m["end"]) for m in new], [("a", 479.5, 484.5)])
+        self.assertEqual(new[0]["reason"], "Sex scene: guide lists it")
+        self.assertEqual(lines, ["Lucky: cut 7:32–8:37 now 7:59–8:04 (checked start and stop)"])
+
+    def test_edges_split_two_spans(self):
+        new, lines = self.run_one([sexcut("a", 452.5, 517.0)], id="a", decision="spans",
+                                  spans=[[455.0, 460.0], [470.0, 475.0]])
+        self.assertEqual([(m["start"], m["end"]) for m in new], [(454.5, 460.5), (469.5, 475.5)])
+        self.assertEqual(new[0]["id"], "a")
+        self.assertNotIn(new[1]["id"], ("a", None))
+        for m in new:
+            self.assertEqual((m["reason"], m["note"], m["by"], m["mode"]),
+                             ("Sex scene: guide lists it", "she tells him the truth", "claude", "C"))
+        self.assertEqual(lines, ["Lucky: cut 7:32–8:37 now 7:34–7:40, 7:49–7:55 (checked start and stop)"])
+
+    def test_edges_grow_capped(self):
+        m = sexcut("a", 100, 120)
+        new, lines = self.run_one([m], id="a", decision="spans", spans=[[90.0, 130.0]], dur=1000)
+        self.assertEqual([(x["start"], x["end"]) for x in new], [(89.5, 130.5)])
+        for spans in ([[89.9, 110]], [[100, 130.1]], [[110, 100]], [[100, 105], [104, 110]],
+                      [[100, 101]] * 5, [], "x", [[1]]):
+            new, lines = self.run_one([m], id="a", decision="spans", spans=spans)
+            self.assertEqual(new, [m], spans)
+            self.assertEqual(lines, ["Lucky: cut 1:40–2:00 kept as is (spans not usable)"], spans)
+
+    def test_edges_clamped_to_film(self):
+        new, _ = self.run_one([sexcut("a", 0.2, 20)], id="a", decision="spans",
+                              spans=[[0.1, 19.9]], dur=20.0)
+        self.assertEqual([(x["start"], x["end"]) for x in new], [(0.0, 20.0)])
+
+    def test_edges_unsure_keeps(self):
+        m = sexcut("a", 100, 120)
+        new, lines = self.run_one([m], id="a", decision="spans", spans=[[105, 110]], unsure=True)
+        self.assertEqual(new, [m])
+        self.assertEqual(lines, ["Lucky: cut 1:40–2:00 checked, kept as is"])
+        new, lines = self.run_one([m], id="a", decision="keep")
+        self.assertEqual((new, lines), ([m], ["Lucky: cut 1:40–2:00 checked, kept as is"]))
+
+    def test_edges_gap_under_1s_merged(self):
+        new, lines = self.run_one([sexcut("a", 100, 140)], id="a", decision="spans",
+                                  spans=[[105, 110], [111.5, 115]])
+        self.assertEqual([(x["start"], x["end"]) for x in new], [(104.5, 115.5)])
+        new, _ = self.run_one([sexcut("a", 100, 140)], id="a", decision="spans",
+                              spans=[[105, 110], [112.0, 115]])
+        self.assertEqual(len(new), 2)
+
+    def test_edges_not_applied_in_recheck(self):
+        m = sexcut("a", 100, 120)
+        new, lines = lucky.apply_lucky([m], lucky.lucky_items([m]),
+                                       [{"id": "a", "decision": "spans", "spans": [[105, 110]]}],
+                                       recheck=True)
+        self.assertEqual(new, [m])

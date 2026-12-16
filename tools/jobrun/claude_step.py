@@ -432,8 +432,23 @@ def _check_hit(a):
 
 
 LUCKY_DECISIONS = {"flag": ("ok", "cut"), "leave_cut": ("remove", "keep"),
-                   "story_cut": ("keep", "split")}   # as lucky.DECISIONS
+                   "story_cut": ("keep", "split"),
+                   "edges": ("spans", "keep")}   # as lucky.DECISIONS
 LUCKY_NOTE_MAX = 120
+
+
+def _lucky_spans_errors(sp):
+    """spans: 1-4 [from, to] pairs of numbers, from < to, ascending and not overlapping."""
+    if not (isinstance(sp, list) and 1 <= len(sp) <= 4):
+        return ["spans must be 1 to 4 [from, to] pairs on spans"]
+    prev = None
+    for p in sp:
+        if not (isinstance(p, list) and len(p) == 2 and all(_num(x) for x in p)):
+            return ["each span must be two numbers [from, to]"]
+        if not p[0] < p[1] or (prev is not None and p[0] < prev):
+            return ["spans must have from < to, ascending, not overlapping"]
+        prev = p[1]
+    return []
 
 
 def lucky_answer_errors(a, item):
@@ -451,6 +466,10 @@ def lucky_answer_errors(a, item):
             e.append("keep must be two numbers [from, to] on split")
     elif "keep" in a:
         e.append("keep only goes with split")
+    if d == "spans":
+        e += _lucky_spans_errors(a.get("spans"))
+    elif "spans" in a:
+        e.append("spans only goes with spans")
     if "unsure" in a and not isinstance(a["unsure"], bool):
         e.append("unsure must be true or false")
     if "note" in a and not (isinstance(a["note"], str) and len(a["note"]) <= LUCKY_NOTE_MAX):

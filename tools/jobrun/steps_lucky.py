@@ -1,7 +1,8 @@
 """Claude steps of the lucky job: lucky_review and lucky_recheck.
 
 lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would leave" cuts
-        and story cuts; a story cut also carries its story text, the mark's note). They go to
+        and story cuts; nudity/sex cuts are "edges" items: their start and stop are checked; a story
+        or edges item also carries its story text, the mark's note; the film length clamps spans). They go to
         claude_step.run_batched("lucky_review", ..., "lucky", {movie, recheck: "no"}). The
         answers are applied in ONE projects.update_marks call on the marks read inside it:
         an item whose live mark no longer has the same (id, kind, start, end) (Ed changed marks while the
@@ -21,6 +22,7 @@ from jobrun import approval
 from jobrun import checklist as cl
 from jobrun import claude_step
 from jobrun import lucky
+from jobrun import steps_scene
 import projects
 
 CONTAINER_IN = "/videos/in"
@@ -35,7 +37,7 @@ def _items(marks):
     notes = {m.get("id"): approval._story(m) for m in marks if isinstance(m, dict)}
     out = []
     for it in lucky.lucky_items(marks):
-        if it["kind"] == "story_cut":
+        if it["kind"] in ("story_cut", "edges"):
             it = dict(it, story=notes.get(it["id"]))
         out.append(it)
     return out
@@ -58,7 +60,7 @@ def _key(i):
     return (i["id"], i["kind"], round(float(i["start"]), 3), round(float(i["end"]), 3))
 
 
-def _apply(root, slug, items, answers, recheck):
+def _apply(root, slug, items, answers, recheck, dur=None):
     """Apply every answer in one locked update_marks; (lines, needs, changed)."""
     res = {"lines": [], "needs": [], "changed": 0}
 
@@ -69,7 +71,7 @@ def _apply(root, slug, items, answers, recheck):
         asked = [i for i in items if _key(i) in live]
         before = {m.get("id"): m for m in marks if isinstance(m, dict)}
         for a in answers:   # one at a time, so an unsure answer's own lines are known
-            marks, ln = lucky.apply_lucky(marks, asked, [a], recheck=recheck)
+            marks, ln = lucky.apply_lucky(marks, asked, [a], recheck=recheck, dur=dur)
             res["lines"] += ln
             if a.get("unsure") is True:
                 res["needs"] += ln
@@ -93,7 +95,9 @@ def _run(step_id, projdir, req, recheck):
     data = claude_step.run_batched(step_id, items, "lucky",
                                    {"movie": movie, "recheck": "yes" if recheck else "no"},
                                    projdir)
-    lines, needs, changed = _apply(root, slug, items, data["answers"], recheck)
+    dur = (steps_scene.film_duration(movie)
+           if any(i["kind"] == "edges" for i in items) else None)
+    lines, needs, changed = _apply(root, slug, items, data["answers"], recheck, dur)
     if needs:
         projects.add_needs(root, slug, needs)
     return {"ok": True, "items": len(items), "ids": [i["id"] for i in items],

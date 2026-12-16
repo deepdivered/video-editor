@@ -56,7 +56,7 @@ class Base(unittest.TestCase):
         with open(inputs["batch_file"]) as f:
             items = json.load(f)["items"]
         self.asked.append((prompt_name, inputs, [i["id"] for i in items]))
-        keep = {"flag": "ok", "leave_cut": "keep", "story_cut": "keep"}
+        keep = {"flag": "ok", "leave_cut": "keep", "story_cut": "keep", "edges": "keep"}
         answers = [dict(self.replies.get(i["id"], {"decision": keep[i["kind"]]}), id=i["id"])
                    for i in items]
         with open(out_file, "w") as f:
@@ -185,7 +185,7 @@ class StepsTest(Base):
                                                  "note": "x" * 120}, items[0]), [])
         self.assertTrue(cs.lucky_answer_errors({"id": "f", "decision": "cut", "note": "x" * 121}, items[0]))
         self.assertTrue(cs.lucky_answer_errors({"id": "f", "decision": "cut", "unsure": "yes"}, items[0]))
-        st = {"id": "s", "kind": "story_cut", "start": 100, "end": 130, "category": "Sex scene"}
+        st = {"id": "s", "kind": "story_cut", "start": 100, "end": 130, "category": "Heavy petting"}
         self.assertEqual(cs.lucky_answer_errors({"id": "s", "decision": "split", "keep": [110, 120]}, st), [])
         self.assertTrue(cs.lucky_answer_errors({"id": "s", "decision": "split"}, st))
         self.assertTrue(cs.lucky_answer_errors({"id": "s", "decision": "split", "keep": [110]}, st))
@@ -228,3 +228,42 @@ class StepsTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidatorEdges(unittest.TestCase):
+    def test_validator_edges_spans(self):
+        it = {"id": "e", "kind": "edges", "start": 100, "end": 130, "category": "Sex scene"}
+        ok = lambda **k: cs.lucky_answer_errors(dict({"id": "e"}, **k), it)
+        self.assertEqual(ok(decision="keep"), [])
+        self.assertEqual(ok(decision="spans", spans=[[101, 105]]), [])
+        self.assertEqual(ok(decision="spans", spans=[[101, 105], [110, 112], [120, 121], [125, 126]]), [])
+        self.assertTrue(ok(decision="spans"))
+        self.assertTrue(ok(decision="spans", spans=[]))
+        self.assertTrue(ok(decision="spans", spans=[[1, 2]] * 5))
+        self.assertTrue(ok(decision="spans", spans=[[105, 101]]))
+        self.assertTrue(ok(decision="spans", spans=[[101, 105], [104, 110]]))
+        self.assertTrue(ok(decision="spans", spans=[[101, "a"]]))
+        self.assertTrue(ok(decision="spans", spans=[[101]]))
+        self.assertTrue(ok(decision="keep", spans=[[101, 105]]))
+        self.assertTrue(ok(decision="split", keep=[105, 110]))
+        self.assertTrue(ok(decision="cut"))
+
+
+class EdgesStep(Base):
+    def test_edges_applied_with_film_duration(self):
+        self.put_marks([{"id": "a", "mode": "C", "start": 452.5, "end": 517.0, "by": "claude",
+                         "reason": "Sex scene: guide lists it"}])
+        self.replies = {"a": {"decision": "spans", "spans": [[455.0, 460.0], [470.0, 475.0]]}}
+        with mock.patch.object(steps_lucky.steps_scene, "film_duration", return_value=5000.0):
+            data = self.run_step("lucky_review")
+        self.assertEqual([(m["start"], m["end"]) for m in self.marks()],
+                         [(454.5, 460.5), (469.5, 475.5)])
+        self.assertEqual(data["lines"], ["Lucky: cut 7:32–8:37 now 7:34–7:40, 7:49–7:55 (checked start and stop)"])
+
+    def test_recheck_does_not_offer_edges(self):
+        self.put_marks([{"id": "a", "mode": "C", "start": 452.5, "end": 517.0, "by": "claude",
+                         "reason": "Sex scene: guide lists it"}])
+        self.run_step("lucky_review")
+        self.asked.clear()
+        data = self.run_step("lucky_recheck")
+        self.assertEqual((self.asked, data["items"]), ([], 0))
