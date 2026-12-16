@@ -192,6 +192,32 @@ def job_update(root, slug, state=None, step=None, log=None, needs=None):
         return proj
 
 
+def add_needs(root, slug, lines):
+    """Append lines to job.needs (no duplicates) under the project lock. Never changes rev.
+
+    job_update(needs=...) replaces the list; this keeps lines other steps added."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        needs = list(job.get('needs') or [])
+        for line in lines:
+            if line not in needs:
+                needs.append(line)
+        job['needs'] = needs
+        proj['job'] = job
+        _write(root, slug, proj)
+        return proj
+
+
+def set_guide_items(root, slug, items):
+    """Replace guide_items under the project lock. Never changes rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        proj['guide_items'] = list(items)
+        _write(root, slug, proj)
+        return proj
+
+
 def set_job_state(root, slug, state):
     """Set project.job.state, keeping the rest of job; rev unchanged."""
     return job_update(root, slug, state=state)

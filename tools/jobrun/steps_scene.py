@@ -5,9 +5,17 @@ validates and records it. register(register_impl) installs the impls and the
 validators below (runner._load_impls calls it). Times only: no step output
 holds frame images or their paths.
 
-guides      claude_step.ask("guides") -> scratch/guides.json, recorded as is:
-            {ok, sites_tried, items:[{text, sources, t0?, t1?}]}. Valid if
-            items is non-empty or sites_tried names >= 4 different sites.
+All Leave    When every scene action in the request filters is "leave" the job
+            is words only: guides, scan, scan2, candidates and review record a
+            valid result with skipped: "all scene types on Leave" and run
+            nothing. subs still runs (the words step needs it).
+guides      claude_step.ask("guides") -> scratch/guides.json, recorded with
+            needs added: {ok, sites_tried, items:[{text, sources, t0?, t1?}],
+            needs}. Valid if items is non-empty or sites_tried names >= 4
+            different sites. Also writes project.guide_items =
+            [{text, sources, t0?, t1?, found_mark_id: null}]
+            (projects.set_guide_items, no rev bump); the marks step (Task 7)
+            fills found_mark_id. No items adds the needs line NO_GUIDE_NEED.
 subs        Best sidecar .srt next to the movie (most bracketed sound notes,
             scenefind's rule); if none has >= 5 notes, ask the editor API
             (/api/sub_fetch) once and look again. A found .srt is time-matched
@@ -17,15 +25,17 @@ subs        Best sidecar .srt next to the movie (most bracketed sound notes,
             notes, needs}. A non-hearing-impaired .srt is still given (the
             words step can use it) but the sound scan skips it, so it gets
             the same needs line as no .srt. needs lines are appended to
-            project.job.needs (add_needs: under the project lock, never
-            changes rev) and also kept in the output, because the runner
+            project.job.needs (projects.add_needs: under the project lock,
+            never changes rev) and also kept in the output, because the runner
             clears job.needs when a job resumes; the report step should
             gather needs from step outputs.
-scan        scenefind.py <movie> run in the foreground (no --bg), cwd its
-            folder, 6 h timeout; with --scan-json when finds/<slug>/scan.json
+scan        scenefind.py <movie> --max 999 run in the foreground (no --bg),
+            cwd its folder, 6 h timeout; with --scan-json when finds/<slug>/scan.json
             already holds a picture scan. Its candidates.json is copied in
             without the contact-sheet fields: {ok, candidates:[{kind, start,
-            end, body, n, notes}], finds_dir, scan_json, sound_json, report}.
+            end, body, n, notes}], kept, left_out, finds_dir, scan_json,
+            sound_json, report}; left_out is the count report.md says
+            scenefind dropped over --max (0 when it says nothing).
 scan2       tools/scan2.py in the video-editor container (docker exec, nice 19)
             over the whole film at 1 frame/s, 6 h timeout. The script writes
             times and scores only to scratch/scan2.json; ranges are made here
@@ -82,6 +92,9 @@ WHY_ORDER = ("picture", "sound", "vit", "guide")
 SCAN_KINDS = {"STRONG": ("picture", "sound"), "PICTURE": ("picture",), "SOUND": ("sound",)}
 SCENE_FIELDS = ("kind", "start", "end", "body", "n", "notes")
 
+SKIPPED = "all scene types on Leave"
+SCAN_MAX = 999            # scenefind --max: keep every candidate
+NO_GUIDE_NEED = "no parents guide lists this film: scene list is detector-only"
 NO_SUBS_NEED = "subtitles need clicks: sound scan skipped"
 ALIGN_NEED = "subtitles not time-matched (shift 0 used): check sound-scan and swear times"
 
@@ -130,14 +143,19 @@ def finds_slug(movie):
 
 
 def title_query(movie):
-    """scenefind's search text for a movie file name."""
+    """scenefind's search text for a movie file name.
+
+    Mirrors title_query() in scenefind.py (lines 49-52), which cannot be
+    imported: it runs main() at import."""
     t = re.sub(r"[._]+", " ", os.path.splitext(movie)[0])
     m = re.search(r"\b(19|20)\d\d\b", t)
     return (t[:m.start()] if m and m.start() > 0 else t).strip(" ([-")
 
 
 def best_srt(movie):
-    """(name, bracketed note count) of the best .srt next to the movie, or None."""
+    """(name, bracketed note count) of the best .srt next to the movie, or None.
+
+    Mirrors best_srt() in scenefind.py (lines 23-29), same BR regex (line 18)."""
     stem = os.path.splitext(movie)[0]
     best = None
     try:
@@ -178,21 +196,9 @@ def _step_output(projdir, step_id):
 
 
 def add_needs(root, slug, lines):
-    """Append lines to project.job.needs (no duplicates) under the lock; rev unchanged.
-
-    runner's job_update(needs=...) replaces the list, so it is not used here."""
-    if not lines:
-        return
-    with projects._lock(root, slug):
-        proj = projects.load(root, slug)
-        job = dict(proj.get("job") or {})
-        needs = list(job.get("needs") or [])
-        for line in lines:
-            if line not in needs:
-                needs.append(line)
-        job["needs"] = needs
-        proj["job"] = job
-        projects._write(root, slug, proj)
+    """projects.add_needs (append, no duplicates, no rev bump); nothing for no lines."""
+    if lines:
+        projects.add_needs(root, slug, lines)
 
 
 def _run(name, argv, timeout, log_path, cwd=None, on_kill=None):
@@ -239,6 +245,16 @@ def scene_actions(req):
     if not isinstance(scenes, dict):
         return {}
     return {k: v.get("value") for k, v in scenes.items() if isinstance(v, dict)}
+
+
+def all_leave(req):
+    """True when every scene action in the filters is Leave (words-only job)."""
+    actions = scene_actions(req)
+    return bool(actions) and all(v == "leave" for v in actions.values())
+
+
+def _skipped(**fields):
+    return dict({"ok": True, "skipped": SKIPPED}, **fields)
 
 
 # ---- pure merges ----
@@ -306,18 +322,33 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
 # ---- impls ----
 
 def guides_impl(projdir, req):
+    if all_leave(req):
+        return _skipped(sites_tried=[], items=[], needs=[])
     try:
         title = projects.load(req["root"], req["slug"]).get("title")
     except (OSError, ValueError, KeyError):
         title = None
     if not _text(title):
         title = projects.title_from_file(req["movie"])
-    return claude_step.ask("guides", {"title": title, "movie_file": req["movie"]},
+    data = claude_step.ask("guides", {"title": title, "movie_file": req["movie"]},
                            _scratch(projdir, "guides.json"), projdir=projdir)
+    data.pop("skipped", None)  # only this module may mark a step skipped
+    errors = validate_guides(data, projdir)
+    if errors:
+        raise cl.Invalid(errors)  # before touching the project
+    needs = [] if data["items"] else [NO_GUIDE_NEED]
+    keys = ("text", "sources", "t0", "t1")
+    projects.set_guide_items(req["root"], req["slug"],
+                             [dict({k: it[k] for k in keys if k in it}, found_mark_id=None)
+                              for it in data["items"]])
+    add_needs(req["root"], req["slug"], needs)
+    return dict(data, needs=needs)
 
 
 def align(movie, name):
-    """(shift, drift, msg) for a sidecar .srt; cached in scenefind's align.json."""
+    """(shift, drift, msg) for a sidecar .srt; cached in scenefind's align.json.
+
+    Mirrors align() in scenefind.py (lines 30-48): same API call and cache format."""
     out = os.path.join(FINDS_DIR, finds_slug(movie))
     cf = os.path.join(out, "align.json")
     c = _read_json(cf)
@@ -368,11 +399,23 @@ def subs_impl(projdir, req):
             "notes": "; ".join(n.strip() for n in notes), "needs": needs}
 
 
+def _left_out(report):
+    """Candidates scenefind dropped over --max, from its report.md (0 if not said)."""
+    try:
+        with open(report, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^(\d+) lower-ranked candidates were left out", f.read(), re.M)
+    except OSError:
+        return 0
+    return int(m.group(1)) if m else 0
+
+
 def scan_impl(projdir, req):
+    if all_leave(req):
+        return _skipped(candidates=[])
     movie = req["movie"]
     fdir = os.path.join(FINDS_DIR, finds_slug(movie))
     paths = {k: os.path.join(fdir, k + ".json") for k in ("scan", "sound", "candidates")}
-    argv = [sys.executable, SCENEFIND, movie]
+    argv = [sys.executable, SCENEFIND, movie, "--max", str(SCAN_MAX)]
     prev = _read_json(paths["scan"])
     if isinstance(prev, dict) and isinstance(prev.get("samples"), list):
         argv += ["--scan-json", paths["scan"]]
@@ -389,12 +432,12 @@ def scan_impl(projdir, req):
     if not isinstance(cands, list):
         raise cl.Invalid(["scenefind wrote no new candidates.json: %s" % tail])
     sounds = _read_json(paths["sound"])
-    return {"ok": True,
-            "candidates": [{k: c[k] for k in SCENE_FIELDS if k in c}
-                           for c in cands if isinstance(c, dict)],
+    report = os.path.join(fdir, "report.md")
+    kept = [{k: c[k] for k in SCENE_FIELDS if k in c} for c in cands if isinstance(c, dict)]
+    return {"ok": True, "candidates": kept, "kept": len(kept), "left_out": _left_out(report),
             "sound_notes": len(sounds) if isinstance(sounds, list) else 0,
             "finds_dir": fdir, "scan_json": paths["scan"], "sound_json": paths["sound"],
-            "report": os.path.join(fdir, "report.md")}
+            "report": report}
 
 
 def scan2_argv(movie, out, fps, thr):
@@ -418,6 +461,8 @@ def _scan2_done(data, movie, fps):
 
 
 def scan2_impl(projdir, req):
+    if all_leave(req):
+        return _skipped(fps=SCAN2_FPS, thr=SCAN2_THR, frames=0, hits=0, ranges=[])
     movie = CONTAINER_IN + "/" + req["movie"]
     out = _scratch(projdir, "scan2.json")
     data = _read_json(out)
@@ -441,6 +486,8 @@ def scan2_impl(projdir, req):
 
 
 def candidates_impl(projdir, req):
+    if all_leave(req):
+        return _skipped(candidates=[])
     scan = _step_output(projdir, "scan")["candidates"]
     vit = _step_output(projdir, "scan2")["ranges"]
     items = _step_output(projdir, "guides").get("items") or []
@@ -451,13 +498,13 @@ def candidates_impl(projdir, req):
 
 
 def review_impl(projdir, req):
-    actions = scene_actions(req)
-    if actions and all(v == "leave" for v in actions.values()):
+    if all_leave(req):
         try:
             os.unlink(claude_step.ids_path(projdir, "review"))
         except FileNotFoundError:
             pass
-        return {"ok": True, "answers": [], "summary": "skipped: every scene action is Leave"}
+        return _skipped(answers=[])
+    actions = scene_actions(req)
     cands = _step_output(projdir, "candidates")["candidates"]
     guides = cl.out_path(projdir, next(s for s in cl.CLEAN_STEPS if s.id == "guides"))
     inputs = {"movie": CONTAINER_IN + "/" + req["movie"], "guide_file": guides,
@@ -492,7 +539,11 @@ def validate_guides(data, projdir):
         for k in ("t0", "t1"):
             if k in it and not (_num(it[k]) and it[k] >= 0):
                 e.append("item %d: %s must be seconds (a number)" % (i, k))
-    if not e and not items and len({s.strip().lower() for s in sites}) < 4:
+    if "needs" in data and not (isinstance(data["needs"], list)
+                                and all(_text(n) for n in data["needs"])):
+        e.append("needs must be a list of strings")
+    if (not e and not items and data.get("skipped") != SKIPPED
+            and len({s.strip().lower() for s in sites}) < 4):
         e.append("no items and fewer than 4 sites tried")
     return e
 
@@ -538,11 +589,14 @@ def validate_scan2(data, projdir):
     e = _ok(data)
     if e:
         return e
-    if not (isinstance(data.get("frames"), int) and data["frames"] > 0):
+    skipped = data.get("skipped") == SKIPPED
+    if not (isinstance(data.get("frames"), int) and (data["frames"] > 0 or skipped)):
         e.append("frames must be a positive count (the whole film is scanned)")
     r = data.get("ranges")
     if not isinstance(r, list):
         return e + ["ranges must be a list"]
+    if skipped and r:
+        e.append("a skipped scan2 has no ranges")
     return e + _span_errors(r, "t0", "t1", "range")
 
 

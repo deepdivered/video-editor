@@ -121,6 +121,21 @@ class JobState(unittest.TestCase):
         P.set_job_state(self.root, self.slug, 'done')
         self.assertEqual(P.load(self.root, self.slug)['rev'], 1)
 
+    def test_add_needs_appends_dedups_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        P.job_update(self.root, self.slug, needs=['a'])
+        P.add_needs(self.root, self.slug, ['b', 'a'])
+        P.add_needs(self.root, self.slug, ['b', 'c'])
+        j = P.load(self.root, self.slug)
+        self.assertEqual((j['job']['needs'], j['rev']), (['a', 'b', 'c'], 1))
+
+    def test_set_guide_items_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        g = [{'text': 'nudity', 'sources': ['x'], 'found_mark_id': None}]
+        P.set_guide_items(self.root, self.slug, g)
+        j = P.load(self.root, self.slug)
+        self.assertEqual((j['guide_items'], j['rev']), (g, 1))
+
     def test_job_log_capped_200(self):
         P.job_update(self.root, self.slug, log=['l%d' % i for i in range(150)])
         P.job_update(self.root, self.slug, log=['m%d' % i for i in range(150)])

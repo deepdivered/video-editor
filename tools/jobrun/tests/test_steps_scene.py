@@ -19,6 +19,7 @@ import projects  # noqa: E402
 STUB = os.path.join(HERE, "stub_claude.py")
 STEP = {s.id: s for s in cl.CLEAN_STEPS}
 MOVIE = "Film (2001).mkv"
+ALL_LEAVE = dict(nudity="leave", sex_seen="leave", hot_heavy="leave", sex_heard="leave")
 
 
 def filters(**values):
@@ -139,6 +140,11 @@ class GuidesTest(Base):
                                  "sites_tried": ["IMDb", "Kids-In-Mind", "CSM", "Movieguide"]}})
         data = self.run_step("guides")
         self.assertEqual(data["items"], [])
+        self.assertEqual(data["needs"], [ss.NO_GUIDE_NEED])
+        proj = self.project()
+        self.assertEqual(proj["job"]["needs"], ["older need", ss.NO_GUIDE_NEED])
+        self.assertEqual(proj["guide_items"], [])
+        self.assertEqual(proj["rev"], 4)
         v = STEP["guides"].validate
         self.assertTrue(v({"ok": True, "items": [], "sites_tried": ["IMDb", "CSM", "x"]},
                           self.projdir))
@@ -155,6 +161,53 @@ class GuidesTest(Base):
             prompt = json.load(f)[0]["argv"][1]
         self.assertIn("Movie: Film (2001)", prompt)
         self.assertIn(os.path.join(self.projdir, "scratch", "guides.json"), prompt)
+
+
+    def test_guides_write_project_guide_items(self):
+        items = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "t0": 2400},
+                 {"text": "nudity after the wedding", "sources": ["CSM"]}]
+        self.set_plan({"write": {"ok": True, "sites_tried": ["IMDb", "CSM"], "items": items,
+                                 "skipped": ss.SKIPPED}})
+        data = self.run_step("guides")
+        self.assertEqual(data["needs"], [])
+        self.assertNotIn("skipped", data)
+        proj = self.project()
+        self.assertEqual(proj["guide_items"],
+                         [dict(items[0], found_mark_id=None), dict(items[1], found_mark_id=None)])
+        self.assertEqual(proj["job"]["needs"], ["older need"])
+        self.assertEqual(proj["rev"], 4)
+
+    def test_bad_guides_answer_does_not_touch_project(self):
+        self.set_plan({"write": {"ok": True, "sites_tried": ["IMDb"], "items": []}})
+        with self.assertRaises(cl.Invalid):
+            runner.IMPLS["guides"](self.projdir, self.req)
+        self.assertEqual(self.project()["job"]["needs"], ["older need"])
+        self.assertNotIn("guide_items", self.project())
+
+
+class AllLeaveTest(Base):
+    def test_all_leave_skips_scene_steps_but_not_subs(self):
+        req = dict(self.req, filters=filters(**ALL_LEAVE))
+        self.set_plan({"write": {"ok": True, "sites_tried": [], "items": []}})
+        with mock.patch.object(ss, "_run", side_effect=AssertionError("ran")):
+            for sid in ("guides", "scan", "scan2", "candidates", "review"):
+                data = self.run_step(sid, req)
+                self.assertEqual(data["skipped"], "all scene types on Leave", sid)
+        self.assertEqual(self.ncalls(), 0)
+        self.assertEqual(self.project()["job"]["needs"], ["older need"])
+        with mock.patch.object(ss, "IN_DIR", self._tmp.name), \
+                mock.patch.object(ss, "_post", side_effect=OSError("down")):
+            data = self.run_step("subs", req)
+        self.assertNotIn("skipped", data)
+        self.assertIsNone(data["srt"])
+
+    def test_unskipped_steps_cannot_pass_as_skipped(self):
+        v = STEP["guides"].validate
+        self.assertTrue(v({"ok": True, "sites_tried": [], "items": []}, self.projdir))
+        self.assertTrue(STEP["scan2"].validate({"ok": True, "frames": 0, "ranges": []},
+                                               self.projdir))
+        self.assertEqual(STEP["scan2"].validate({"ok": True, "frames": 0, "ranges": [],
+                                                 "skipped": ss.SKIPPED}, self.projdir), [])
 
 
 class SubsTest(Base):
@@ -252,14 +305,22 @@ class ScanTest(Base):
 
     def test_scan_copies_candidates_times_only(self):
         data = self.run_step("scan")
-        self.assertEqual(self.argv(), [MOVIE])
+        self.assertEqual(self.argv(), [MOVIE, "--max", "999"])
+        self.assertEqual((data["kept"], data["left_out"]), (1, 0))
         self.assertEqual(data["candidates"], [{"kind": "STRONG", "start": 1.0, "end": 9.0,
                                                "body": 0.7, "n": 3, "notes": ["moans"]}])
         self.assertEqual(data["scan_json"],
                          os.path.join(self.sfdir, "finds", "Film_2001", "scan.json"))
         # a second run reuses the existing picture scan
         self.run_step("scan")
-        self.assertEqual(self.argv(), [MOVIE, "--scan-json", data["scan_json"]])
+        self.assertEqual(self.argv(), [MOVIE, "--max", "999", "--scan-json", data["scan_json"]])
+
+    def test_scan_records_left_out_from_report(self):
+        report = os.path.join(self.sfdir, "finds", "Film_2001", "report.md")
+        os.makedirs(os.path.dirname(report))
+        with open(report, "w") as f:
+            f.write("# report\n\n12 lower-ranked candidates were left out (raise --max).\n")
+        self.assertEqual(self.run_step("scan")["left_out"], 12)
 
     def test_scan_failure_is_invalid(self):
         with mock.patch.dict(os.environ, {"FAKE_RC": "3"}):
@@ -313,8 +374,7 @@ class ReviewTest(Base):
         os.makedirs(os.path.dirname(stale), exist_ok=True)
         with open(stale, "w") as f:
             json.dump(["c001"], f)
-        req = dict(self.req, filters=filters(nudity="leave", sex_seen="leave",
-                                             hot_heavy="leave", sex_heard="leave"))
+        req = dict(self.req, filters=filters(**ALL_LEAVE))
         data = self.run_step("review", req)
         self.assertEqual((data["ok"], data["answers"]), (True, []))
         self.assertNotIn("decisions", data)
