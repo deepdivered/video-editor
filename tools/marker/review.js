@@ -121,10 +121,11 @@ var RV = (function () {
       }
       return -1;
     };
-    for (var i = 0; i < base.length; i++) {         // deletes (one already gone is fine)
+    for (var i = 0; i < base.length; i++) {         // deletes (an id'd one already gone is fine)
       if (used[i]) continue;
       var k = find(base[i]);
       if (k >= 0) out.splice(k, 1);
+      else if (!base[i].id) return {ok: false, why: 'the job changed the same mark'};  // can't tell it apart
     }
     for (var n = 0; n < mine.length; n++) {
       var l = mine[n], b = pair[n] >= 0 ? base[pair[n]] : null;
