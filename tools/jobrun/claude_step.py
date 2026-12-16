@@ -4,12 +4,16 @@ The only accepted answer is the JSON object Claude writes to `out_file`;
 the chat text it prints is saved to a log for debugging and never parsed.
 
 ask(prompt_name, inputs, out_file, timeout=1800, projdir=None) -> dict
+    out_file must be inside projdir/scratch/ (Claude may write only there;
+    the step impl passes the data to record()).
     Fills prompts/<prompt_name>.md, deletes a stale out_file, runs
       claude -p <prompt> --output-format json --permission-mode dontAsk
              --add-dir <skills> --allowedTools <allow-list>
     with cwd = projdir, then reads out_file. Missing / not JSON / not an
     object -> checklist.Invalid. Timeout -> StepTimeout (an Invalid), after
-    killing the whole process group. stdout/stderr tails go to
+    killing the whole process group (any other exception while waiting,
+    e.g. SIGTERM's SystemExit, also kills it, then re-raises). Write/Edit
+    are allowed only in projdir/scratch/. stdout/stderr tails go to
     projdir/scratch/<out stem>-<n>.log (text only).
 
 batches(items, size=8) -> list of lists.
@@ -19,16 +23,18 @@ run_batched(step_id, items, prompt_name, inputs, projdir, size=8, timeout=1800)
     scratch/<step>-ids.json (the step validator checks against it). Batch k
     gets scratch/<step>-bNN-in.json ({"items": [...]}) and must write
     scratch/<step>-bNN.json = {"answers": [{"id": ...}, ...]} whose ids are
-    exactly the batch ids. A wrong answer (missing/extra/duplicate ids,
-    prose, no file) is asked once more, then Invalid naming the ids; a
-    timeout is not re-asked here (the runner's second try covers it).
-    A batch whose in-file matches the current items and whose answer file
-    is already valid is reused, so a restart redoes only unfinished
-    batches. Returns {"ok": True, "answers": [...]} in input order.
+    exactly the batch ids, each answer passing ANSWER_CHECKS[prompt_name].
+    A wrong answer (missing/extra/duplicate ids, a bad field, prose, no
+    file, timeout) raises Invalid naming the batch ids at once; the
+    runner's one step retry is the re-ask. A batch whose in-file matches
+    the current items and inputs hash (other inputs, plus the content of
+    any input that names a file) and whose answer file is already valid is
+    reused, so the retry or a restart re-asks only unfinished batches. Returns {"ok": True, "answers": [...]} in input order.
 
 Validators for `review` and `notes` (installed by register_validators(), which
-the step modules call when they register their impls): ok is true and the
-answer ids equal scratch/<step>-ids.json exactly; with no ids file, only
+the step modules call when they register their impls): ok is true, the
+answer ids equal scratch/<step>-ids.json exactly and every answer passes
+the same per-answer check; with no ids file, only
 an empty answers list is valid (nothing was asked).
 
 Placeholders: templates use {name} for simple identifiers; every one must be
@@ -43,6 +49,7 @@ Env: CLAUDE_BIN (else ~/.local/bin/claude if present, else `claude` on PATH),
 JOB_WORK (host work root, mounted at /work in the video-editor container),
 JOB_SKILLS (skills folder; else the repo's skills/).
 """
+import hashlib
 import json
 import os
 import re
@@ -125,9 +132,10 @@ def fill(prompt_name, inputs):
 def allowed_tools(projdir):
     """Allow-list from the Global Constraints (rule paths: // = absolute)."""
     p = os.path.abspath(projdir)
+    w = os.path.join(p, "scratch")
     s = os.path.abspath(skills_dir())
     return ["Bash(docker exec video-editor:*)", "WebSearch", "WebFetch",
-            "Read(/%s/**)" % p, "Write(/%s/**)" % p, "Edit(/%s/**)" % p,
+            "Read(/%s/**)" % p, "Write(/%s/**)" % w, "Edit(/%s/**)" % w,
             "Read(/%s/**)" % s, "Glob", "Grep"]
 
 
@@ -166,6 +174,19 @@ def _kill_group(proc):
             continue
 
 
+def _drain(proc):
+    """Remaining output after a kill; a grandchild holding the pipes cannot hang us."""
+    try:
+        return proc.communicate(timeout=10)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        for pipe in (proc.stdout, proc.stderr):
+            try:
+                pipe.close()
+            except (OSError, AttributeError):
+                pass
+        return b"", b""
+
+
 def read_answer(out_file):
     """The JSON object in out_file, or Invalid saying what is wrong."""
     try:
@@ -187,8 +208,8 @@ def ask(prompt_name, inputs, out_file, timeout=1800, projdir=None):
     projdir = projdir or inputs.get("projdir")
     if not projdir:
         raise ValueError("ask needs projdir")
-    if not _inside(out_file, projdir):
-        raise ValueError("out_file must be inside the project folder: %s" % out_file)
+    if not _inside(out_file, os.path.join(projdir, "scratch")):
+        raise ValueError("out_file must be inside the run's scratch/: %s" % out_file)
     prompt = fill(prompt_name, dict(inputs, **common_inputs(projdir, out_file)))
     if len(prompt.encode("utf-8")) > MAX_PROMPT:
         raise ValueError("prompt %s too long; pass data in a file" % prompt_name)
@@ -208,7 +229,11 @@ def ask(prompt_name, inputs, out_file, timeout=1800, projdir=None):
     except subprocess.TimeoutExpired:
         timed_out = True
         _kill_group(proc)
-        out, err = proc.communicate()
+        out, err = _drain(proc)
+    except BaseException:  # SIGTERM -> SystemExit, Ctrl-C: leave no claude behind
+        _kill_group(proc)
+        _drain(proc)
+        raise
     stem = os.path.splitext(os.path.basename(out_file))[0]
     with open(_log_path(scratch, stem), "w", encoding="utf-8") as f:
         f.write("prompt: %s\nexit: %s%s\n--- stdout (tail) ---\n%s\n--- stderr (tail) ---\n%s\n"
@@ -283,9 +308,92 @@ def id_errors(answers, want_ids):
     return errors
 
 
-def _batch_answers(out_file, batch_ids):
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _text(v):
+    return isinstance(v, str) and v.strip() != ""
+
+
+REVIEW_ACTIONS = ("cut", "blur", "pan", "mute", "leave")
+NOTE_CHANGE_KEYS = ("start", "end", "mode", "gain_db")
+
+
+def _check_review(a):
+    e = []
+    if a.get("action") not in REVIEW_ACTIONS:
+        e.append("action must be one of %s" % "/".join(REVIEW_ACTIONS))
+    st, en = a.get("start"), a.get("end")
+    if not (_num(st) and _num(en) and 0 <= st < en):
+        e.append("start and end must be numbers with 0 <= start < end")
+    if not _text(a.get("reason")):
+        e.append("reason must be a non-empty string")
+    if not (_num(a.get("conf")) and 0 <= a["conf"] <= 1):
+        e.append("conf must be a number from 0 to 1")
+    if "unsure" in a and not isinstance(a["unsure"], bool):
+        e.append("unsure must be true or false")
+    if a.get("action") in ("blur", "pan") and a.get("unsure") is not True:
+        e.append("blur/pan needs unsure: true")
+    for k in ("story_note", "guide_item"):
+        if k in a and not isinstance(a[k], str):
+            e.append("%s must be a string" % k)
+    return e
+
+
+def _check_note(a):
+    e = []
+    if a.get("status") != "done":
+        e.append('status must be "done"')
+    if not _text(a.get("reply")):
+        e.append("reply must be a non-empty string")
+    ch = a.get("change", "missing")
+    if ch is not None:
+        if not isinstance(ch, dict):
+            e.append("change must be null or an object")
+        else:
+            bad = [k for k in ch if k not in NOTE_CHANGE_KEYS]
+            if bad:
+                e.append("change has unknown keys %s" % ", ".join(map(str, bad)))
+            for k in ("start", "end", "gain_db"):
+                if k in ch and not _num(ch[k]):
+                    e.append("change.%s must be a number" % k)
+            if "mode" in ch and not _text(ch["mode"]):
+                e.append("change.mode must be a string")
+    return e
+
+
+# prompt / step name -> per-answer check (list of problems)
+ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
+
+
+def answer_errors(answers, want_ids, kind):
+    """id_errors plus the per-answer shape check for `kind` (review/notes)."""
+    errors = id_errors(answers, want_ids)
+    if errors:
+        return errors
+    check = ANSWER_CHECKS.get(kind)
+    if check:
+        for a in answers:
+            errors += ["id %s: %s" % (a["id"], m) for m in check(a)]
+    return errors
+
+
+def _inputs_hash(inputs):
+    """Hash of the other prompt inputs; a value naming a file adds its content."""
+    h = hashlib.sha256()
+    for k in sorted(inputs):
+        v = inputs[k]
+        h.update(json.dumps([k, v], sort_keys=True, ensure_ascii=False).encode())
+        if isinstance(v, str) and os.path.isfile(v):
+            with open(v, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+    return h.hexdigest()
+
+
+def _batch_answers(out_file, batch_ids, kind):
     data = read_answer(out_file)
-    errors = id_errors(data.get("answers"), batch_ids)
+    errors = answer_errors(data.get("answers"), batch_ids, kind)
     if errors:
         raise cl.Invalid(["%s: %s" % (os.path.basename(out_file), e) for e in errors])
     return data["answers"]
@@ -297,32 +405,30 @@ def run_batched(step_id, items, prompt_name, inputs, projdir, size=8, timeout=18
         raise ValueError("%s: duplicate item ids" % step_id)
     _write_json(ids_path(projdir, step_id), ids)
     scratch = os.path.join(projdir, "scratch")
+    in_hash = _inputs_hash(inputs)
     by_id = {}
     for k, batch in enumerate(batches(items, size), 1):
         batch_ids = [it["id"] for it in batch]
         in_file = os.path.join(scratch, "%s-b%02d-in.json" % (step_id, k))
         out_file = os.path.join(scratch, "%s-b%02d.json" % (step_id, k))
+        in_body = {"items": batch, "inputs_hash": in_hash}
         answers = None
-        if _read_json(in_file) == {"items": batch}:
+        if _read_json(in_file) == in_body:
             try:
-                answers = _batch_answers(out_file, batch_ids)
+                answers = _batch_answers(out_file, batch_ids, prompt_name)
             except cl.Invalid:
                 answers = None
         if answers is None:
-            _write_json(in_file, {"items": batch})
+            _write_json(in_file, in_body)
             args = dict(inputs, batch_file=in_file,
                         batch_ids=json.dumps(batch_ids, ensure_ascii=False))
-            for attempt in (1, 2):
-                try:
-                    ask(prompt_name, args, out_file, timeout=timeout, projdir=projdir)
-                    answers = _batch_answers(out_file, batch_ids)
-                    break
-                except StepTimeout:
-                    raise
-                except cl.Invalid as e:
-                    if attempt == 2:
-                        raise cl.Invalid(["%s batch %d: %s" % (step_id, k, m)
-                                          for m in e.errors])
+            try:
+                ask(prompt_name, args, out_file, timeout=timeout, projdir=projdir)
+                answers = _batch_answers(out_file, batch_ids, prompt_name)
+            except cl.Invalid as e:  # the runner's step retry re-asks this batch
+                raise e.__class__(["%s batch %d (ids %s): %s"
+                                   % (step_id, k, ", ".join(map(str, batch_ids)), m)
+                                   for m in e.errors])
         for a in answers:
             by_id[json.dumps(a["id"])] = a
     return {"ok": True, "answers": [by_id[json.dumps(i)] for i in ids]}
@@ -335,7 +441,7 @@ def _union_validator(step_id):
         want = _read_json(ids_path(projdir, step_id))
         if want is None:
             want = []
-        return id_errors(data.get("answers"), want)
+        return answer_errors(data.get("answers"), want, step_id)
     return validate
 
 

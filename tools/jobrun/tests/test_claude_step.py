@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -121,7 +122,10 @@ class AskTest(Base):
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
         tools = argv[argv.index("--allowedTools") + 1:]
         self.assertIn("Bash(docker exec video-editor:*)", tools)
-        self.assertIn("Write(/%s/**)" % self.projdir, tools)
+        self.assertIn("Write(/%s/scratch/**)" % self.projdir, tools)
+        self.assertIn("Edit(/%s/scratch/**)" % self.projdir, tools)
+        self.assertFalse([t for t in tools if t.startswith(("Write", "Edit"))
+                          and "/scratch/" not in t])
         self.assertIn("WebSearch", tools)
         self.assertTrue(all(t.startswith("Bash(docker exec video-editor")
                             for t in tools if t.startswith("Bash")))
@@ -130,10 +134,32 @@ class AskTest(Base):
                 if n.endswith(".log")]
         self.assertEqual(logs, ["guides-1.log"])
 
-    def test_out_file_must_be_in_projdir(self):
-        with self.assertRaises(ValueError):
-            cs.ask("guides", {"title": "x", "movie_file": "y"},
-                   os.path.join(self._tmp.name, "elsewhere.json"), projdir=self.projdir)
+    def test_out_file_must_be_in_scratch(self):
+        for bad in (os.path.join(self._tmp.name, "elsewhere.json"),
+                    os.path.join(self.projdir, "steps", "01-guides.json")):
+            with self.assertRaises(ValueError):
+                cs.ask("guides", {"title": "x", "movie_file": "y"}, bad,
+                       projdir=self.projdir)
+
+    def test_interrupt_kills_claude_and_reraises(self):
+        pidf = os.path.join(self._tmp.name, "pid")
+        self.set_plan({"sleep": 30, "write": {"ok": True}})
+
+        def on_alarm(signum, frame):
+            raise SystemExit("stopped")  # what the runner's SIGTERM handler does
+        old = signal.signal(signal.SIGALRM, on_alarm)
+        self.addCleanup(signal.signal, signal.SIGALRM, old)
+        signal.alarm(2)
+        t = time.monotonic()
+        with mock.patch.dict(os.environ, {"STUB_PID": pidf}):
+            with self.assertRaises(SystemExit):
+                self.ask_guides(timeout=60)
+        signal.alarm(0)
+        self.assertLess(time.monotonic() - t, 15)
+        with open(pidf) as f:
+            pid = int(f.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 class PromptTest(Base):
@@ -174,18 +200,25 @@ class BatchTest(Base):
         cl.record(self.projdir, STEP_REVIEW, res)  # validator agrees
 
     def test_batch_missing_id_is_invalid(self):
-        # Review Focus 1: a batch that skips a candidate is re-asked once, then fails
+        # Review Focus 1: a batch that skips a candidate fails at once
         self.set_plan({"answer_all": True, "drop": ["c3"]})
         with self.assertRaises(cl.Invalid) as e:
             self.run_review(cands(5))
         self.assertIn("c3", str(e.exception))
         self.assertIn("missing", str(e.exception))
-        self.assertEqual(self.ncalls(), 2)
+        self.assertEqual(self.ncalls(), 1)
 
-    def test_batch_missing_id_fixed_on_reask(self):
-        self.set_plan({"answer_all": True, "drop": ["c3"]}, {"answer_all": True})
-        res = self.run_review(cands(5))
-        self.assertEqual(len(res["answers"]), 5)
+    def test_runner_retry_reasks_only_the_bad_batch(self):
+        # batch 1 fine, batch 2 drops an id -> Invalid; the step retry asks batch 2 only
+        self.set_plan({"answer_all": True}, {"answer_all": True, "drop": ["c9"]},
+                      {"answer_all": True})
+        with self.assertRaises(cl.Invalid) as e:
+            self.run_review(cands(10))
+        self.assertIn("batch 2", str(e.exception))
+        self.assertIn("c9, c10", str(e.exception))
+        res = self.run_review(cands(10))
+        self.assertEqual(self.ncalls(), 3)
+        self.assertEqual(len(res["answers"]), 10)
 
     def test_batch_extra_id_is_invalid(self):
         self.set_plan({"answer_all": True, "extra": ["c99"]})
@@ -194,18 +227,46 @@ class BatchTest(Base):
         self.assertIn("c99", str(e.exception))
         self.assertIn("extra", str(e.exception))
 
-    def test_batch_prose_reasked_then_invalid(self):
+    def test_batch_prose_is_invalid(self):
         self.set_plan({"write": "Here are my decisions: cut c1."})
         with self.assertRaises(cl.Invalid):
             self.run_review(cands(2))
-        self.assertEqual(self.ncalls(), 2)
+        self.assertEqual(self.ncalls(), 1)
+
+    def test_id_only_answer_rejected(self):
+        self.set_plan({"answer_all": True, "id_only": True})
+        with self.assertRaises(cl.Invalid) as e:
+            self.run_review(cands(2))
+        self.assertIn("action", str(e.exception))
+
+    def test_bad_action_rejected(self):
+        self.set_plan({"answer_all": True, "answer": {"action": "delete"}})
+        with self.assertRaises(cl.Invalid):
+            self.run_review(cands(2))
+
+    def test_bad_times_and_conf_rejected(self):
+        for bad in ({"start": 20.0, "end": 10.0}, {"start": -1.0}, {"end": "15"},
+                    {"conf": 1.5}, {"reason": ""}, {"unsure": "yes"},
+                    {"story_note": 3}):
+            self.set_plan({"answer_all": True, "answer": bad})
+            with self.assertRaises(cl.Invalid, msg=str(bad)):
+                self.run_review(cands(1))
+
+    def test_blur_needs_unsure(self):
+        self.set_plan({"answer_all": True, "answer": {"action": "blur"}})
+        with self.assertRaises(cl.Invalid) as e:
+            self.run_review(cands(2))
+        self.assertIn("unsure", str(e.exception))
+        self.set_plan({"answer_all": True, "answer": {"action": "pan", "unsure": True}})
+        res = self.run_review(cands(2))
+        self.assertEqual(res["answers"][0]["action"], "pan")
 
     def test_valid_batch_file_reused_after_restart(self):
         # first run: batch 1 fine, batch 2 never answers -> job fails partway
-        self.set_plan({"answer_all": True}, {}, {})
+        self.set_plan({"answer_all": True}, {})
         with self.assertRaises(cl.Invalid):
             self.run_review(cands(10))
-        self.assertEqual(self.ncalls(), 3)
+        self.assertEqual(self.ncalls(), 2)
         # restart: only batch 2 is asked again
         os.unlink(self.calls)
         self.set_plan({"answer_all": True})
@@ -221,6 +282,25 @@ class BatchTest(Base):
         items[0]["t1"] = 99.0
         self.run_review(items)
         self.assertEqual(self.ncalls(), 1)
+
+    def test_batch_file_not_reused_when_other_inputs_changed(self):
+        guide = os.path.join(self._tmp.name, "guides.json")
+        with open(guide, "w") as f:
+            json.dump({"items": []}, f)
+        self.set_plan({"answer_all": True})
+
+        def run(movie="/videos/in/Film.mkv"):
+            return cs.run_batched("review", cands(3), "review",
+                                  {"movie": movie, "guide_file": guide}, self.projdir)
+        run()
+        run()
+        self.assertEqual(self.ncalls(), 1)  # same inputs: reused
+        with open(guide, "w") as f:
+            json.dump({"items": [{"text": "sex scene", "sources": ["x"]}]}, f)
+        run()
+        self.assertEqual(self.ncalls(), 2)  # guide content changed
+        run(movie="/videos/in/Other.mkv")
+        self.assertEqual(self.ncalls(), 3)  # movie changed
 
     def test_duplicate_input_ids_rejected(self):
         with self.assertRaises(ValueError):
@@ -239,6 +319,36 @@ class ValidatorTest(Base):
         with self.assertRaises(cl.Invalid):
             cl.record(self.projdir, STEP_REVIEW, extra)
         cl.record(self.projdir, STEP_REVIEW, res)
+
+    def test_validator_checks_answer_fields(self):
+        self.set_plan({"answer_all": True})
+        res = self.run_review(cands(2))
+        res["answers"][1] = {"id": "c2"}
+        with self.assertRaises(cl.Invalid):
+            cl.record(self.projdir, STEP_REVIEW, res)
+
+    def test_notes_answer_checks(self):
+        ids = cs.ids_path(self.projdir, "notes")
+        os.makedirs(os.path.dirname(ids), exist_ok=True)
+        with open(ids, "w") as f:
+            json.dump(["m1"], f)
+        good = [{"id": "m1", "status": "done", "reply": "Moved it.", "change": {"end": 12.5}},
+                {"id": "m1", "status": "done", "reply": "Kissing only.", "change": None},
+                {"id": "m1", "status": "done", "reply": "ok",
+                 "change": {"start": 1, "end": 2, "mode": "mute", "gain_db": -6}}]
+        for a in good:
+            cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [a]})
+        bad = [{"id": "m1"},
+               {"id": "m1", "status": "open", "reply": "x", "change": None},
+               {"id": "m1", "status": "done", "reply": "", "change": None},
+               {"id": "m1", "status": "done", "reply": "x"},
+               {"id": "m1", "status": "done", "reply": "x", "change": {"by": "claude"}},
+               {"id": "m1", "status": "done", "reply": "x", "change": {"end": "12"}},
+               {"id": "m1", "status": "done", "reply": "x", "change": {"mode": 3}},
+               {"id": "m1", "status": "done", "reply": "x", "change": [1]}]
+        for a in bad:
+            with self.assertRaises(cl.Invalid, msg=str(a)):
+                cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [a]})
 
     def test_no_ids_file_means_nothing_asked(self):
         cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": []})

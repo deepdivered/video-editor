@@ -8,7 +8,9 @@ $STUB_CALLS as {"argv": [...], "cwd": "..."}. Action keys (all optional):
   stdout: text to print (default: a JSON result blob that looks like an answer)
   write: object or string to write to the prompt's "Output file:" path
   answer_all: true -> write {"answers": [{"id": i, ...}]} for every id in the
-              prompt's "Input file:" batch, minus `drop` ids, plus `extra` ids
+              prompt's "Input file:" batch, minus `drop` ids, plus `extra` ids;
+              each answer is a valid review answer updated with `answer`
+              (dict), or only the id when `id_only` is true
 """
 import json
 import os
@@ -49,7 +51,12 @@ if act.get("answer_all"):
         items = json.load(f)["items"]
     drop = act.get("drop", [])
     ids = [it["id"] for it in items if it["id"] not in drop] + act.get("extra", [])
-    body = {"answers": [{"id": i, "action": "cut"} for i in ids]}
+    base = {"action": "cut", "start": 10.0, "end": 15.5, "reason": "sex scene",
+            "conf": 0.9}
+    if act.get("id_only"):
+        base = {}
+    base.update(act.get("answer", {}))
+    body = {"answers": [dict(base, id=i) for i in ids]}
 elif "write" in act:
     body = act["write"]
 if body is not None:
