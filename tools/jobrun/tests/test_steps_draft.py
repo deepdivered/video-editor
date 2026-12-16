@@ -80,6 +80,7 @@ class Base(unittest.TestCase):
         with open(os.path.join(self.projdir, "request.json"), "w") as f:
             json.dump({"kind": "clean", "slug": self.slug, "movie": MOVIE,
                        "filters": filters()}, f)
+        self.record("candidates", {"ok": True, "candidates": []})  # no evidence flags
 
     def write_project(self, **fields):
         proj = {"title": "Film (2001)", "slug": self.slug, "rev": 4, "marks": [],
@@ -247,6 +248,41 @@ class LeaveOverruledTest(Base):
         marks, _ = sd.review_marks([a], {"nudity": "blur"})
         self.assertEqual((marks[0]["mode"], marks[0]["reason"], marks[0]["conf"],
                           marks[0]["unsure"]), ("C", "nudity", 0.8, True))
+
+    def test_r37_strong_candidate_confident_leave_still_marked(self):
+        a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.95)
+        marks, _ = sd.review_marks([a], {"hot_heavy": "cut"}, {"c001": True})
+        self.assertEqual([(m["mode"], m["unsure"], m["conf"]) for m in marks],
+                         [("C", True, 0.5)])
+
+    def test_r37_weak_candidate_confident_leave_makes_no_mark(self):
+        a = answer(3, "leave", 561.0, 562.0, "nothing found", conf=0.95)
+        actions, ev = {"nudity": "cut"}, {"c003": False}
+        self.assertEqual(sd.review_marks([a], actions, ev), ([], []))
+        self.assertEqual(sd.leave_needs([a], actions, ev), [])
+        self.assertEqual(sd.review_marks([dict(a, conf=0.8)], actions, ev), ([], []))
+
+    def test_r37_weak_candidate_unsure_leave_still_marked(self):
+        a = answer(3, "leave", 561.0, 562.0, "nothing found", conf=0.6)
+        marks, _ = sd.review_marks([a], {"nudity": "cut"}, {"c003": False})
+        self.assertEqual([(m["mode"], m["unsure"], m["conf"]) for m in marks],
+                         [("C", True, 0.5)])
+        self.assertEqual(len(sd.leave_needs([a], {"nudity": "cut"}, {"c003": False})), 1)
+
+    def test_r37_marks_step_reads_candidate_evidence(self):
+        self.record("candidates", {"ok": True, "candidates": [
+            {"id": "c001", "t0": 21.0, "t1": 158.0, "why": ["picture"], "evidence": True},
+            {"id": "c003", "t0": 561.0, "t1": 562.0, "why": ["guide"], "evidence": False}]})
+        self.record("review", {"ok": True, "answers": [
+            answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.95),
+            answer(3, "leave", 561.0, 562.0, "nothing found", conf=0.95)]})
+        self.record("words", {"ok": True, "mutes": []}, steps={"words": _loose("words", 7)})
+        data = sd.marks_impl(self.projdir, self.req)
+        self.record("marks", data)
+        got = [m for m in self.project()["marks"] if m["id"] in data["ids"]]
+        self.assertEqual([(m["mode"], m["start"]) for m in got], [("C", 21.0)])
+        self.assertEqual(len(data["needs"]), 1)
+        self.assertEqual(STEP["marks"].validate(data, self.projdir), [])
 
     def test_marks_step_writes_mark_need_and_validates(self):
         self.req["filters"] = filters(hot_heavy="cut", sex_heard="leave")

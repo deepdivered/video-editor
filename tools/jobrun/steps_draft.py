@@ -16,7 +16,8 @@ marks   Clean job: review answers + word mutes -> claude marks, written with
         still gets Ed's mark (ruling R36): by claude, unsure, conf at most
         0.5, reason "Claude thinks leave: <reason>", and a needs line
         "Claude would leave m:ss–m:ss (<reason>); your setting cuts it:
-        check". Pan answers have no edge or centre: P mark with no
+        check" - only when the candidate has evidence (candidates output) or
+        the leave's conf is below 0.8 (ruling R37). Pan answers have no edge or centre: P mark with no
         dots, unsure, note PAN_NOTE and a needs line.
         One M mark per word mute row (unchecked rows unsure). Every mark has
         by "claude", reason and conf, and no status (status "open" means a
@@ -90,6 +91,7 @@ PROBE_TIMEOUT = 120
 MODES = {"cut": "C", "blur": "B", "pan": "P", "mute": "M"}
 ED_VERB = {"cut": "cuts", "blur": "blurs", "pan": "pans", "mute": "mutes"}
 LEAVE_CONF = 0.5      # top conf of a mark made over Claude's "leave" (ruling R36)
+SURE_LEAVE = 0.8      # a leave this sure on a candidate with no real evidence stands (R37)
 PAN_NOTE = "Pan: set the edge and centre"
 NO_SHAPE = "BLUR: no shape"   # draft cover over a blur with no keyframes
 NO_PAN = "PAN: not set"       # draft cover over a pan with no edge/arrow
@@ -111,45 +113,60 @@ def mmss(t):
 
 # ---- marks: pure ----
 
-def overruled_leave(a, actions):
+def evidence_of(cands):
+    """{candidate id: evidence} from the candidates step output (ruling R37)."""
+    return {c["id"]: c["evidence"] for c in cands or []
+            if isinstance(c, dict) and isinstance(c.get("evidence"), bool)}
+
+
+def overruled_leave(a, actions, evidence=None):
     """Ed's action when the answer is "leave" on a category he cuts/blurs/mutes, else None.
 
-    Ruling R36: Ed's choice wins; the mark is made and he checks it."""
+    Ruling R36: Ed's choice wins; the mark is made and he checks it. Ruling R37: only
+    when the candidate has real detector evidence or the leave is not sure
+    (conf < SURE_LEAVE); a candidate with no evidence flag (older output) counts as
+    evidence."""
     if a.get("action") != "leave":
         return None
     chosen = actions.get(a.get("category"))
-    return chosen if chosen in MODES else None
+    if chosen not in MODES:
+        return None
+    if (evidence or {}).get(a.get("id"), True) or not (_num(a.get("conf"))
+                                                       and a["conf"] >= SURE_LEAVE):
+        return chosen
+    return None
 
 
-def makes_mark(a, actions):
+def makes_mark(a, actions, evidence=None):
     """An answer becomes a mark unless Ed set its category to Leave, or it is a leave
-    on a category with no action of Ed's to fall back to."""
+    that Ed's setting does not overrule."""
     if actions.get(a.get("category")) == "leave":
         return False
-    return a.get("action") in MODES or overruled_leave(a, actions) is not None
+    return a.get("action") in MODES or overruled_leave(a, actions, evidence) is not None
 
 
-def leave_needs(answers, actions):
-    """Needs lines for the leave answers overruled by Ed's setting (ruling R36)."""
+def leave_needs(answers, actions, evidence=None):
+    """Needs lines for the leave answers overruled by Ed's setting (rulings R36, R37)."""
     return ["Claude would leave %s–%s (%s); your setting %s it: check"
             % (mmss(a["start"]), mmss(a["end"]), a["reason"], ED_VERB[chosen])
-            for a in answers for chosen in [overruled_leave(a, actions)] if chosen]
+            for a in answers for chosen in [overruled_leave(a, actions, evidence)] if chosen]
 
 
-def review_marks(answers, actions):
+def review_marks(answers, actions, evidence=None):
     """(marks, guide items) for the answers that make a mark, in answer order.
 
     The answer's category (a filter scene key) picks Ed's choice: Leave -> no mark;
     a leave answer on a category Ed cuts/blurs/mutes -> Ed's action, unsure, conf at
-    most LEAVE_CONF, reason "Claude thinks leave: ..." (ruling R36); another different
+    most LEAVE_CONF, reason "Claude thinks leave: ..." (ruling R36), when the candidate
+    has evidence or the leave is not sure (R37; evidence: {id: bool}); another different
     action than his choice -> the answer's action, unsure (R24).
     guide items[i] is the answer's guide_item text (or None) for marks[i]."""
     marks, guide = [], []
     for a in answers:
-        if not makes_mark(a, actions):
+        if not makes_mark(a, actions, evidence):
             continue
         chosen = actions.get(a.get("category"))
-        overruled = overruled_leave(a, actions)
+        overruled = overruled_leave(a, actions, evidence)
         if overruled:
             m = {"mode": MODES[overruled], "start": float(a["start"]),
                  "end": float(a["end"]), "by": "claude",
@@ -533,7 +550,8 @@ def marks_impl(projdir, req):
     answers = ss._step_output(projdir, "review").get("answers") or []
     rows = ss._step_output(projdir, "words").get("mutes") or []
     actions = ss.scene_actions(req)
-    rmarks, guide = review_marks(answers, actions)
+    evidence = evidence_of(ss._step_output(projdir, "candidates").get("candidates"))
+    rmarks, guide = review_marks(answers, actions, evidence)
     wmarks = word_marks(rows)
     ids = []
     projects.merge_claude_marks(root, slug, rmarks + wmarks, ids)
@@ -542,7 +560,7 @@ def marks_impl(projdir, req):
         if g:
             found.setdefault(g, mid)
     n = projects.set_guide_found(root, slug, found) if found else 0
-    needs = leave_needs(answers, actions) + pan_needs(rmarks)
+    needs = leave_needs(answers, actions, evidence) + pan_needs(rmarks)
     ss.add_needs(root, slug, needs)
     return {"ok": True, "ids": ids, "review_ids": ids[:len(rmarks)],
             "word_ids": ids[len(rmarks):], "guide_found": n, "needs": needs,
@@ -762,11 +780,12 @@ def validate_marks(data, projdir):
         try:
             answers = ss._step_output(projdir, "review").get("answers") or []
             rows = ss._step_output(projdir, "words").get("mutes") or []
+            evidence = evidence_of(ss._step_output(projdir, "candidates").get("candidates"))
         except cl.Invalid as x:
             return e + x.errors
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
         actions = ss.scene_actions(dict(req, root=root))
-        want = sum(1 for a in answers if makes_mark(a, actions)) + len(rows)
+        want = sum(1 for a in answers if makes_mark(a, actions, evidence)) + len(rows)
         if len(ids) != want:
             e.append("%d marks written, %d expected (every answer and every mute)"
                      % (len(ids), want))

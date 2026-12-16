@@ -116,7 +116,25 @@ class CandidatesTest(Base):
         data = self.run_step("candidates")
         self.assertEqual(data["candidates"],
                          [{"id": "c001", "t0": 3000.0, "t1": 3001.0, "why": ["vit"],
-                           "notes": ["vit max 0.61"]}])
+                           "notes": ["vit max 0.61"], "evidence": True}])
+
+    def test_candidates_carry_evidence(self):
+        """Ruling R37: STRONG, PICTURE body >= 0.6 or a ViT range is real evidence."""
+        scan = [{"kind": "STRONG", "start": 100.0, "end": 110.0, "body": 0.3, "n": 2},
+                {"kind": "PICTURE", "start": 300.0, "end": 310.0, "body": 0.6, "n": 3},
+                {"kind": "PICTURE", "start": 500.0, "end": 510.0, "body": 0.59, "n": 3},
+                {"kind": "SOUND", "start": 700.0, "end": 704.0, "body": 0, "n": 0},
+                {"kind": "PICTURE", "start": 900.0, "end": 905.0, "body": 0.4, "n": 1}]
+        vit = [{"t0": 912.0, "t1": 913.0, "max": 0.7, "n": 1}]          # merged into 900
+        guide = [{"text": "nudity", "sources": ["IMDb"], "t0": 1500}]
+        out = ss.merge_candidates(scan, vit, guide)
+        self.assertEqual([c["evidence"] for c in out], [True, True, False, False, True, False])
+        v = STEP["candidates"].validate
+        self.assertEqual(v({"ok": True, "candidates": out}, self.projdir), [])
+        old = [{k: x for k, x in c.items() if k != "evidence"} for c in out]
+        self.assertEqual(v({"ok": True, "candidates": old}, self.projdir), [])  # older runs
+        self.assertTrue(v({"ok": True, "candidates": [dict(out[0], evidence="yes")]},
+                          self.projdir))
 
     def test_zero_candidates_is_valid(self):
         self.record("scan", {"ok": True, "candidates": []})

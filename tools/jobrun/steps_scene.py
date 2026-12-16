@@ -45,6 +45,9 @@ scan2       tools/scan2.py in the video-editor container (docker exec, nice 19)
             scores_file}.
 candidates  merge_candidates(scan, scan2 ranges, timed guide items): merged
             when within 10 s, ids c001..., why from picture/sound/vit/guide.
+            evidence: true when a merged part is a scenefind STRONG, a PICTURE
+            with body >= 0.6, or a scan2 range (ruling R37; the marks step
+            uses it for "leave" answers).
             Guide items without t0 make no candidate; the review prompt sees
             them in the guides output file.
 review      claude_step.run_batched over the candidates (batches of 8) with
@@ -121,6 +124,7 @@ SCAN2_GAP = 5.0           # hits this close (s) form one range
 MERGE_WITHIN = 10.0       # candidates this close (s) are merged
 GUIDE_PAD = 60.0          # guide times are rough: look this far (s) each side
 WHY_ORDER = ("picture", "sound", "vit", "guide")
+EVIDENCE_BODY = 0.6       # PICTURE body score that counts as real evidence (ruling R37)
 SCAN_KINDS = {"STRONG": ("picture", "sound"), "PICTURE": ("picture",), "SOUND": ("sound",)}
 SCENE_FIELDS = ("kind", "start", "end", "body", "n", "notes")
 
@@ -315,30 +319,37 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
     """Union of scenefind candidates, ViT ranges and timed guide items.
 
     Spans no more than `within` s apart are merged. Each result gets id
-    c001.., why (subset of picture/sound/vit/guide, fixed order) and notes."""
+    c001.., why (subset of picture/sound/vit/guide, fixed order), notes and
+    evidence (ruling R37: some part is STRONG, PICTURE with body >= EVIDENCE_BODY,
+    or a ViT range)."""
     raw = []
     for c in scan:
         why = SCAN_KINDS.get(c.get("kind"), ("picture",))
-        raw.append((float(c["start"]), float(c["end"]), why, list(c.get("notes") or [])))
+        ev = c.get("kind") == "STRONG" or (c.get("kind") == "PICTURE" and _num(c.get("body"))
+                                           and c["body"] >= EVIDENCE_BODY)
+        raw.append((float(c["start"]), float(c["end"]), why, list(c.get("notes") or []), ev))
     for r in vit:
-        raw.append((float(r["t0"]), float(r["t1"]), ("vit",), ["vit max %.2f" % r["max"]]))
+        raw.append((float(r["t0"]), float(r["t1"]), ("vit",), ["vit max %.2f" % r["max"]],
+                    True))
     for g in guide_items:
         if not _num(g.get("t0")):
             continue
         t0 = float(g["t0"])
         t1 = float(g["t1"]) if _num(g.get("t1")) and g["t1"] >= t0 else t0
-        raw.append((max(0.0, t0 - pad), t1 + pad, ("guide",), ["guide: " + g["text"]]))
+        raw.append((max(0.0, t0 - pad), t1 + pad, ("guide",), ["guide: " + g["text"]], False))
     raw.sort(key=lambda x: (x[0], x[1]))
     merged = []
-    for t0, t1, why, notes in raw:
+    for t0, t1, why, notes, ev in raw:
         t0 = max(0.0, t0)
         if merged and t0 - merged[-1]["t1"] <= within:
             m = merged[-1]
             m["t1"] = max(m["t1"], t1)
             m["why"].update(why)
             m["notes"] += [n for n in notes if n not in m["notes"]]
+            m["evidence"] = m["evidence"] or ev
         else:
-            merged.append({"t0": t0, "t1": t1, "why": set(why), "notes": list(notes)})
+            merged.append({"t0": t0, "t1": t1, "why": set(why), "notes": list(notes),
+                           "evidence": ev})
     out = []
     for i, m in enumerate(merged, 1):
         t0 = round(m["t0"], 1)
@@ -347,6 +358,7 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
              "why": [w for w in WHY_ORDER if w in m["why"]]}
         if m["notes"]:
             c["notes"] = m["notes"]
+        c["evidence"] = m["evidence"]
         out.append(c)
     return out
 
@@ -883,6 +895,8 @@ def validate_candidates(data, projdir):
         why = c.get("why")
         if not (isinstance(why, list) and why and all(w in WHY_ORDER for w in why)):
             e.append("candidate %s: why must list some of %s" % (cid, "/".join(WHY_ORDER)))
+        if "evidence" in c and not isinstance(c["evidence"], bool):  # absent: older output
+            e.append("candidate %s: evidence must be true or false" % cid)
     return e
 
 
