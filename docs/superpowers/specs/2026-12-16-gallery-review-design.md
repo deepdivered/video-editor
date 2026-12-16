@@ -45,3 +45,7 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
   - Below it, on the same screen, is the project list with each project's state (running, needs you, ready, rendered). Tapping a project opens it in the mark tool or its gallery.
 - Starting from chat (Ed): Ed can also start a job by telling Claude the job info in chat (dictated) and saying "go". Claude fills in the same request as the form: filters, mode, videos, notes. It reads the request back in one short line and queues it. This is the same path as the form, not a separate kind of job.
 - Pause and ask (Ed, 2026-12-16): in Normal and Quick check, Claude looks at every flagged spot first. If a spot is STILL unsure after Claude looked, the job pauses right then and sends Ed a blurred gallery of just those spots. While it waits, other jobs keep running. Ed's Send resumes the job with his answers. I'm feeling lucky never pauses: unsure means cut.
+- Scene detector (Ed, 2026-12-16): PySceneDetect 0.7.4 is installed in the video-editor venv and nothing uses it yet.
+  - Gallery scenes come from it. A gallery "scene" is a detected scene, and the cuts inside the same detected scene, or inside detected scenes that touch, are shown together. The 10 s gap rule is only a fallback for when detection is missing.
+  - Shot changes are found once per project and cached.
+  - Later, its own design: process a movie scene by scene in batches, so jobs work through the film one detected scene at a time.
