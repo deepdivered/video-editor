@@ -59,6 +59,7 @@ import subprocess
 import tempfile
 
 from jobrun import checklist as cl
+from jobrun import reasons
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPTS = os.path.join(HERE, "prompts")
@@ -328,15 +329,19 @@ NOTE_CHANGE_KEYS = ("start", "end", "mode", "gain_db")
 NOTE_MODES = ("cut", "mute", "blur", "pan")   # change.mode words (mark modes C M B P)
 
 
-def _check_review(a):
+def _check_review(a, legacy=False):
+    """Shape of one review answer. `note` (one of reasons.REASON_NOTES) is required.
+    legacy=True (an output recorded by an older run, checked on resume) also accepts the
+    old free `reason` text with no `note`."""
     e = []
     if a.get("action") not in REVIEW_ACTIONS:
         e.append("action must be one of %s" % "/".join(REVIEW_ACTIONS))
     st, en = a.get("start"), a.get("end")
     if not (_num(st) and _num(en) and 0 <= st < en):
         e.append("start and end must be numbers with 0 <= start < end")
-    if not _text(a.get("reason")):
-        e.append("reason must be a non-empty string")
+    if "note" in a or not (legacy and _text(a.get("reason"))):
+        if a.get("note") not in reasons.REASON_NOTES:
+            e.append("note must be one of %s" % " / ".join(reasons.REASON_NOTES))
     keys = scene_keys()
     if a.get("category") not in keys:
         e.append("category must be one of %s" % "/".join(keys))
@@ -395,6 +400,8 @@ def _check_review_item(a, item):
 
 # prompt / step name -> per-answer check (list of problems)
 ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
+# the same for an already-recorded output (resume): old free-reason reviews stay valid
+LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True)}
 # prompt name -> check of an answer against the item it answers (batch time)
 ITEM_CHECKS = {"review": _check_review_item}
 
@@ -438,13 +445,13 @@ def check_blurfix_still(data, lo, hi):
 BLURFIX_CHECKS = {"boxes": check_blurfix_boxes, "still_shows": check_blurfix_still}
 
 
-def answer_errors(answers, want_ids, kind, items=None):
+def answer_errors(answers, want_ids, kind, items=None, legacy=False):
     """id_errors plus the per-answer shape check for `kind` (review/notes), and with the
     asked `items`, the check of each answer against its item."""
     errors = id_errors(answers, want_ids)
     if errors:
         return errors
-    check = ANSWER_CHECKS.get(kind)
+    check = (LEGACY_CHECKS if legacy else {}).get(kind) or ANSWER_CHECKS.get(kind)
     if check:
         for a in answers:
             errors += ["id %s: %s" % (a["id"], m) for m in check(a)]
@@ -512,14 +519,14 @@ def run_batched(step_id, items, prompt_name, inputs, projdir, size=8, timeout=18
     return {"ok": True, "answers": [by_id[json.dumps(i)] for i in ids]}
 
 
-def _union_validator(step_id):
+def _union_validator(step_id, legacy=False):
     def validate(data, projdir):
         if not isinstance(data, dict) or data.get("ok") is not True:
             return ["output must have ok: true"]
         want = _read_json(ids_path(projdir, step_id))
         if want is None:
             want = []
-        return answer_errors(data.get("answers"), want, step_id)
+        return answer_errors(data.get("answers"), want, step_id, legacy=legacy)
     return validate
 
 
@@ -528,4 +535,4 @@ def register_validators(step_ids=("review", "notes")):
     step modules that use run_batched (not at import, so tests of other
     modules keep the default validator)."""
     for sid in step_ids:
-        cl.register(sid, _union_validator(sid))
+        cl.register(sid, _union_validator(sid), resume=_union_validator(sid, legacy=True))

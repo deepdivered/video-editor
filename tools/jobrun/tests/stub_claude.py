@@ -54,7 +54,7 @@ if act.get("answer_all"):
     t0 = {json.dumps(it["id"]): it.get("t0") for it in items}
 
     def one(i):
-        base = {"action": "cut", "start": 10.0, "end": 15.5, "reason": "sex scene",
+        base = {"action": "cut", "start": 10.0, "end": 15.5, "note": "detector hit",
                 "category": "sex_seen", "conf": 0.9}
         st = t0.get(json.dumps(i))
         if isinstance(st, (int, float)):  # inside its candidate (claude_step REVIEW_SLACK)

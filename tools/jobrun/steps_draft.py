@@ -14,8 +14,8 @@ marks   Clean job: review answers + word mutes -> claude marks, written with
         answer's action differs from his choice, the answer's action is kept
         with unsure: true. A "leave" answer on a type Ed cuts/blurs/mutes/pans
         still gets Ed's mark (ruling R36): by claude, unsure, conf at most
-        0.5, reason "Claude thinks leave: <reason>", and a needs line
-        "Claude would leave m:ss–m:ss (<reason>); your setting cuts it:
+        0.5, reason "<Category>: Claude would leave" (ruling P2), and a needs line
+        "Claude would leave <Category> m:ss–m:ss; your setting cuts it:
         check" - only when the candidate has evidence (candidates output) or
         the leave's conf is below 0.8 (ruling R37). Pan answers have no edge
         or centre: P mark with no dots, unsure, note PAN_NOTE and a needs line.
@@ -65,6 +65,7 @@ import subprocess
 from jobrun import checklist as cl
 from jobrun import claude_step
 from jobrun import pan
+from jobrun import reasons
 from jobrun import steps_scene as ss
 
 projects = ss.projects
@@ -147,9 +148,17 @@ def makes_mark(a, actions, evidence=None):
 
 def leave_needs(answers, actions, evidence=None):
     """Needs lines for the leave answers overruled by Ed's setting (rulings R36, R37)."""
-    return ["Claude would leave %s–%s (%s); your setting %s it: check"
-            % (mmss(a["start"]), mmss(a["end"]), a["reason"], ED_VERB[chosen])
+    return ["Claude would leave %s %s–%s; your setting %s it: check"
+            % (reasons.CATEGORY[a["category"]], mmss(a["start"]), mmss(a["end"]),
+               ED_VERB[chosen])
             for a in answers for chosen in [overruled_leave(a, actions, evidence)] if chosen]
+
+
+def answer_note(a):
+    """The fixed reason note of a review answer. An answer recorded before Plan 3 has a
+    free `reason` and no `note`: it counts as "Claude unsure" (its text is not used)."""
+    note = a.get("note")
+    return note if note in reasons.REASON_NOTES else "Claude unsure"
 
 
 def review_marks(answers, actions, evidence=None):
@@ -157,7 +166,7 @@ def review_marks(answers, actions, evidence=None):
 
     The answer's category (a filter scene key) picks Ed's choice: Leave -> no mark;
     a leave answer on a category Ed cuts/blurs/mutes/pans -> Ed's action, unsure, conf at
-    most LEAVE_CONF, reason "Claude thinks leave: ..." (ruling R36), when the candidate
+    most LEAVE_CONF, reason "<Category>: Claude would leave" (rulings R36, P2), when the candidate
     has evidence or the leave is not sure (R37; evidence: {id: bool}); another different
     action than his choice -> the answer's action, unsure (R24).
     guide items[i] is the answer's guide_item text (or None) for marks[i]."""
@@ -170,12 +179,12 @@ def review_marks(answers, actions, evidence=None):
         if overruled:
             m = {"mode": MODES[overruled], "start": float(a["start"]),
                  "end": float(a["end"]), "by": "claude",
-                 "reason": "Claude thinks leave: %s" % a["reason"],
+                 "reason": reasons.reason(a["category"], "Claude would leave"),
                  "conf": min(a["conf"], LEAVE_CONF), "unsure": True}
         else:
             m = {"mode": MODES[a["action"]], "start": float(a["start"]),
-                 "end": float(a["end"]), "by": "claude", "reason": a["reason"],
-                 "conf": a["conf"],
+                 "end": float(a["end"]), "by": "claude",
+                 "reason": reasons.reason(a["category"], answer_note(a)), "conf": a["conf"],
                  "unsure": bool(a.get("unsure")) or (chosen is not None
                                                      and chosen != a["action"])}
         mode = m["mode"]
@@ -186,7 +195,7 @@ def review_marks(answers, actions, evidence=None):
             m["unsure"] = True
             notes.append(PAN_NOTE)
         if _text(a.get("story_note")):
-            notes.append(a["story_note"].strip())
+            notes.append(reasons.clean_story(a["story_note"]) or reasons.STORY_LEFT_OUT)
         if notes:
             m["note"] = " · ".join(notes)
         marks.append(m)

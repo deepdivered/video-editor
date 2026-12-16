@@ -550,7 +550,7 @@ class LooseSwearTest(Base):
         self.assertEqual(len(data["added"]), 1)
         new = self.marks()[data["added"][0]]
         self.assertEqual((new["mode"], new["start"], new["end"], new["by"], new["unsure"],
-                          new["reason"]), ("M", 550.22, 550.72, "claude", True, "swear word"))
+                          new["reason"]), ("M", 550.22, 550.72, "claude", True, "Swear word: detector hit"))
         self.assertEqual(data["needs"], [])
         # resumed before the rerun: asks again, no second mark
         again = V.verify_mutes_impl(self.projdir, self.req)

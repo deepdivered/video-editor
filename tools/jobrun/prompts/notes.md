@@ -6,7 +6,7 @@ First read these skill files and follow their rules (they are the method; do not
 
 Movie (path inside the video-editor container): {movie}
 Input file: {batch_file}
-It holds {"items": [...]}: the open marks that have a note from Ed. Each has its id, start, end (seconds), mode (cut, mute, blur, pan, "sound note", "note" or "delete blur"), who made it (by), Ed's note, for your own marks your reason, sometimes pins (points Ed put on the picture: n, t in seconds, x and y as fractions of the picture), gain_db when a mute only lowers the sound, and "swear": true on a swear-word mute. The ids in this batch are: {batch_ids}
+It holds {"items": [...]}: the open marks that have a note from Ed. Each has its id, start, end (seconds), mode (cut, mute, blur, pan, "sound note", "note" or "delete blur"), who made it (by), Ed's note, for your own marks your reason (a category and a fixed note, for example "Nudity: Claude unsure"), sometimes pins (points Ed put on the picture: n, t in seconds, x and y as fractions of the picture), gain_db when a mute only lowers the sound, and "swear": true on a swear-word mute. The ids in this batch are: {batch_ids}
 
 For EVERY id in the batch, read Ed's note and answer it:
 - If the note asks for a change (move an edge, widen, shorten, change cut/mute/blur/pan, change the level), work out the new values. To check edges, make contact sheets in the container and look at them yourself:

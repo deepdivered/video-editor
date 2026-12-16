@@ -10,10 +10,10 @@ All Leave    When every scene action in the request filters is "leave" the job
             valid result with skipped: "all scene types on Leave" and run
             nothing. subs still runs (the words step needs it).
 guides      claude_step.ask("guides") -> scratch/guides.json, recorded with
-            needs added: {ok, sites_tried, items:[{text, sources, t0?, t1?}],
+            needs added: {ok, sites_tried, items:[{text, sources, t0?, t1?, category?}],
             needs}. Valid if items is non-empty or sites_tried names >= 4
             different sites. Also writes project.guide_items =
-            [{text, sources, t0?, t1?, found_mark_id: null}]
+            [{text, sources, t0?, t1?, category?, found_mark_id: null}]
             (projects.set_guide_items, no rev bump); the marks step (Task 7)
             fills found_mark_id. No items adds the needs line NO_GUIDE_NEED.
 subs        Best sidecar .srt next to the movie (most bracketed sound notes,
@@ -101,6 +101,7 @@ import urllib.request
 
 from jobrun import checklist as cl
 from jobrun import claude_step
+from jobrun import reasons
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _marker = os.path.join(os.path.dirname(HERE), "marker")
@@ -126,6 +127,7 @@ SCAN2_THR = 0.6
 SCAN2_GAP = 5.0           # hits this close (s) form one range
 MERGE_WITHIN = 10.0       # candidates this close (s) are merged
 MAX_CANDIDATE = 120.0     # a merged chain longer than this (s) is split at its widest gaps
+GUIDE_CATEGORIES = ("nudity", "sex_seen", "hot_heavy", "sex_heard")   # the filter scene keys
 GUIDE_PAD = 60.0          # guide times are rough: look this far (s) each side
 WHY_ORDER = ("picture", "sound", "vit", "guide")
 EVIDENCE_BODY = 0.6       # PICTURE body score that counts as real evidence (ruling R37)
@@ -459,7 +461,7 @@ def guides_impl(projdir, req):
     if errors:
         raise cl.Invalid(errors)  # before touching the project
     needs = [] if data["items"] else [NO_GUIDE_NEED]
-    keys = ("text", "sources", "t0", "t1")
+    keys = ("text", "sources", "t0", "t1", "category")
     projects.set_guide_items(req["root"], req["slug"],
                              [dict({k: it[k] for k in keys if k in it}, found_mark_id=None)
                               for it in data["items"]])
@@ -650,7 +652,8 @@ PAN_NEED = "pan at %s: set the edge and centre in the mark tool"  # as steps_dra
 BLUR_NEED = "blur at %s: draw the blur in the mark tool"
 
 
-SWEAR_REASON = "swear word"   # reason on the words step's mutes (steps_draft.word_marks)
+SWEAR_REASON = reasons.reason("word", "detector hit")   # the words step's mutes (steps_draft.word_marks)
+LEGACY_SWEAR_REASON = "swear word"   # reason of mutes made before Plan 3 (resume, old projects)
 WORD_SLACK = 0.05              # s: a mute covers a word with this slack (review.js mutes())
 GAIN_MIN, GAIN_MAX = -60.0, -1.0   # dB range of a lowered (not silenced) mute (ruling R33)
 MUSIC_REPLY = "music level changes come with the music tool"
@@ -661,7 +664,7 @@ def is_swear_mute(m, words=()):
     (project.words, as the mark tool's own word mutes do). It must stay fully silent."""
     if not (isinstance(m, dict) and m.get("mode") == "M"):
         return False
-    if m.get("by") == "claude" and m.get("reason") == SWEAR_REASON:
+    if m.get("by") == "claude" and m.get("reason") in (SWEAR_REASON, LEGACY_SWEAR_REASON):
         return True
     st, en = m.get("start"), m.get("end")
     if not (_num(st) and _num(en)):
@@ -913,6 +916,8 @@ def validate_guides(data, projdir):
         for k in ("t0", "t1"):
             if k in it and not (_num(it[k]) and it[k] >= 0):
                 e.append("item %d: %s must be seconds (a number)" % (i, k))
+        if "category" in it and it["category"] not in GUIDE_CATEGORIES:   # absent: older output
+            e.append("item %d: category must be one of %s" % (i, "/".join(GUIDE_CATEGORIES)))
     if "needs" in data and not (isinstance(data["needs"], list)
                                 and all(_text(n) for n in data["needs"])):
         e.append("needs must be a list of strings")

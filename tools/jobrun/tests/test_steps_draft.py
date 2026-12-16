@@ -35,9 +35,10 @@ CATS = {"nudity": "nudity", "sex sounds": "sex_heard", "sex scene": "sex_seen",
         "kissing only": "hot_heavy", "nothing found": "nudity"}
 
 
-def answer(i, action, start, end, reason, **kw):
-    a = {"id": "c%03d" % i, "action": action, "start": start, "end": end, "reason": reason,
-         "category": CATS[reason], "conf": 0.8, "unsure": action in ("blur", "pan")}
+def answer(i, action, start, end, kind, **kw):
+    """A review answer (kind picks the category; its fixed note is "detector hit")."""
+    a = {"id": "c%03d" % i, "action": action, "start": start, "end": end, "note": "detector hit",
+         "category": CATS[kind], "conf": 0.8, "unsure": action in ("blur", "pan")}
     a.update(kw)
     return a
 
@@ -217,14 +218,14 @@ class LeaveOverruledTest(Base):
 
     def test_ed_cut_claude_leave_makes_unsure_cut_and_need(self):
         actions = {"hot_heavy": "cut"}
-        a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.75, story_note="kissing")
+        a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.75, story_note="loses the line where he quits")
         marks, guide = sd.review_marks([a], actions)
         self.assertEqual(marks, [{"mode": "C", "start": 21.0, "end": 158.0, "by": "claude",
-                                  "reason": "Claude thinks leave: kissing only",
-                                  "conf": 0.5, "unsure": True, "note": "kissing"}])
+                                  "reason": "Heavy petting: Claude would leave",
+                                  "conf": 0.5, "unsure": True, "note": "loses the line where he quits"}])
         self.assertEqual(guide, [None])
         self.assertEqual(sd.leave_needs([a], actions),
-                         ["Claude would leave 0:21–2:38 (kissing only); "
+                         ["Claude would leave Heavy petting 0:21–2:38; "
                           "your setting cuts it: check"])
 
     def test_low_conf_kept_and_blur_or_mute_follow_ed(self):
@@ -254,7 +255,7 @@ class LeaveOverruledTest(Base):
         a = answer(1, "cut", 10.0, 20.0, "nudity")
         marks, _ = sd.review_marks([a], {"nudity": "blur"})
         self.assertEqual((marks[0]["mode"], marks[0]["reason"], marks[0]["conf"],
-                          marks[0]["unsure"]), ("C", "nudity", 0.8, True))
+                          marks[0]["unsure"]), ("C", "Nudity: detector hit", 0.8, True))
 
     def test_r37_strong_candidate_confident_leave_still_marked(self):
         a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.95)
@@ -305,7 +306,7 @@ class LeaveOverruledTest(Base):
         self.assertEqual(len(data["ids"]), 1)
         m = {x["id"]: x for x in self.project()["marks"]}[data["ids"][0]]
         self.assertEqual((m["mode"], m["by"], m["unsure"], m["conf"]), ("C", "claude", True, 0.5))
-        need = ("Claude would leave 0:21–2:38 (kissing only); your setting cuts it: check")
+        need = ("Claude would leave Heavy petting 0:21–2:38; your setting cuts it: check")
         self.assertEqual(data["needs"], [need])
         self.assertIn(need, self.project()["job"]["needs"])
         self.assertEqual(STEP["marks"].validate(data, self.projdir), [])

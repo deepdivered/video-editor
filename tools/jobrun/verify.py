@@ -22,7 +22,7 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         rerun: true; verify_picture then raises the one Rerun("draft") that
         covers both steps (ruling R29), so the draft re-renders as a new N. A
         mark that fails again, or fails when the one rerun is used, stays as
-        it is with unsure: true, an S mark "swear may still be heard" (by
+        it is with unsure: true, an S mark "swear may still be heard", reason "Swear word: still heard in draft" (by
         claude, unsure; not added twice) and the need "Swear still heard at
         m:ss". Whether the rerun was done is read from steps/reruns.json (the
         draft may come back under the same name); a resumed step before the
@@ -31,8 +31,8 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         Loose swears (ruling R34): Whisper also re-hears the draft over each
         of the words step's subtitle-estimate rows +-2 s (one call with the
         mute windows). A ticked form heard there (p >= 0.3) that overlaps no
-        M or C mark gets a new M mark (by claude, unsure, reason "swear
-        word", words.mutes margins) once, recorded in the state file and
+        M or C mark gets a new M mark (by claude, unsure, reason "Swear word:
+        detector hit", words.mutes margins) once, recorded in the state file and
         re-applied on resume, sharing the widen's rerun; heard outside any
         mute again, or when the rerun is used, it gets the S mark and the
         need "Swear still heard at m:ss". Output {ok, draft, checked,
@@ -93,6 +93,7 @@ import subprocess
 
 from jobrun import checklist as cl
 from jobrun import claude_step
+from jobrun import reasons
 from jobrun import steps_draft as sd
 from jobrun import steps_scene as ss
 from jobrun import steps_words as sw
@@ -281,7 +282,7 @@ def fix_mark(m, lo, hi, new_pts, dur):
         return None
     return {"id": projects._new_id(), "mode": "B", "start": round(lo, 3),
             "end": round(min(dur, hi) if dur > 0 else hi, 3), "by": "claude",
-            "reason": "blur fix: nudity still seen in the draft", "conf": 0.6, "unsure": True,
+            "reason": reasons.reason("blur", "check the edges"), "conf": 0.6, "unsure": True,
             "shape": m.get("shape") or "rect", "note": FIX_NOTE % m["id"],
             "pts": sorted(new_pts, key=lambda q: (q["t"], q["id"]))}
 
@@ -357,7 +358,8 @@ def left_need(r):
 
 def left_mark(r):
     return {"mode": "N", "start": r["start"], "end": r["end"], "by": "claude",
-            "reason": "possible nudity left in", "note": LEFT_NOTE, "conf": 0.5, "unsure": True}
+            "reason": reasons.reason("nudity", "possible nudity left in"), "note": LEFT_NOTE,
+            "conf": 0.5, "unsure": True}
 
 
 # ---- pure: report ----
@@ -545,7 +547,8 @@ NO_SOUND = "Draft has no sound: mutes could not be checked"
 def still_heard_mark(m):
     """S mark the brief asks for at a mute that is still heard after the one widen."""
     return {"mode": "S", "start": m["start"], "end": m["end"], "by": "claude",
-            "reason": S_NOTE, "note": S_NOTE, "conf": 0.5, "unsure": True}
+            "reason": reasons.reason("word", "still heard in draft"), "note": S_NOTE,
+            "conf": 0.5, "unsure": True}
 
 
 def _flag_mutes(root, slug, marks):
