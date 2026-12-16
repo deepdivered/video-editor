@@ -12,7 +12,8 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         when a ticked form (words.forms_regex) is heard with p >= 0.3
         overlapping the mark, or when its RMS inside [start, end] is above
         -50 dBFS (verify_draft.py); an M mark with gain_db (lowered, not
-        silenced; ruling R32) is checked by Whisper only. Every mark gets its own result; repeats
+        silenced; rulings R32, R33) is checked by Whisper only and never
+        widened: a failure is flagged at once. Every mark gets its own result; repeats
         are never merged. Only Claude's own untouched mutes are widened (ruling
         R30); Ed's or touched ones that fail get the S mark and need at once,
         without unsure on Ed's mark. Failed Claude mutes are widened by 0.15 s
@@ -139,13 +140,13 @@ def heard(words, ticked, p_min=P_HEARD):
     return [h for h in W.whisper_hits(words, rx) if h["p"] >= p_min]
 
 
-def mute_results(marks, matches, dbs, db_max=DB_MAX):
+def mute_results(marks, matches, dbs, db_max=DB_MAX, words=()):
     """One result per mark: heard forms overlapping it, its dB (None = silent), ok."""
     out = []
     for m, db in zip(marks, dbs):
         a, b = _span(m)
         forms = [h["form"] for h in matches if h["t0"] < b and h["t1"] > a]
-        loud = db is not None and db > db_max and sd.mute_gain(m) is None  # gain: Whisper only
+        loud = db is not None and db > db_max and sd.mute_gain(m, words) is None  # gain: Whisper only
         out.append({"id": m["id"], "start": a, "end": b, "heard": forms, "db": db,
                     "ok": not forms and not loud})
     return out
@@ -561,11 +562,14 @@ def verify_mutes_impl(projdir, req):
     dbs, silent = loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
     ticked = sw.W.ticked_words(sw._profile(req))
     words = heard_words(projdir, draft, mute_windows(marks)) if ticked and not silent else []
-    results = mute_results(marks, heard(words, ticked), dbs)
+    found = proj.get("words") if isinstance(proj.get("words"), list) else []
+    results = mute_results(marks, heard(words, ticked), dbs, words=found)
     by_id = {m["id"]: m for m in marks}
     failed = [r["id"] for r in results if not r["ok"]]
     # only Claude's own untouched mutes are widened, once (ruling R30); the rest flag at once
-    to_widen = ([i for i in failed if fixable(by_id[i])] if not (widened or used) else [])
+    # a lowered (gain_db) mute is never widened: flag it at once (S mark + need)
+    to_widen = ([i for i in failed if fixable(by_id[i]) and sd.mute_gain(by_id[i], found) is None]
+                if not (widened or used) else [])
     flag = [i for i in failed if i not in to_widen]
     _flag_mutes(root, slug, [by_id[i] for i in flag])
     needs = ["Swear still heard at %s" % sd.mmss(by_id[i]["start"]) for i in flag]

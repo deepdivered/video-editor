@@ -76,8 +76,10 @@ notes       (notes job) The notes Ed sent are req["snapshot"] (ruling R31:
                 change, plus the need "Mark changed since notes were sent:
                 m:ss" when a change was given; it stays open if Ed rewrote
                 its note, and keeps his status if he set it OK;
-              - needs_ed: true (Claude could not act) or a change that gives
-                no valid span: reply only, status stays "open", a need line;
+              - needs_ed: true (Claude could not act), a change that gives
+                no valid span, or a gain_db change not allowed by ruling R33
+                (only on a resulting M mark, only < 0, never on a swear mute:
+                is_swear_mute): reply only, status stays "open", a need line;
               - an answer for a mark that is gone is dropped with a log line.
             A mark already equal to its answered form (a restart after the
             write) is left alone, so a rerun writes nothing twice.
@@ -554,6 +556,46 @@ PAN_NEED = "pan at %s: set the edge and centre in the mark tool"  # as steps_dra
 BLUR_NEED = "blur at %s: draw the blur in the mark tool"
 
 
+SWEAR_REASON = "swear word"   # reason on the words step's mutes (steps_draft.word_marks)
+WORD_SLACK = 0.05              # s: a mute covers a word with this slack (review.js mutes())
+GAIN_MIN, GAIN_MAX = -60.0, -1.0   # dB range of a lowered (not silenced) mute (ruling R33)
+MUSIC_REPLY = "music level changes come with the music tool"
+
+
+def is_swear_mute(m, words=()):
+    """A swear mute: the words step made it, or it covers a word of the Words found list
+    (project.words, as the mark tool's own word mutes do). It must stay fully silent."""
+    if not (isinstance(m, dict) and m.get("mode") == "M"):
+        return False
+    if m.get("by") == "claude" and m.get("reason") == SWEAR_REASON:
+        return True
+    st, en = m.get("start"), m.get("end")
+    if not (_num(st) and _num(en)):
+        return False
+    return any(isinstance(w, dict) and _num(w.get("t")) and _num(w.get("end"))
+               and st <= w["t"] + WORD_SLACK and en >= w["end"] - WORD_SLACK for w in words)
+
+
+def mute_gain(m, words=()):
+    """dB an M mark is lowered by instead of silenced (gain_db < 0, clamped to -60..-1), or
+    None: silence. A swear mute is always silent."""
+    if not (isinstance(m, dict) and m.get("mode") == "M" and _num(m.get("gain_db"))
+            and m["gain_db"] < 0) or is_swear_mute(m, words):
+        return None
+    return min(GAIN_MAX, max(GAIN_MIN, float(m["gain_db"])))
+
+
+def gain_errors(new, before, words=()):
+    """Why a note's gain_db change is not allowed (ruling R33), or None."""
+    if new.get("mode") != "M":
+        return "a level change works only on a mute"
+    if not (_num(new.get("gain_db")) and new["gain_db"] < 0):
+        return "a level change must lower the sound (negative dB)"
+    if is_swear_mute(before, words) or is_swear_mute(new, words):
+        return "a swear mute stays fully silent"
+    return None
+
+
 def mmss(t):
     t = int(max(0, t)) if _num(t) else 0
     return "%d:%02d" % (t // 60, t % 60)
@@ -565,7 +607,7 @@ def is_open_note(m):
     return isinstance(m, dict) and m.get("status") == "open"
 
 
-def note_item(m):
+def note_item(m, words=()):
     """What Claude is shown for one open note (no frames, times only)."""
     it = {"id": m["id"], "mode": MODE_WORDS.get(m.get("mode"), m.get("mode")),
           "start": m.get("start"), "end": m.get("end"),
@@ -574,6 +616,10 @@ def note_item(m):
         it["reason"] = m["reason"]
     if m.get("pins"):
         it["pins"] = m["pins"]
+    if _num(m.get("gain_db")):
+        it["gain_db"] = m["gain_db"]
+    if is_swear_mute(m, words):
+        it["swear"] = True
     return it
 
 
@@ -604,7 +650,7 @@ def _change_errors(m):
     return None
 
 
-def answered(snap, a):
+def answered(snap, a, words=()):
     """(the snapshot mark with answer a applied, outcome, need line or None).
 
     outcome: "changed", "done" or "open"."""
@@ -626,9 +672,13 @@ def answered(snap, a):
         if new["mode"] in ("B", "P") and not isinstance(new.get("pts"), list):
             new["pts"] = []
     why = _change_errors(new)
+    if not why and "gain_db" in ch:
+        why = gain_errors(new, snap, words)
     if why:
+        need = BAD_CHANGE_NEED % (at, why, m["reply"])
         m["status"] = "open"
-        return m, "open", BAD_CHANGE_NEED % (at, why, m["reply"])
+        m["reply"] = "Not changed: %s. %s" % (why, m["reply"])
+        return m, "open", need
     need = None
     if new["mode"] == "P" and snap.get("mode") != "P":
         need = PAN_NEED % mmss(new["start"])
@@ -650,7 +700,7 @@ def sent_notes(req, full):
     return [_sent(m) for m in full if is_open_note(m) and m.get("id")]
 
 
-def apply_notes(root, slug, full, sent, answers, log):
+def apply_notes(root, slug, full, sent, answers, log, words=()):
     """Write every answer in one locked update_marks; returns the outcome lists.
 
     full: step-start marks (the base an answer is applied to); sent: {id: fields at Send}.
@@ -669,7 +719,7 @@ def apply_notes(root, slug, full, sent, answers, log):
                 res["dropped"].append(a["id"])
                 continue
             cur, base, at_send = marks[i], base_by[a["id"]], sent[a["id"]]
-            want, outcome, need = answered(base, a)
+            want, outcome, need = answered(base, a, words)
             if cur == want or (cur == base and _sent(base) == at_send):
                 marks[i] = want                # untouched, or already applied (restart)
             else:                              # Ed edited it after sending notes
@@ -709,13 +759,14 @@ def notes_impl(projdir, req):
     for i in gone:
         projects.job_update(root, slug, log="notes: note on mark %s dropped: the mark no "
                             "longer exists" % i)
-    items = [note_item(dict(base_by[i], **r)) for i, r in sent.items() if i in base_by]
+    words = proj.get("words") if isinstance(proj.get("words"), list) else []
+    items = [note_item(dict(base_by[i], **r), words) for i, r in sent.items() if i in base_by]
     data = claude_step.run_batched("notes", items, "notes", {"movie": movie}, projdir)
     if not items:
         return dict(data, done=[], changed=[], open=[], dropped=gone, needs=[],
                     summary="no open notes")
     res = apply_notes(root, slug, full, sent, data["answers"],
-                      lambda line: projects.job_update(root, slug, log=line))
+                      lambda line: projects.job_update(root, slug, log=line), words)
     res["dropped"] = gone + res["dropped"]
     add_needs(root, slug, res["needs"])
     return dict(data, summary="%d notes answered, %d marks changed, %d left open, %d dropped"

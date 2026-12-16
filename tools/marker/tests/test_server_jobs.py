@@ -139,12 +139,17 @@ class Jobs(unittest.TestCase):
         self.assertEqual(P['rev'], 2)                                # ids given: one bump
         ids = [m['id'] for m in P['marks']]
         self.assertTrue(all(ids)); self.assertEqual(ids[0], 'm1')
+        self.assertEqual(json.loads(b), {'ok': True, 'slug': slug, 'rev': 2, 'ids': ids})
         self.assertEqual(snap, [{'id': 'm1', 'mode': 'C', 'start': 1.0, 'end': 2.0, 'status': 'open',
-                                 'note': 'earlier'},
+                                 'note': 'earlier', 'gain_db': None, 'pts': None},
                                 {'id': ids[1], 'mode': 'N', 'start': 5.0, 'end': 5.0, 'status': 'open',
-                                 'note': None}])
+                                 'note': None, 'gain_db': None, 'pts': []}])
+        # the mark tool took ids and rev: its next save is accepted
+        mine = [dict(m, id=i) for m, i in zip(marks, ids)]; mine[1]['note'] = 'cut here'
+        self.assertEqual(self.projects.save_marks(self.PROJ, slug, mine, 2), 3)
         s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
-        self.assertEqual(self.projects.load(self.PROJ, slug)['rev'], 2)   # all have ids: no write
+        self.assertEqual(self.projects.load(self.PROJ, slug)['rev'], 3)   # all have ids: no write
+        self.assertEqual(json.loads(b)['rev'], 3)
 
     def test_notes_job_refused_while_running(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']

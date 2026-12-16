@@ -132,22 +132,38 @@ class BriefTests(Base):
         self.assertEqual(sd.mute_filter([]), "")
 
     def test_gain_db_mute_lowers_instead_of_silencing(self):
-        marks = [{"mode": "M", "start": 10.0, "end": 11.0, "gain_db": -6},
-                 {"mode": "M", "start": 20.0, "end": 21.0, "gain_db": -90},   # clamped to -60
-                 {"mode": "M", "start": 30.0, "end": 31.0, "gain_db": 5},     # clamped to 0
-                 {"mode": "M", "start": 40.0, "end": 41.0},                   # silence as now
-                 {"mode": "C", "start": 50.0, "end": 60.0, "gain_db": -6}]    # cuts stay silent
-        self.assertEqual(sd.silent_ranges(marks), [[40.0, 41.0], [50.0, 60.0]])
-        gains = sd.gain_ranges(marks)
-        self.assertEqual(gains, [[10.0, 11.0, -6.0], [20.0, 21.0, -60.0], [30.0, 31.0, 0.0]])
-        af = sd.mute_filter(sd.silent_ranges(marks), gains=gains)
+        q = {"mode": "M", "by": "ed", "reason": "crowd"}
+        marks = [dict(q, start=10.0, end=11.0, gain_db=-6),
+                 dict(q, start=20.0, end=21.0, gain_db=-90),    # clamped to -60
+                 dict(q, start=25.0, end=26.0, gain_db=-0.5),   # clamped to -1
+                 dict(q, start=30.0, end=31.0, gain_db=5),      # not negative: silent
+                 dict(q, start=35.0, end=36.0, gain_db=0),      # not negative: silent
+                 {"mode": "M", "start": 40.0, "end": 41.0},     # silence as now
+                 {"mode": "M", "start": 45.0, "end": 46.0, "by": "claude",   # swear mute
+                  "reason": "swear word", "gain_db": -6},
+                 dict(q, start=47.0, end=48.0, gain_db=-6),     # covers a found word
+                 {"mode": "C", "start": 50.0, "end": 60.0, "gain_db": -6}]   # cuts stay silent
+        words = [{"word": "shit", "t": 47.2, "end": 47.6}]
+        self.assertEqual(sd.silent_ranges(marks, words=words),
+                         [[30.0, 31.0], [35.0, 36.0], [40.0, 41.0], [45.0, 46.0], [47.0, 48.0],
+                          [50.0, 60.0]])
+        gains = sd.gain_ranges(marks, words)
+        self.assertEqual(gains, [[10.0, 11.0, -6.0], [20.0, 21.0, -60.0], [25.0, 26.0, -1.0]])
+        af = sd.mute_filter(sd.silent_ranges(marks, words=words), gains=gains)
         self.assertIn("volume='0.501187+0.498813*clip(max((10.000-t)/0.025,(t-11.000)/0.025),0,1)'"
                       ":eval=frame:enable='between(t,9.975,11.025)'", af)
         self.assertIn("volume='0.001000+0.999000*clip(max((20.000-t)/0.025", af)
-        self.assertIn("volume='1.000000+0.000000*clip(max((30.000-t)/0.025", af)
+        self.assertIn("volume='0.891251+0.108749*clip(max((25.000-t)/0.025", af)
         self.assertIn("volume='clip(max((40.000-t)/0.025,(t-41.000)/0.025),0,1)'", af)
-        self.assertEqual(af.count("volume="), 2 * 5)
+        self.assertEqual(af.count("volume="), 2 * 9)   # 6 silent + 3 lowered
         self.assertTrue(sd.mute_filter([], gains=gains).startswith("asetnsamples=n=64"))
+
+    def test_gain_ranges_merge_at_lower_db(self):
+        q = {"mode": "M", "by": "ed"}
+        marks = [dict(q, start=10.0, end=12.0, gain_db=-6), dict(q, start=11.0, end=13.0, gain_db=-20),
+                 dict(q, start=13.04, end=14.0, gain_db=-3),   # within 2 fades: merged
+                 dict(q, start=20.0, end=21.0, gain_db=-3)]
+        self.assertEqual(sd.gain_ranges(marks), [[10.0, 14.0, -20.0], [20.0, 21.0, -3.0]])
 
     def test_cut_overlay_ranges(self):
         marks = [{"mode": "C", "start": 60.0, "end": 95.0},

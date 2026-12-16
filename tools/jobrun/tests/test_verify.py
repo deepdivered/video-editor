@@ -201,12 +201,23 @@ class BriefTests(Base):
         self.assertEqual(res[0]["db"], -31.5)
 
     def test_gain_mute_checked_by_whisper_only(self):
-        marks = [dict(M("a", 10.0, 10.5), gain_db=-12), dict(M("b", 20.0, 20.4), gain_db=-12),
-                 M("c", 30.0, 30.4)]
+        quiet = dict(reason="crowd shouting")   # not a swear mute
+        marks = [M("a", 10.0, 10.5, gain_db=-12, **quiet), M("b", 20.0, 20.4, gain_db=-12, **quiet),
+                 M("c", 30.0, 30.4), M("d", 40.0, 40.4, gain_db=-12)]   # d: swear mute, silent
         found = V.heard([word("fuck", 20.1, 20.3)], ["fuck"])
-        res = V.mute_results(marks, found, [-31.5, -31.5, -31.5])
-        self.assertEqual([r["ok"] for r in res], [True, False, False])
+        res = V.mute_results(marks, found, [-31.5] * 4)
+        self.assertEqual([r["ok"] for r in res], [True, False, False, False])
         self.assertEqual(res[0]["db"], -31.5)
+
+    def test_gain_mute_flagged_not_widened(self):
+        self.write_project(marks=[M("a", 10.0, 10.5, gain_db=-12, reason="crowd shouting")])
+        self.words = [word("fuck", 10.1, 10.3)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual((data["failed"], data["unsure"], data.get("rerun")), (["a"], ["a"], None))
+        m = self.marks()
+        self.assertEqual((m["a"]["start"], m["a"]["end"]), (10.0, 10.5))
+        self.assertEqual(len([x for x in self.project()["marks"] if x["mode"] == "S"]), 1)
+        self.assertEqual(data["needs"], ["Swear still heard at 0:10"])
 
     def test_widen_once_then_flag(self):
         self.write_project(marks=[M("a", 10.0, 10.5), M("b", 20.0, 20.4)])

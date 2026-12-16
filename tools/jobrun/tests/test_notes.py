@@ -177,6 +177,46 @@ class TestNotes(Base):
         self.assertEqual(data["needs"], ["blur at 1:00: draw the blur in the mark tool",
                                          "pan at 2:00: set the edge and centre in the mark tool"])
 
+    def test_gain_rules(self):
+        swear = claude_mark("sw", 300.0, note="just lower it", status="open", mode="M",
+                            reason="swear word")
+        self.write_proj([
+            ed_note("s1", 10.0, "music too loud", mode="S", end=10.0),
+            ed_note("m1", 60.0, "lower this, don't silence it", mode="M"),
+            ed_note("m2", 120.0, "make it louder", mode="M"),
+            swear,
+            ed_note("m3", 400.0, "softer please", mode="M"),            # covers a found word
+            ed_note("m4", 500.0, "the music here", mode="S", end=500.0)])
+        with open(os.path.join(self.root, self.slug, "project.json")) as f:
+            p = json.load(f)
+        p["words"] = [{"word": "shit", "cat": "strong", "t": 401.0, "end": 401.4, "muted": True}]
+        with open(os.path.join(self.root, self.slug, "project.json"), "w") as f:
+            json.dump(p, f)
+        self.set_plan({"write": {"answers": [
+            ans("s1", "Lowered.", {"gain_db": -6}),
+            ans("m1", "Lowered by 12 dB.", {"gain_db": -12}),
+            ans("m2", "Raised.", {"gain_db": 6}),
+            ans("sw", "Lowered.", {"gain_db": -6}),
+            ans("m3", "Lowered.", {"gain_db": -6}),
+            ans("m4", "music level changes come with the music tool", needs_ed=True)]}})
+        data = self.run_notes()
+        got = self.marks()
+        self.assertEqual((got["m1"]["gain_db"], got["m1"]["status"]), (-12, "done"))
+        for i in ("s1", "m2", "sw", "m3", "m4"):
+            self.assertEqual(got[i]["status"], "open", i)
+            self.assertNotIn("gain_db", got[i], i)
+        self.assertEqual(got["s1"]["reply"], "Not changed: a level change works only on a mute. Lowered.")
+        self.assertIn("negative dB", got["m2"]["reply"])
+        self.assertIn("swear mute stays fully silent", got["sw"]["reply"])
+        self.assertIn("swear mute stays fully silent", got["m3"]["reply"])
+        self.assertEqual(sorted(data["open"]), ["m2", "m3", "m4", "s1", "sw"])
+        self.assertEqual(len(data["needs"]), 5)
+        with open(os.path.join(self.projdir, "scratch", "notes-b01-in.json")) as f:
+            items = {it["id"]: it for it in json.load(f)["items"]}
+        self.assertIs(items["sw"].get("swear"), True)
+        self.assertIs(items["m3"].get("swear"), True)
+        self.assertNotIn("swear", items["m1"])
+
     def test_mark_changed_since_notes_were_sent(self):
         self.write_proj([ed_note("e1", 125.0, "widen this"), ed_note("e2", 200.0, "why?")])
         self.set_plan({"stdout": "no file"})           # snapshot taken, no answer
@@ -199,7 +239,7 @@ class TestNotes(Base):
 
     def send(self):
         """What server.py does at Send notes (ruling R31)."""
-        self.req["snapshot"] = projects.notes_snapshot(self.root, self.slug)
+        self.req["snapshot"] = projects.notes_snapshot(self.root, self.slug)["snapshot"]
 
     def test_edit_between_send_and_step_start_is_protected(self):
         self.write_proj([ed_note("e1", 125.0, "widen this"), ed_note("e2", 200.0, "start earlier"),
@@ -222,6 +262,18 @@ class TestNotes(Base):
                                          "Mark changed since notes were sent: 3:20"])
         self.assertEqual(data["dropped"], ["e3"])
         self.assertTrue(any("e3" in l for l in self.proj()["job"]["log"]))
+
+    def test_redrawn_blur_after_send_is_an_edit(self):
+        self.write_proj([ed_note("b1", 70.0, "blur longer", mode="B", pts=[])])
+        self.send()
+        def ed_draws(marks):
+            marks[0]["pts"] = [{"t": 71.0, "id": 0, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "a": 0}]
+            return marks
+        projects.update_marks(self.root, self.slug, ed_draws)
+        self.set_plan({"write": {"answers": [ans("b1", "Longer.", {"end": 80.0})]}})
+        data = self.run_notes()
+        self.assertEqual(self.marks()["b1"]["end"], 75.0)
+        self.assertEqual(data["needs"], ["Mark changed since notes were sent: 1:10"])
 
     def test_request_snapshot_untouched_mark_is_changed(self):
         self.write_proj([ed_note("e1", 100.0, "start earlier"),

@@ -32,8 +32,9 @@ blur    (heavy) Claude B marks without shapes (untouched, no keyframes):
 draft   (heavy) Render plan from the project's current marks (scratch/
         draft-plan.json), then tools/draft.py in the container: 640 wide,
         -preset veryfast; silent ranges (M and C marks) faded over 25 ms
-        (an M mark with gain_db, clamped to -60..0, is lowered by that much
-        instead of silenced, same fades; ruling R32);
+        (an M mark with gain_db < 0, clamped to -60..-1, is lowered by that
+        much instead of silenced, same fades, overlaps merged at the lower
+        dB; never a swear mute; rulings R32, R33);
         blurs (B keyframes) and pans (P dots, cropped like the mark tool's pan
         preview inside the picture area) baked in; C ranges 85% black with a
         red "CUT m:ss" label. A blur with no shape or a pan with no edge gets
@@ -142,7 +143,7 @@ def review_marks(answers, actions):
 def word_marks(rows):
     """One M mark per word mute row; rows heard only on the subtitle line are unsure."""
     return [{"mode": "M", "start": r["t"], "end": r["end"], "by": "claude",
-             "reason": "swear word", "conf": WORD_CONF.get(r.get("source"), 0.5),
+             "reason": ss.SWEAR_REASON, "conf": WORD_CONF.get(r.get("source"), 0.5),
              "unsure": bool(r.get("unchecked")), "note": r.get("form") or r["word"]}
             for r in rows]
 
@@ -169,27 +170,32 @@ def unset_cover(m):
     return None
 
 
-GAIN_MIN, GAIN_MAX = -60.0, 0.0   # dB: an M mark's gain_db is clamped to this
+def mute_gain(m, words=()):
+    """dB an M mark is lowered by (ruling R33: gain_db < 0 clamped to -60..-1, never a swear
+    mute), or None: silenced as usual."""
+    return ss.mute_gain(m, words)
 
 
-def mute_gain(m):
-    """An M mark's gain_db clamped to [-60, 0] (ruling R32), or None: silence as usual."""
-    if isinstance(m, dict) and m.get("mode") == "M" and _num(m.get("gain_db")):
-        return min(GAIN_MAX, max(GAIN_MIN, float(m["gain_db"])))
-    return None
+def gain_ranges(marks, words=(), fade=FADE):
+    """[start, end, dB] of M marks lowered instead of silenced; overlapping (or touching
+    within 2 fades) ranges are merged and keep the lower dB."""
+    spans = sorted([sp[0], sp[1], g] for m in marks for g in [mute_gain(m, words)]
+                   if g is not None for sp in [_span(m)] if sp and sp[1] > sp[0])
+    out = []
+    for a, b, g in spans:
+        if out and a <= out[-1][1] + 2 * fade:
+            out[-1][1] = max(out[-1][1], b)
+            out[-1][2] = min(out[-1][2], g)
+        else:
+            out.append([a, b, g])
+    return out
 
 
-def gain_ranges(marks):
-    """[start, end, gain_db] of M marks that lower the volume instead of silencing."""
-    return sorted([sp[0], sp[1], g] for m in marks for g in [mute_gain(m)] if g is not None
-                  for sp in [_span(m)] if sp and sp[1] > sp[0])
-
-
-def silent_ranges(marks, fade=FADE):
+def silent_ranges(marks, fade=FADE, words=()):
     """Merged [start, end] of M and C marks (cuts are silent in the draft); an M mark with
     gain_db is lowered, not silenced (gain_ranges)."""
     spans = sorted(sp for m in marks if isinstance(m, dict) and m.get("mode") in ("M", "C")
-                   and mute_gain(m) is None
+                   and mute_gain(m, words) is None
                    for sp in [_span(m)] if sp and sp[1] > sp[0])
     out = []
     for a, b in spans:
@@ -632,6 +638,7 @@ def build_plan(proj, movie, src, area, result_file, tag):
     stream's start minus the file's (ffmpeg shifts both streams by the file start, so the
     audio filter's t is movie time too), and draft frame k shows movie time t0 + k / fps."""
     marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
+    words = proj.get("words") if isinstance(proj.get("words"), list) else []
     fps = _ratio(src["fps"], 25.0)
     t0 = max(0.0, src.get("vstart", 0.0) - src.get("start", 0.0))
     W, H = draft_size(src)
@@ -641,7 +648,8 @@ def build_plan(proj, movie, src, area, result_file, tag):
             "result": claude_step.container_path(result_file),
             "width": W, "height": H, "src_width": src["w"], "fps": src["fps"],
             "start_time": src.get("start", 0.0), "t0": t0, "dim": DIM,
-            "af": mute_filter(silent_ranges(marks), gains=gain_ranges(marks)), "overlays": cut_overlays(marks),
+            "af": mute_filter(silent_ranges(marks, words=words), gains=gain_ranges(marks, words)),
+            "overlays": cut_overlays(marks),
             "blurs": {str(k): v for k, v in sorted(blur_frames(marks, fps, t0).items())},
             "pans": {str(k): v for k, v in sorted(pan_frames(marks, fps, area, t0).items())},
             "area": area, "rev": proj.get("rev", 0)}

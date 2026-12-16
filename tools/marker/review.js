@@ -51,6 +51,17 @@ var RV = (function () {
     return '';
   }
 
+  // Send notes reply: the server gave id-less marks an id. Put each id on our mark when our
+  // marks line up with its list (same count, no id that differs); true when they did.
+  function adoptIds(marks, ids) {
+    if (!Array.isArray(marks) || !Array.isArray(ids) || marks.length !== ids.length) return false;
+    for (var i = 0; i < marks.length; i++) {
+      if (typeof ids[i] !== 'string' || !ids[i] || !marks[i] || (marks[i].id && marks[i].id !== ids[i])) return false;
+    }
+    marks.forEach(function (m, i) { if (!m.id) m.id = ids[i]; });
+    return true;
+  }
+
   function openCount(marks) {
     return (marks || []).filter(function (m) { return m.status === 'open'; }).length;
   }
@@ -296,7 +307,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

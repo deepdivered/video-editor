@@ -479,3 +479,15 @@ test('panCrop centres on the centre dot but never crosses the edge or leaves the
   // centre on the top: window stops at the top of the picture
   assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.2, fy:0}, .5, full)), {x:0, y:0, w:.5, h:.5});
 });
+
+test('adoptIds takes the ids Send notes gave', () => {
+  const ms = [{id:'m1', mode:'C'}, {mode:'N'}, {mode:'M'}];
+  assert.equal(RV.adoptIds(ms, ['m1', 'mA', 'mB']), true);
+  assert.deepEqual(ms.map(m => m.id), ['m1', 'mA', 'mB']);
+  const other = [{id:'m1'}, {mode:'N'}];
+  assert.equal(RV.adoptIds(other, ['m1']), false);              // Ed added a mark: no match
+  assert.equal(RV.adoptIds(other, ['mX', 'mA']), false);        // an id that differs
+  assert.equal(RV.adoptIds(other, ['m1', null]), false);
+  assert.equal(RV.adoptIds(other, undefined), false);
+  assert.equal(other[1].id, undefined);                          // nothing changed on a miss
+});

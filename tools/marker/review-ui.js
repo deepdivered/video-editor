@@ -693,6 +693,9 @@ var RVUI = (function () {
     }).then(function (r) {
       if (!r.ok) { say(errText(r)); return; }
       say('Notes sent to Claude');
+      // the server may have given id-less marks an id (one rev bump): take the ids and that rev
+      if (isProj() && PROJ.file === f && !saving && !saveSnap && typeof r.j.rev === 'number'
+          && window.RV.adoptIds(marks, r.j.ids)) PROJ.rev = r.j.rev;
       // the server bumped rev: take the new rev only if its marks are exactly ours (else the next save gets 409 and reloads)
       return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
         if (!isProj() || PROJ.file !== f) return;
