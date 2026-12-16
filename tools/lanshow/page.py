@@ -2,7 +2,7 @@
 
 build(frames, question, render_button) -> one self-contained index.html string.
 Each frame: {"file": "f487.7.jpg" | None, "t": float, "label": "8:07.7", "group": str}.
-file None = hidden tile (could not blur safely). The page POSTs to ./answer:
+file None = hidden tile; its optional "hidden" text says why (default "hidden: could not blur safely"). The page POSTs to ./answer:
 {"question", "render": bool, "frames": [{"t", "choice": "keep"|"skip"|null, "note", "dots": [{"x","y","text"}]}]}.
 """
 import json
@@ -31,7 +31,7 @@ const q=$('q'),n=$('n'),i=$('i'),hid=$('hid'),dots=$('dots'),strip=$('strip'),ck
 const F=__F__, Q=__Q__; let k=0; const C={}, N={}, P={};
 q.textContent=Q;
 function draw(typing){const f=F[k];
- if(f.file){i.src=f.file;i.style.display='block';hid.style.display='none'}else{i.style.display='none';hid.style.display='block'}
+ if(f.file){i.src=f.file;i.style.display='block';hid.style.display='none'}else{i.style.display='none';hid.textContent=f.hidden||'hidden: could not blur safely';hid.style.display='block'}
  n.textContent=(f.group?f.group+'  ':'')+(k+1)+' / '+F.length+'  '+f.label+(N[k]?'  (note)':'')+(P[k]?'  ('+P[k].length+' dot'+(P[k].length>1?'s':'')+')':'');
  if(!typing)note.value=N[k]||'';
  const D=P[k]||[];dots.innerHTML=f.file?D.map((d,j)=>'<div class=dot style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%" onclick="event.stopPropagation();editDot('+j+')">'+(j+1)+'</div><div class=dt style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%">'+esc(d.text)+'</div>').join(''):'';
@@ -63,6 +63,7 @@ def _js(v):
 
 
 def build(frames, question, render_button):
-    fs = [{"file": f.get("file"), "t": f["t"], "label": f["label"], "group": f.get("group", "")} for f in frames]
+    fs = [{"file": f.get("file"), "t": f["t"], "label": f["label"], "group": f.get("group", ""),
+           "hidden": None if f.get("file") else f.get("hidden")} for f in frames]
     return (_TEMPLATE.replace('__RENDER__', _RENDER_BTN if render_button else '')
             .replace('__F__', _js(fs)).replace('__Q__', _js(question)))

@@ -50,7 +50,9 @@ FFMPEG_TIMEOUT = 120
 CLAUDE_TIMEOUT = 1800
 FOLDER = "gallery"    # scratch/gallery
 KIND = "review"
-BUSY = ("running", "queued", "notes queued", "render queued")
+BUSY = projects.BUSY_STATES
+UNREAD = "hidden: frame could not be read"
+READY = "Gallery ready: "
 
 
 # ---- container calls (tests stub these) ----
@@ -109,11 +111,6 @@ def film_length(movie):
 
 # ---- pure parts ----
 
-def _fin(v):
-    return (isinstance(v, (int, float)) and not isinstance(v, bool)
-            and math.isfinite(float(v)))
-
-
 def check_answer(a):
     """Problems in one blur_check answer {id, boxes: [[x0,y0,x1,y1]], safe, note?}."""
     e = []
@@ -124,7 +121,7 @@ def check_answer(a):
         e.append("at most %d boxes" % MAX_BOXES)
     else:
         for i, b in enumerate(boxes):
-            if not (isinstance(b, list) and len(b) == 4 and all(_fin(v) for v in b)):
+            if not (isinstance(b, list) and len(b) == 4 and all(gallery._fin(v) is not None for v in b)):
                 e.append("box %d must be 4 numbers [x0, y0, x1, y1]" % i)
                 continue
             if not all(0 <= v <= 1 for v in b):
@@ -177,9 +174,16 @@ def pixelate_filter(boxes):
     return ";".join(parts)
 
 
-def _gid(slug, kind=KIND):
-    return "%s-%s-%s" % (slug, kind,
-                         datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+def _gid(slug, projdir, kind=KIND):
+    """<slug>-<kind>-<UTC stamp>, a second later while that id is already taken (in the show
+    folder or by an earlier build in this run folder)."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    while True:
+        gid = "%s-%s-%s" % (slug, kind, now.strftime("%Y%m%dT%H%M%SZ"))
+        if not (os.path.exists(os.path.join(SHOW_ROOT, gid))
+                or os.path.exists(_folder(projdir, gid))):
+            return gid
+        now += datetime.timedelta(seconds=1)
 
 
 def url_of(gid):
@@ -192,8 +196,9 @@ def _folder(projdir, *parts):
 
 # ---- the three phases ----
 
-def grab(projdir, movie, frames):
-    """frames (gallery dicts) -> (frames with id and raw file or None, [W, H])."""
+def grab(projdir, gid, movie, frames):
+    """frames (gallery dicts) -> (frames with id and raw file or None, [W, H]). Files go in
+    scratch/gallery/<gid>/raw/ (each build its own folder: no answer or file is reused)."""
     out, used = [], set()
     for f in frames:
         fid = "f%08.2f.jpg" % f["t"]
@@ -202,9 +207,10 @@ def grab(projdir, movie, frames):
             fid = "f%08.2f-%d.jpg" % (f["t"], n)
             n += 1
         used.add(fid)
-        path = _folder(projdir, "raw", fid)
+        path = _folder(projdir, gid, "raw", fid)
         ok = _grab_one(movie, f["t"], path)
-        out.append(dict(f, id=fid, file=path if ok else None))
+        out.append(dict(f, id=fid, file=path) if ok else dict(f, id=fid, file=None, hidden=UNREAD))
+    os.makedirs(_folder(projdir, gid), exist_ok=True)   # claims the id even with no frames
     got = [f["file"] for f in out if f["file"]]
     if out and not got:
         raise cl.Invalid(["no gallery frame could be grabbed from %s" % movie])
@@ -212,7 +218,7 @@ def grab(projdir, movie, frames):
     return out, size
 
 
-def blur(projdir, frames, size, step_id="gallery_blur"):
+def blur(projdir, gid, frames, size, step_id="gallery_blur"):
     """Claude's looks and the pixelate rounds. Returns frames with file = the frame to show
     (raw or blurred) or None (hidden), boxes (pixel boxes applied) and notes."""
     W, H = size or (FRAME_W, FRAME_W * 9 // 16)
@@ -240,7 +246,7 @@ def blur(projdir, frames, size, step_id="gallery_blur"):
                 f["file"] = None              # unsafe and nothing more to try: hidden
                 continue
             px = [pad_box(b, W, H) for b in boxes]
-            dst = _folder(projdir, "blur%d" % (look + 1), a["id"])
+            dst = _folder(projdir, gid, "blur%d" % (look + 1), a["id"])
             if _pixelate(f["file"], dst, px):
                 f["file"] = dst
                 f["boxes"].append([list(b) for b in px])
@@ -282,7 +288,7 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
             os.chmod(os.path.join(d, name), 0o664)
         shown.append({"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
                       "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
-                      "file": name})
+                      "file": name, "hidden": None if name else f.get("hidden")})
     _write_atomic(os.path.join(d, "gallery.json"), json.dumps(
         {"id": gid, "kind": kind, "slug": slug, "rev": rev, "frames": shown,
          "made_at": made_at}, ensure_ascii=False, indent=1))
@@ -296,9 +302,10 @@ def build_gallery(projdir, req, frames, question, render_button, kind=KIND):
     """Grab, blur and publish one gallery's files (no project change)."""
     proj = projects.load(req["root"], req["slug"])
     movie = _movie(proj)
-    got, size = grab(projdir, movie, gallery.cap(frames))
-    final = blur(projdir, got, size, step_id="gallery_%s_blur" % kind)
-    res = publish_files(_gid(req["slug"], kind), req["slug"], proj.get("rev", 0), final,
+    gid = _gid(req["slug"], projdir, kind)
+    got, size = grab(projdir, gid, movie, gallery.cap(frames))
+    final = blur(projdir, gid, got, size, step_id="gallery_%s_blur" % kind)
+    res = publish_files(gid, req["slug"], proj.get("rev", 0), final,
                         question, render_button, kind=kind)
     return {k: res[k] for k in ("id", "url", "dir", "shown", "hidden")}
 
@@ -346,8 +353,9 @@ def gallery_frames_impl(projdir, req):
     if req.get("scope") == "mark" and not only:
         raise cl.Stop(["a mark gallery needs a mark id"])
     frames = gallery.cap(gallery.edge_frames(proj.get("marks") or [], length, only_id=only))
-    got, size = grab(projdir, movie, frames)
-    return {"ok": True, "id": _gid(req["slug"]), "movie": movie, "length": length,
+    gid = _gid(req["slug"], projdir)
+    got, size = grab(projdir, gid, movie, frames)
+    return {"ok": True, "id": gid, "movie": movie, "length": length,
             "rev": proj.get("rev", 0), "size": size, "frames": got,
             "question": _question(req, got),
             "summary": "%d frames, %d grabbed" % (len(got), sum(1 for f in got if f["file"]))}
@@ -355,14 +363,14 @@ def gallery_frames_impl(projdir, req):
 
 def gallery_blur_impl(projdir, req):
     fr = _recorded(projdir, "gallery_frames")
-    final = blur(projdir, fr["frames"], fr.get("size"))
+    final = blur(projdir, fr["id"], fr["frames"], fr.get("size"))
     hidden = sum(1 for f in final if not f["file"])
     return {"ok": True, "frames": final, "shown": len(final) - hidden, "hidden": hidden,
             "summary": "%d frames, %d blurred, %d hidden"
             % (len(final), sum(1 for f in final if f["boxes"]), hidden)}
 
 
-def _prev_state(req):
+def prev_state(req):
     s = req.get("prev_state")
     return s if isinstance(s, str) and s and s not in BUSY else "ready"
 
@@ -371,7 +379,7 @@ def gallery_publish_impl(projdir, req):
     root, slug = req["root"], req["slug"]
     fr = _recorded(projdir, "gallery_frames")
     bl = _recorded(projdir, "gallery_blur")
-    prev = _prev_state(req)
+    prev = prev_state(req)
     if not bl["frames"]:
         projects.add_needs(root, slug, ["Gallery not made: no cut edges to show"])
         projects.job_update(root, slug, state=prev)
@@ -379,7 +387,11 @@ def gallery_publish_impl(projdir, req):
                 "summary": "no frames: no gallery"}
     res = publish_files(fr["id"], slug, fr.get("rev", 0), bl["frames"], fr["question"],
                         req.get("render_button") is True)
-    projects.add_needs(root, slug, ["Gallery ready: " + res["url"]])
+    old = [n for n in (projects.load(root, slug).get("job") or {}).get("needs") or []
+           if isinstance(n, str) and n.startswith(READY)]
+    if old:
+        projects.remove_needs(root, slug, old)
+    projects.add_needs(root, slug, [READY + res["url"]])
     projects.job_update(root, slug, state=prev, gallery={
         "id": res["id"], "url": res["url"], "kind": KIND, "made_at": res["made_at"],
         "applied": False})

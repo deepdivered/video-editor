@@ -37,6 +37,10 @@ step; it never sets 'ready' or 'rendered' (the report steps do: report for clean
 jobs, render_report for a render job, ruling P4). A render request carries the marks Ed
 approved (steps_render); no render step reads the live marks.
 
+A gallery job (kind "gallery", ruling R3) never changes job.step, job.request or Needs it did
+not add: the runner sets only "running", and a stop appends "Gallery not made: <why>" and puts
+back the state from before (the request's prev_state); publishing does the same on success.
+
 The try count is not kept across restarts: if the runner is killed during
 a step's second try, that step gets two fresh tries after the restart.
 
@@ -389,6 +393,10 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
         text = "; ".join(str(e) for e in errors) or "failed"
         if len(text) > MAX_NEEDS_TEXT:
             text = text[:MAX_NEEDS_TEXT] + "..."
+        if gal:
+            _gallery_failed(root, slug, req, text,
+                            log="%d/%d %s: gallery not made: %s" % (step.n, total, step.id, text))
+            return "needs you"
         line = "%s: %s" % (step.id, text)
         _say("[%s] needs you: %s" % (slug, line))
         projects.job_update(root, slug, state="needs you", step=step.id,
@@ -398,8 +406,9 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
 
     # job.request names this request before anything can raise, so Retry takes back
     # exactly the request that failed (final review I1, ruling P30 M4)
+    gal = req.get("kind") == "gallery"   # R3: a gallery leaves job.step and job.request alone
     rid = req.get("request_id")
-    if rid:
+    if rid and not gal:
         projects.job_update(root, slug, request=rid + ".json")
     if finish_pending(projdir, steps):
         log("finished a rerun reset that was cut short")
@@ -408,9 +417,11 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
         step = cl.next_step(projdir, steps)
         if step is None:
             return "done"
-        if started:
+        if gal:
+            projects.job_update(root, slug, state="running")
+        elif started:
             projects.job_update(root, slug, state="running", step=step.id)
-        elif req.get("kind") in ("lucky", "gallery"):  # these add to the open needs, never clear them
+        elif req.get("kind") == "lucky":  # Lucky's report adds to the clean job's open needs
             projects.job_update(root, slug, state="running", step=step.id)
             started = True
         else:  # clear old needs only when there is work to do
@@ -466,6 +477,13 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
         if errors:
             return stop(step, errors)
         log("%d/%d %s: %s" % (step.n, total, step.id, _summary(data)))
+
+
+def _gallery_failed(root, slug, req, why, log=None):
+    """A gallery job that stopped: one appended Needs line, the state as it was (R3)."""
+    from jobrun import steps_gallery
+    projects.add_needs(root, slug, ["Gallery not made: " + why])
+    projects.job_update(root, slug, state=steps_gallery.prev_state(req), log=log)
 
 
 def _project_exists(root, slug):
@@ -529,8 +547,11 @@ def run_once(root, impl=None, **opts):
         except Exception as e:
             _say(traceback.format_exc())
             try:
-                projects.job_update(root, slug, state="needs you",
-                                    needs=["runner error: %s: %s" % (type(e).__name__, e)])
+                why = "runner error: %s: %s" % (type(e).__name__, e)
+                if kind == "gallery":
+                    _gallery_failed(root, slug, body, why)
+                else:
+                    projects.job_update(root, slug, state="needs you", needs=[why])
             except Exception:
                 pass
             result = "failed"

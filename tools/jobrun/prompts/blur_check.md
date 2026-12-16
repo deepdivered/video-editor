@@ -12,7 +12,7 @@ What to blur (Ed's rules):
 - Blur ONLY these four parts: breasts (a breast seen from the side counts), butts, penises and vaginas.
 - Blur a spot even when you are only unsure it shows one of them. Unsure means blur it.
 - Make every box generous: a margin around the part on every side. The job adds more padding too.
-- Never box a whole person or a whole frame. Backs, shoulders, legs, bellies and faces are fine and are not blurred. Swimwear and underwear that cover the parts are fine.
+- Never box a whole person or a whole frame. Backs, shoulders, legs, bellies and faces are fine and are not blurred. Swimwear and underwear that cover the parts are fine, unless sheer, wet or see-through: then blur.
 - Look hard at dark shots and wide shots: small or shadowed bodies in the background count too.
 
 For EVERY id in the batch, answer:

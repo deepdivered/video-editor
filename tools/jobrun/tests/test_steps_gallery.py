@@ -134,6 +134,7 @@ class PromptAndBoxes(Base):
                      "backs", "swimwear", "dark shots", "wide shots", "plainly"):
             self.assertIn(word, low, word)
         self.assertIn("ONLY these four parts", text)
+        self.assertIn("unless sheer, wet or see-through: then blur", low)
         # the re-check look: safe only when nothing is recognizable
         self.assertIn('"safe": true only when nothing', low)
 
@@ -154,6 +155,7 @@ class PromptAndBoxes(Base):
             {"boxes": [], "safe": "yes"},
             {"boxes": []},
             {"boxes": [], "safe": True, "note": 5},
+            {"boxes": [[0.1, 0.2, 10 ** 400, 0.4]], "safe": False},   # overflows float()
         ]
         for a in bad:
             self.assertTrue(G.check_answer(dict(a, id="f")), a)
@@ -361,6 +363,112 @@ class Publish(Base):
         self.assertEqual(job["state"], "ready")
         self.assertIn("Kept line", job["needs"])
         self.assertTrue(any(n.startswith("Gallery ready: ") for n in job["needs"]))
+
+class Fixes(Base):
+    def test_failed_grab_has_own_hidden_reason(self):
+        real = self.fake_grab
+        self.fake_grab_calls = 0
+
+        def grab(movie, t, path):
+            self.fake_grab_calls += 1
+            return False if self.fake_grab_calls == 1 else real(movie, t, path)
+        with mock.patch.object(G, "_grab_one", grab):
+            out = self.run_steps()
+        with open(os.path.join(out["gallery_publish"]["dir"], "gallery.json")) as f:
+            g = json.load(f)
+        self.assertIsNone(g["frames"][0]["file"])
+        self.assertEqual(g["frames"][0]["hidden"], "hidden: frame could not be read")
+        self.assertTrue(all(f.get("hidden") is None for f in g["frames"][1:]))
+
+    def test_new_gallery_replaces_old_gallery_ready_line(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
+                         needs=["Gallery ready: https://old/x/index.html", "Other"])
+        out = self.run_steps()
+        needs = self.job()["needs"]
+        self.assertEqual([n for n in needs if n.startswith("Gallery ready: ")],
+                         ["Gallery ready: " + out["gallery_publish"]["url"]])
+        self.assertIn("Other", needs)
+
+    def test_two_builds_in_one_run_folder_both_rechecked(self):
+        self.judge = lambda look, fid, c: ({"boxes": [[0.1, 0.1, 0.2, 0.2]], "safe": False}
+                                           if "+blur" not in c else {"boxes": [], "safe": True})
+        frames = [{"t": 10.0, "group": "g", "mark_id": "a", "side": "spot", "edge": 10.0},
+                  {"t": 10.5, "group": "g", "mark_id": "a", "side": "spot", "edge": 10.0}]
+        req = self.req()
+        r1 = G.build_gallery(self.projdir, req, frames, "Q", False)
+        r2 = G.build_gallery(self.projdir, req, frames, "Q", False)   # same frames, same second
+        r3 = G.build_gallery(self.projdir, req, frames[:1], "Q", False)
+        self.assertEqual(len({r1["id"], r2["id"], r3["id"]}), 3)
+        for r in (r1, r2, r3):
+            self.assertRegex(r["id"], r"^film-2001-review-\d{8}T\d{6}Z$")
+            self.assertTrue(os.path.isdir(os.path.join(self.projdir, "scratch", "gallery", r["id"],
+                                                       "blur1")))
+        self.assertEqual(sum(1 for l in self.looks if l[0] == "recheck"), 5)
+        self.assertEqual(sum(1 for l in self.looks if l[0] == "first"), 5)
+        self.assertEqual((r1["shown"], r2["shown"], r3["shown"]), (2, 2, 1))
+
+
+class RunnerGallery(Base):
+    """R3: a gallery job leaves job.step, job.request and the state as they were."""
+
+    def opts(self):
+        return {"busy": lambda: None, "ram_ok": lambda: True, "sleep": lambda s: None}
+
+    def failed_render(self):
+        qd = os.path.join(self.root, "queue")
+        os.makedirs(os.path.join(qd, "failed"))
+        name = "20260101T000000-%s-render.json" % self.slug
+        with open(os.path.join(qd, "failed", name), "w") as f:
+            json.dump({"kind": "render", "slug": self.slug}, f)
+        projects.job_update(self.root, self.slug, state="needs you", step="render_report",
+                            request=name, needs=["Render check failed"])
+        return name
+
+    def test_gallery_keeps_step_and_request(self):
+        name = self.failed_render()
+        projects.queue_gallery(self.root, self.slug)
+        self.assertEqual(runner.run_once(self.root, **self.opts()), "done")
+        job = self.job()
+        self.assertEqual((job["state"], job["step"], job["request"]),
+                         ("needs you", "render_report", name))
+        p = projects.load(self.root, self.slug)
+        self.assertTrue(projects.can_approve(self.root, self.slug, p["job"]))
+        self.assertEqual(projects.retry_request(self.root, self.slug), name)
+
+    def test_failed_gallery_appends_needs_and_restores(self):
+        name = self.failed_render()
+        projects.queue_gallery(self.root, self.slug)
+        with mock.patch.object(G, "film_length", lambda movie: None):
+            self.assertEqual(runner.run_once(self.root, **self.opts()), "needs you")
+        job = self.job()
+        self.assertEqual((job["state"], job["step"], job["request"]),
+                         ("needs you", "render_report", name))
+        self.assertEqual(job["needs"][0], "Render check failed")
+        self.assertEqual(len(job["needs"]), 2)
+        self.assertTrue(job["needs"][1].startswith("Gallery not made: "), job["needs"])
+        self.assertIn("length", job["needs"][1])
+        self.assertTrue(projects.can_approve(self.root, self.slug, job))
+
+    def test_failed_gallery_from_ready_goes_back_to_ready(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
+                         state="ready", needs=["Kept"])
+        projects.queue_gallery(self.root, self.slug)
+        with mock.patch.object(G, "film_length", lambda movie: None):
+            runner.run_once(self.root, **self.opts())
+        job = self.job()
+        self.assertEqual(job["state"], "ready")
+        self.assertEqual(job["needs"][0], "Kept")
+        self.assertTrue(job["needs"][1].startswith("Gallery not made: "))
+
+    def test_gallery_runner_error_appends_and_restores(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
+                         state="rendered", needs=["Kept"])
+        projects.queue_gallery(self.root, self.slug)
+        with mock.patch.object(runner, "run_job", mock.Mock(side_effect=RuntimeError("boom"))):
+            self.assertEqual(runner.run_once(self.root, **self.opts()), "failed")
+        job = self.job()
+        self.assertEqual(job["state"], "rendered")
+        self.assertEqual(job["needs"], ["Kept", "Gallery not made: runner error: RuntimeError: boom"])
 
 
 class Grab(unittest.TestCase):

@@ -21,6 +21,17 @@ class PageTest(unittest.TestCase):
         self.assertNotIn('<img src', h)
         self.assertNotIn('null.jpg', h)
 
+    def test_hidden_tile_own_reason(self):
+        h = page.build([{"file": None, "t": 2.0, "label": "0:02.0", "group": "g",
+                         "hidden": "hidden: frame could not be read"},
+                        {"file": None, "t": 2.5, "label": "0:02.5", "group": "g"},
+                        {"file": "a.jpg", "t": 3.0, "label": "0:03.0", "group": "g", "hidden": "x"}],
+                       "Q", False)
+        self.assertIn('"hidden": "hidden: frame could not be read"', h)
+        self.assertIn('"hidden": null', h)               # the default text is used
+        self.assertEqual(h.count('"hidden": "x"'), 0)    # a shown frame has no hidden text
+        self.assertIn("f.hidden||'hidden: could not blur safely'", h)
+
     def test_script_close_in_question_is_escaped(self):
         h = page.build(FR, "</script><b>", False)
         self.assertEqual(h.count('</script>'), 1)
