@@ -384,13 +384,32 @@ class Fixes(Base):
     def test_publish_keeps_thinned_flag(self):
         # 40 cuts: more than MAX_GALLERY_FRAMES edge frames, so cap thins them; the apply
         # reads gallery.json, so the flag must be there for the cells to close the gaps
+        # (the safety limit lowered to 400 here, to keep the test small)
+        from jobrun import gallery
         self.put_project([{"id": "c%d" % i, "mode": "C", "start": 10.0 + 14 * i,
                            "end": 18.0 + 14 * i} for i in range(40)])
-        out = self.run_steps()
+        with mock.patch.object(gallery, "MAX_GALLERY_FRAMES", 400):
+            out = self.run_steps()
         with open(os.path.join(out["gallery_publish"]["dir"], "gallery.json")) as f:
             g = json.load(f)
         self.assertLessEqual(len(g["frames"]), 400)
         self.assertTrue(all(f.get("thinned") is True for f in g["frames"]))
+        self.assertEqual(self.job()["needs"].count(gallery.TOO_MANY), 1)
+
+    def test_publish_scenes_and_every_frame(self):
+        # two cuts 5 s apart (one scene), one 60 s later (a second scene); no thinning
+        from jobrun import gallery
+        self.put_project([{"id": "a", "mode": "C", "start": 100.0, "end": 104.0},
+                          {"id": "b", "mode": "C", "start": 109.0, "end": 110.0},
+                          {"id": "c", "mode": "C", "start": 170.0, "end": 172.0}])
+        out = self.run_steps()
+        with open(os.path.join(out["gallery_publish"]["dir"], "gallery.json")) as f:
+            g = json.load(f)
+        self.assertEqual(g["scenes"], 2)
+        self.assertEqual({f["mark_id"]: f["scene"] for f in g["frames"]},
+                         {"a": 1, "b": 1, "c": 2})
+        self.assertFalse(any("thinned" in f for f in g["frames"]))
+        self.assertNotIn(gallery.TOO_MANY, self.job()["needs"])
 
     def test_movie_falls_back_to_request_movie(self):
         # as steps_lucky._movie: source.file, else /videos/in/<req movie>

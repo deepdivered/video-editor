@@ -2,17 +2,19 @@
 
 edge_frames(marks, length, only_id=None): frames around every cut edge.
 ask_frames(items, length): frames over each unsure lucky item.
-cap(frames): at most MAX_GALLERY_FRAMES per gallery: edge groups keep the frames nearest the
-edge, spot groups are thinned evenly; frames of a thinned group get "thinned": true.
+cap(frames): every frame up to the MAX_GALLERY_FRAMES safety limit; over it, edge groups keep the
+frames nearest the edge, spot groups are thinned evenly; frames of a thinned group get
+"thinned": true (the caller adds the TOO_MANY Needs line).
 apply_answer(marks, frames, answer, length): Ed's Keep/Skip moves the cuts -> (marks, lines).
 apply_ask(marks, items, frames, answer, length): Ed's answer for a paused lucky step. A fully
 answered item gets Ed's exact cells; a partly answered one gets only its Skip cells and comes back
 as an unsure lucky answer for the caller's lucky.apply_lucky -> (marks, lines, answers).
 touch_changed(before, after, decided): touched: true on the C marks Ed's cells changed or decided.
 
-A frame dict: {"t", "group", "mark_id", "side": "start"|"end"|"spot", "edge"}; "edge" is the
-cut edge (or the spot's start) the frame was made from, so a later answer can tell when the
-marks moved meanwhile.
+A frame dict: {"t", "group", "mark_id", "side": "start"|"end"|"spot", "edge", "scene"}; "edge"
+is the cut edge (or the spot's start) the frame was made from, so a later answer can tell when
+the marks moved meanwhile. "scene" (from 1) is the page scene (scene_numbers): the page shows
+and sends one scene at a time.
 An answer (lanshow page): {"frames": [{"t", "choice": "keep"|"skip"|None, "note",
 "dots": [{"x", "y", "text"}]}]}. Each choice stands for the frame's cell: half the gap to the
 gallery's previous and next frame, at most GALLERY_STEP/2 each side (no limit between two
@@ -28,7 +30,9 @@ from jobrun import lucky
 GALLERY_STEP = 0.5
 EDGE_WINDOW = 3.0
 ASK_PAD = 0.5
-MAX_GALLERY_FRAMES = 400
+MAX_GALLERY_FRAMES = 2000   # a safety limit (Ed): galleries normally show every frame
+SCENE_GAP = 10.0            # a gap longer than this between cuts starts a new page scene
+TOO_MANY = "Gallery had too many frames: some far from cut edges were left out"
 MOVED = 0.05            # an edge further than this from the gallery's edge has moved
 EPS = 1e-6
 NOTE_SEP = " · "        # as steps_draft joins notes
@@ -100,28 +104,44 @@ def _dedupe(frames):
     return kept
 
 
+def scene_numbers(spans):
+    """Scene number (from 1) for each (start, end) span, in the order given (sorted by start):
+    a new scene starts when the gap from the latest end so far to the next start is more than
+    SCENE_GAP. (The fallback rule; detected scenes come later.)"""
+    out, n, last = [], 0, None
+    for a, b in spans:
+        if last is None or a - last > SCENE_GAP:
+            n += 1
+        last = b if last is None else max(last, b)
+        out.append(n)
+    return out
+
+
 def edge_frames(marks, length, only_id=None):
     frames = []
-    for m in sorted(_cuts(marks), key=_span):
-        if only_id is not None and m.get("id") != only_id:
-            continue
+    cuts = [m for m in sorted(_cuts(marks), key=_span)
+            if only_id is None or m.get("id") == only_id]
+    for m, scene in zip(cuts, scene_numbers([_span(m) for m in cuts])):
         s, e = _span(m)
         label = "Cut %s–%s" % (_ts1(s), _ts1(e))
         for side, edge in (("start", s), ("end", e)):
             for t in _grid(edge - EDGE_WINDOW, edge + EDGE_WINDOW, length):
                 frames.append({"t": t, "group": "%s, %s" % (label, side),
-                               "mark_id": m.get("id"), "side": side, "edge": edge})
+                               "mark_id": m.get("id"), "side": side, "edge": edge,
+                               "scene": scene})
     return _dedupe(frames)
 
 
 def ask_frames(items, length):
     frames = []
-    for it in sorted(items or [], key=lambda i: (i["start"], i["end"])):
+    items = sorted(items or [], key=lambda i: (i["start"], i["end"]))
+    scenes = scene_numbers([(float(i["start"]), float(i["end"])) for i in items])
+    for it, scene in zip(items, scenes):
         s, e = float(it["start"]), float(it["end"])
         label = "Unsure spot %s–%s" % (_ts1(s), _ts1(e))
         for t in _grid(s - ASK_PAD, e + ASK_PAD, length):
             frames.append({"t": t, "group": label, "mark_id": it.get("id"),
-                           "side": "spot", "edge": s})
+                           "side": "spot", "edge": s, "scene": scene})
     return _dedupe(frames)
 
 

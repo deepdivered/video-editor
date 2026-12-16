@@ -1,7 +1,8 @@
 """Gallery job: grab frames around cut edges, have Claude blur and re-check them, publish.
 
 gallery_frames  (heavy) frames from gallery.edge_frames (scope "edges", or "mark" with
-        req["mark"]), capped by gallery.cap, grabbed from the film (the project's source file:
+        req["mark"]): every frame, cut by gallery.cap only over its safety limit (then one
+        Needs line, gallery.TOO_MANY), grabbed from the film (the project's source file:
         edge times are FILM times) at FRAME_W px with a 64 px yellow m:ss.s stamp, into
         scratch/gallery/raw/. A frame's id is its file name. Also picks the gallery id
         <slug>-review-<UTC stamp>.
@@ -10,7 +11,8 @@ gallery_blur    Claude (prompts/blur_check.md, run_batched) looks at every frame
         by PAD of their size on every side and pixelated; the blurred frame gets another look.
         At most BLUR_ROUNDS blur rounds: a frame still unsafe after them (or unsafe with no box
         to blur, or whose blur failed) is hidden (file None), never shown or copied.
-gallery_publish copies the shown frames to SHOW_ROOT/<id>/, writes gallery.json and index.html
+gallery_publish copies the shown frames to SHOW_ROOT/<id>/, writes gallery.json (frames with
+        their page "scene", and "scenes": N; the page sends one scene at a time) and index.html
         (lanshow.page.build), sets job.gallery {id, url, kind "review", made_at, applied false},
         adds "Gallery ready: <url>" and puts job.state back to req["prev_state"] (ruling R3: a
         review gallery never changes the job state). No frames (no cuts): no gallery, one
@@ -285,6 +287,9 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
     os.chmod(d, 0o2775)
     made_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     shown = []
+    # page scenes numbered 1..N in film order (a frame without one is in scene 1)
+    nums = sorted({f.get("scene") if isinstance(f.get("scene"), int) else 1 for f in frames})
+    renum = {n: i + 1 for i, n in enumerate(nums)}
     for f in frames:
         name = None
         if f.get("file"):
@@ -294,11 +299,13 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
         row = {"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
                "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
                "file": name, "hidden": None if name else f.get("hidden")}
+        row["scene"] = renum[f.get("scene") if isinstance(f.get("scene"), int) else 1]
         if f.get("thinned") is True:       # gallery.cap thinned its group: wider cells
             row["thinned"] = True
         shown.append(row)
     _write_atomic(os.path.join(d, "gallery.json"), json.dumps(
         {"id": gid, "kind": kind, "slug": slug, "rev": rev, "frames": shown,
+         "scenes": max(len(nums), 1),
          "render_button": render_button is True, "made_at": made_at},
         ensure_ascii=False, indent=1))
     _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button))
@@ -307,12 +314,20 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
             "made_at": made_at}
 
 
+def capped(req, frames):
+    """gallery.cap; when the safety limit thinned frames, one Needs line says so."""
+    out = gallery.cap(frames)
+    if any(f.get("thinned") for f in out):
+        projects.add_needs(req["root"], req["slug"], [gallery.TOO_MANY])
+    return out
+
+
 def build_gallery(projdir, req, frames, question, render_button, kind=KIND):
     """Grab, blur and publish one gallery's files (no project change)."""
     proj = projects.load(req["root"], req["slug"])
     movie = _movie(req, proj)
     gid = _gid(req["slug"], projdir, kind)
-    got, size = grab(projdir, gid, movie, gallery.cap(frames))
+    got, size = grab(projdir, gid, movie, capped(req, frames))
     final = blur(projdir, gid, got, size, step_id="gallery_%s_blur" % kind)
     res = publish_files(gid, req["slug"], proj.get("rev", 0), final,
                         question, render_button, kind=kind)
@@ -355,7 +370,7 @@ def _question(req, frames):
         head = "Check the cut edges."
     tail = " Keep = stays in the film, Skip = cut."
     if req.get("render_button") is True:
-        tail += " Tap Render when it looks right."
+        tail += " On the last scene, tap Send & Render when it looks right."
     return head + tail
 
 
@@ -368,7 +383,7 @@ def gallery_frames_impl(projdir, req):
     only = req.get("mark") if req.get("scope") == "mark" else None
     if req.get("scope") == "mark" and not only:
         raise cl.Stop(["a mark gallery needs a mark id"])
-    frames = gallery.cap(gallery.edge_frames(proj.get("marks") or [], length, only_id=only))
+    frames = capped(req, gallery.edge_frames(proj.get("marks") or [], length, only_id=only))
     gid = _gid(req["slug"], projdir)
     got, size = grab(projdir, gid, movie, frames)
     return {"ok": True, "id": gid, "movie": movie, "length": length,

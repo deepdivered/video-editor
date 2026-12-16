@@ -6,11 +6,63 @@ Two listeners over the same folder:
                             a POST without a Tailscale-User-Login header (Tailscale serve adds
                             it for tailnet users) -> 403
 POST saves <root>/<gallery>/answer.json if none exists yet, else answer-late-<stamp>.json.
+A POST with "scene": n (the scene page) saves answer-scene-<n>.json the same way (n in
+1..gallery.json "scenes", else 400); when the last missing scene arrives, answer.json is
+written from all scenes, with that post's render flag.
 Usage: serve.py <root>
 """
 import http.server, json, os, sys, tempfile, time
 
-MAX_BODY = 65536
+MAX_BODY = 1 << 20   # a 2000-frame answer with notes fits
+
+
+def _save_first(gal, name, data):
+    """Write data as gal/name if none exists yet (first wins, by os.link), else as
+    answer-late-<stamp>.json. True when it was late."""
+    fd, tmp = tempfile.mkstemp(dir=gal, prefix='.answer-')
+    with os.fdopen(fd, 'w') as f:
+        json.dump(data, f, indent=1)
+        f.flush(); os.fsync(f.fileno())
+    try:
+        os.link(tmp, os.path.join(gal, name))   # fails if one exists: first answer wins
+    except FileExistsError:
+        stamp = time.strftime('%Y%m%dT%H%M%S') + os.path.basename(tmp)[len('.answer-'):]
+        os.replace(tmp, os.path.join(gal, 'answer-late-%s.json' % stamp))
+        return True
+    os.remove(tmp)
+    return False
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def _scene_count(gal):
+    """N from the gallery's gallery.json "scenes" (a whole number >= 1), else None."""
+    n = (_read(os.path.join(gal, 'gallery.json')) or {}).get('scenes')
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else None
+
+
+def _combine(gal, scenes, render):
+    """Once every answer-scene-<n>.json is there (never earlier), answer.json =
+    {question, render (of the post that completed it), frames: all scenes' frames in order},
+    first wins. The runner reads only answer.json."""
+    if os.path.exists(os.path.join(gal, 'answer.json')):
+        return
+    parts = [_read(os.path.join(gal, 'answer-scene-%d.json' % n)) for n in range(1, scenes + 1)]
+    if any(p is None for p in parts):
+        return
+    frames = []
+    for p in parts:
+        frames += [f for f in p.get('frames') or [] if isinstance(f, dict)]
+    _save_first(gal, 'answer.json', {'question': parts[-1].get('question'), 'render': render,
+                                     'frames': frames,
+                                     'received': time.strftime('%Y-%m-%d %H:%M:%S')})
 
 
 def _handler(root, allow_post):
@@ -48,19 +100,16 @@ def _handler(root, allow_post):
             if not isinstance(data, dict):
                 return self.send_error(400)
             data['received'] = time.strftime('%Y-%m-%d %H:%M:%S')
-            fd, tmp = tempfile.mkstemp(dir=gal, prefix='.answer-')
-            with os.fdopen(fd, 'w') as f:
-                json.dump(data, f, indent=1)
-                f.flush(); os.fsync(f.fileno())
-            late = False
-            try:
-                os.link(tmp, os.path.join(gal, 'answer.json'))   # fails if one exists: first answer wins
-            except FileExistsError:
-                late = True
-                stamp = time.strftime('%Y%m%dT%H%M%S') + os.path.basename(tmp)[len('.answer-'):]
-                os.replace(tmp, os.path.join(gal, 'answer-late-%s.json' % stamp))
-            else:
-                os.remove(tmp)
+            if 'scene' not in data:                    # an old page: the whole answer at once
+                return self._reply(_save_first(gal, 'answer.json', data))
+            n, scenes = data['scene'], _scene_count(gal)
+            if isinstance(n, bool) or not isinstance(n, int) or scenes is None or not 1 <= n <= scenes:
+                return self.send_error(400)
+            late = _save_first(gal, 'answer-scene-%d.json' % n, data)
+            _combine(gal, scenes, data.get('render') is True)
+            self._reply(late)
+
+        def _reply(self, late):
             self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers()
             self.wfile.write(b'{"ok":true,"late":true}' if late else b'{"ok":true}')
 

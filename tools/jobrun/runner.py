@@ -57,7 +57,7 @@ released. Before picking, every run checks (watch):
                   extra {gallery: id}. answer.json stays after the apply (job.gallery.applied
                   is the guard), so a later send is a late file.
   late answers    answer-late-*.json not yet in the gallery's .late-seen -> one Needs line.
-  superseded      answer.json in a gallery on job.superseded_galleries (a newer review gallery
+  superseded      answer.json or answer-scene-*.json in a gallery on job.superseded_galleries (a newer review gallery
                   replaced it unanswered), no .superseded-seen there yet -> one Needs line
                   (" (your Render tap was not used)" when it asked to render). Never applied.
 
@@ -683,19 +683,27 @@ def check_late(root, slug, shows):
 
 def check_superseded(root, slug):
     """One Needs line per superseded review gallery (job.superseded_galleries) whose folder
-    holds an answer.json not reported before (<gallery>/.superseded-seen). Never applied."""
+    holds an answer.json or a scene answer not reported before (<gallery>/.superseded-seen).
+    Never applied."""
     from jobrun import steps_gallery
     job = projects.load(root, slug).get("job") or {}
     for gid in job.get("superseded_galleries") or []:
         gdir = _gallery_dir(gid) if isinstance(gid, str) else None
         if not gdir or os.path.exists(os.path.join(gdir, SUPERSEDED_SEEN)):
             continue
-        answer = steps_gallery._read_dict(os.path.join(gdir, "answer.json"))
-        if answer is None or (steps_gallery._read_dict(os.path.join(gdir, "gallery.json"))
-                              or {}).get("slug") != slug:
+        try:     # the whole answer, or scenes the scene page sent one at a time
+            names = sorted(n for n in os.listdir(gdir) if n == "answer.json"
+                           or (n.startswith("answer-scene-") and n.endswith(".json")))
+        except OSError:
+            continue
+        answers = [a for a in (steps_gallery._read_dict(os.path.join(gdir, n)) for n in names)
+                   if a is not None]
+        if not answers or (steps_gallery._read_dict(os.path.join(gdir, "gallery.json"))
+                           or {}).get("slug") != slug:
             continue
         line = steps_gallery.SUPERSEDED + (
-            steps_gallery.SUPERSEDED_RENDER if answer.get("render") is True else "")
+            steps_gallery.SUPERSEDED_RENDER if any(a.get("render") is True for a in answers)
+            else "")
         projects.add_needs(root, slug, [line])
         projects.job_update(root, slug, log="%s (%s)" % (line, gid))
         with open(os.path.join(gdir, SUPERSEDED_SEEN), "w", encoding="utf-8") as f:

@@ -997,6 +997,17 @@ class WaitingTest(Base):
         self.assertEqual(projects.load(self.root, self.slug)["marks"], before)
         self.assertNotEqual(self.job()["state"], "render queued")
 
+    def test_superseded_scene_answer_gets_needs_line(self):
+        # the scene page: Ed sent one scene of the old gallery (no answer.json yet)
+        self.review()
+        self.review(rid=self.RID2)
+        self.answer(self.RID, name="answer-scene-1.json", scene=1, render=True,
+                    frames=[{"t": 99.5, "choice": "skip"}])
+        runner.watch(self.root)
+        self.assertEqual(self.job()["needs"].count(
+            self.OLD_LINE + " (your Render tap was not used)"), 1)
+        self.assertEqual(self.applies(), [])
+
     def test_superseded_line_once(self):
         self.supersede()
         runner.watch(self.root)

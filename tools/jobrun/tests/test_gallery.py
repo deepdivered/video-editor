@@ -58,6 +58,27 @@ class EdgeFrames(unittest.TestCase):
         self.assertEqual(fr[0]["t"], 449.9)
         self.assertEqual(fr[0]["group"], "Cut 7:32.9–8:07.6, start")
 
+    def test_scenes_split_by_gap(self):
+        # gaps: 5 s (same scene), 15 s (new), 10 s exactly (same), 10.5 s (new)
+        marks = [cut("a", 30.0, 40.0), cut("b", 45.0, 50.0), cut("c", 65.0, 70.0),
+                 cut("d", 80.0, 82.0), cut("e", 92.5, 95.0)]
+        fr = gallery.edge_frames(marks, 200.0)
+        by_mark = {}
+        for f in fr:
+            by_mark.setdefault(f["mark_id"], set()).add(f["scene"])
+        self.assertEqual(by_mark, {"a": {1}, "b": {1}, "c": {2}, "d": {2}, "e": {3}})
+        self.assertEqual(gallery.SCENE_GAP, 10.0)
+        # a long cut covering a later short one: the gap is from the latest end
+        self.assertEqual(gallery.scene_numbers([(0, 100), (20, 30), (105, 110), (125, 130)]),
+                         [1, 1, 1, 2])
+        # one mark only: scene 1
+        self.assertEqual({f["scene"] for f in gallery.edge_frames(marks, 200.0, only_id="e")}, {1})
+        # ask items the same way
+        items = [{"id": "n1", "start": 10.0, "end": 12.0}, {"id": "n2", "start": 30.0, "end": 31.0},
+                 {"id": "n3", "start": 15.0, "end": 16.0}]
+        got = {f["mark_id"]: f["scene"] for f in gallery.ask_frames(items, 100.0)}
+        self.assertEqual(got, {"n1": 1, "n3": 1, "n2": 2})
+
     def test_dedupe_close_edges(self):
         marks = [cut("a", 10.0, 20.0), cut("b", 22.0, 30.0)]
         fr = gallery.edge_frames(marks, 100.0)
@@ -73,47 +94,53 @@ class EdgeFrames(unittest.TestCase):
 
     def test_cap_thins_evenly(self):
         fr = []
-        for g, n in (("A", 600), ("B", 200)):
+        for g, n in (("A", 3 * gallery.MAX_GALLERY_FRAMES // 2),
+                     ("B", gallery.MAX_GALLERY_FRAMES // 2)):
             fr += [{"t": len(fr) + k * 0.5, "group": g, "mark_id": g, "side": "spot",
                     "edge": 0.0} for k in range(n)]
         out = gallery.cap(fr)
         self.assertEqual(len(out), gallery.MAX_GALLERY_FRAMES)
         a = [f for f in out if f["group"] == "A"]
         b = [f for f in out if f["group"] == "B"]
-        self.assertEqual((len(a), len(b)), (300, 100))
+        M = gallery.MAX_GALLERY_FRAMES
+        self.assertEqual((len(a), len(b)), (3 * M // 4, M // 4))
         self.assertEqual(a[0]["t"], fr[0]["t"])           # ends kept
-        self.assertEqual(a[-1]["t"], fr[599]["t"])
+        self.assertEqual(a[-1]["t"], fr[3 * M // 2 - 1]["t"])
         gaps = {round(y["t"] - x["t"], 3) for x, y in zip(a, a[1:])}
         self.assertLessEqual(max(gaps) - min(gaps), 0.5)  # even spacing
         small = fr[:10]
         self.assertEqual(gallery.cap(small), small)
 
     def test_cap_keeps_frames_near_edge(self):
-        # 40 cuts: 80 edge groups of 13 frames (1040) thinned to 5 each, nearest the edge
-        marks = [cut("c%d" % i, 10.0 + 30 * i, 30.0 + 30 * i) for i in range(40)]
-        fr = gallery.edge_frames(marks, 2000.0)
+        # 100 cuts: 200 edge groups of 13 frames (2600) thinned to 10 each, nearest the edge
+        marks = [cut("c%d" % i, 10.0 + 30 * i, 30.0 + 30 * i) for i in range(100)]
+        fr = gallery.edge_frames(marks, 4000.0)
         self.assertGreater(len(fr), gallery.MAX_GALLERY_FRAMES)
         out = gallery.cap(fr)
         self.assertLessEqual(len(out), gallery.MAX_GALLERY_FRAMES)
         groups = {}
         for f in out:
             groups.setdefault(f["group"], []).append(f)
-        self.assertEqual(len(groups), 80)
+        self.assertEqual(len(groups), 200)
         for g, fs in groups.items():
             edge = fs[0]["edge"]
             ts = sorted(f["t"] for f in fs)
             self.assertIn(edge, ts, g)                     # the edge frame itself stays
             self.assertEqual(ts, steps(ts[0], ts[-1]), g)  # 0.5 s apart, no holes
-            self.assertLessEqual(max(abs(t - edge) for t in ts), 1.0 + 1e-9, g)
+            far = max(abs(t - edge) for t in ts)
+            self.assertLessEqual(far, 2.5 + 1e-9, g)
+            dropped = [f["t"] for f in fr if f["group"] == g and f["t"] not in ts]
+            self.assertTrue(dropped and all(abs(t - edge) >= far - 1e-9 for t in dropped), g)
             self.assertTrue(all(f.get("thinned") is True for f in fs), g)
         self.assertFalse(any("thinned" in f for f in fr))  # input left alone
         self.assertFalse(any("thinned" in f for f in gallery.cap(fr[:10])))
 
 
 def big_spot():
-    """One long unsure spot 100-400 s: 603 frames, thinned by cap to 400 (0.5 and 1.0 s gaps)."""
-    items = [{"id": "n1", "kind": "flag", "start": 100.0, "end": 400.0}]
-    fr = gallery.cap(gallery.ask_frames(items, 1000.0))
+    """One long unsure spot 100-1200 s: 2203 frames, thinned by cap to the 2000 safety limit
+    (0.5 and 1.0 s gaps)."""
+    items = [{"id": "n1", "kind": "flag", "start": 100.0, "end": 1200.0}]
+    fr = gallery.cap(gallery.ask_frames(items, 2000.0))
     gaps = {round(y["t"] - x["t"], 1) for x, y in zip(fr, fr[1:])}
     assert len(fr) == gallery.MAX_GALLERY_FRAMES and 1.0 in gaps, (len(fr), gaps)
     return fr
@@ -122,19 +149,19 @@ def big_spot():
 class Thinned(unittest.TestCase):
     def test_thinned_skip_cuts_whole_gap(self):
         fr = big_spot()
-        new, lines = gallery.apply_answer([], fr, ans(*[(f["t"], "skip") for f in fr]), 1000.0)
-        self.assertEqual([(m["mode"], m["start"], m["end"]) for m in new], [("C", 99.25, 400.75)])
+        new, lines = gallery.apply_answer([], fr, ans(*[(f["t"], "skip") for f in fr]), 2000.0)
+        self.assertEqual([(m["mode"], m["start"], m["end"]) for m in new], [("C", 99.25, 1200.75)])
         self.assertEqual([l for l in lines if l.startswith("Gallery")],
-                         ["Gallery: new cut 1:39.25–6:40.75"])
+                         ["Gallery: new cut 1:39.25–20:00.75"])
 
     def test_thinned_keep_leaves_no_slivers(self):
         fr = big_spot()
-        marks = [cut("c1", 99.0, 401.0)]
-        new, lines = gallery.apply_answer(marks, fr, ans(*[(f["t"], "keep") for f in fr]), 1000.0)
-        # Keep cells cover 99.25-400.75; the 0.25 s ends left over are slivers and go too
+        marks = [cut("c1", 99.0, 1201.0)]
+        new, lines = gallery.apply_answer(marks, fr, ans(*[(f["t"], "keep") for f in fr]), 2000.0)
+        # Keep cells cover 99.25-1200.75; the 0.25 s ends left over are slivers and go too
         self.assertEqual([(m["start"], m["end"]) for m in new if m.get("mode") == "C"], [])
         self.assertEqual([l for l in lines if l.startswith("Gallery")],
-                         ["Gallery: kept 1:39.0–6:41.0 back in"])
+                         ["Gallery: kept 1:39.0–20:01.0 back in"])
 
 
 class ApplyAnswer(unittest.TestCase):

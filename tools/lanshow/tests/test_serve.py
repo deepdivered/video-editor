@@ -69,7 +69,7 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(post(self.xp, '/../x/answer', {'a': 1}), 404)
         self.assertEqual(post(self.xp, '/nofolder/answer', {'a': 1}), 404)
         self.assertEqual(post(self.xp, '/g1/other', {'a': 1}), 404)
-        self.assertEqual(post(self.xp, '/g1/answer', b'x' * 65537), 413)
+        self.assertEqual(post(self.xp, '/g1/answer', b'x' * (serve.MAX_BODY + 1)), 413)
         self.assertEqual(post(self.xp, '/g1/answer', b'not json'), 400)
         self.assertEqual(self.files(), [])
 
@@ -111,6 +111,67 @@ class ServeTest(unittest.TestCase):
         for port in (self.lp, self.xp):
             with urllib.request.urlopen('http://127.0.0.1:%d/g1/index.html' % port) as r:
                 self.assertEqual(r.read(), b'hi')
+
+
+class SceneTest(ServeTest):
+    """A scene page posts one scene at a time; the last missing scene writes answer.json."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.root, 'g1', 'gallery.json'), 'w') as f:
+            json.dump({'id': 'g1', 'scenes': 3, 'frames': []}, f)
+
+    def files(self):
+        return sorted(n for n in os.listdir(os.path.join(self.root, 'g1')) if n != 'gallery.json')
+
+    def scene(self, n, render=False, t=None, **kw):
+        body = {'question': 'Q', 'scene': n, 'render': render,
+                'frames': [{'t': t if t is not None else 10.0 * n, 'choice': 'skip', 'note': '',
+                            'dots': []}]}
+        return post(self.xp, '/g1/answer', body, **kw)
+
+    def load(self, name):
+        with open(os.path.join(self.root, 'g1', name)) as f:
+            return json.load(f)
+
+    def test_scenes_combine_on_last_with_its_render_flag(self):
+        self.assertEqual(self.scene(2, raw=True), (200, {'ok': True}))
+        self.assertEqual(self.scene(1), 200)
+        self.assertEqual(self.files(), ['answer-scene-1.json', 'answer-scene-2.json'])  # never early
+        self.assertEqual(self.scene(3, render=True), 200)
+        a = self.load('answer.json')
+        self.assertEqual(a['question'], 'Q')
+        self.assertIs(a['render'], True)
+        self.assertEqual([f['t'] for f in a['frames']], [10.0, 20.0, 30.0])   # scene order
+        self.assertNotIn('scene', a)
+
+    def test_combined_render_false_when_last_post_has_none(self):
+        self.scene(3, render=True)            # a render tap on a scene that was not the last
+        self.scene(1)
+        self.scene(2)
+        self.assertIs(self.load('answer.json')['render'], False)
+
+    def test_out_of_range_scene_400(self):
+        for n in (0, 4, -1, 'x', True, 1.5, None):
+            self.assertEqual(self.scene(n, t=1.0), 400, n)
+        self.assertEqual(self.files(), [])
+        os.unlink(os.path.join(self.root, 'g1', 'gallery.json'))
+        self.assertEqual(self.scene(1), 400)    # no gallery.json: no scene count
+        self.assertEqual(self.files(), [])
+
+    def test_repeated_scene_goes_to_late_file(self):
+        self.scene(1)
+        before = self.load('answer-scene-1.json')
+        self.assertEqual(self.scene(1, t=99.0, raw=True), (200, {'ok': True, 'late': True}))
+        self.assertEqual(self.load('answer-scene-1.json'), before)
+        late = [n for n in self.files() if n.startswith('answer-late-')]
+        self.assertEqual(len(late), 1)
+        self.assertEqual(self.load(late[0])['frames'][0]['t'], 99.0)
+        self.assertNotIn('answer.json', self.files())
+
+    def test_post_without_scene_as_before(self):
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}), 200)
+        self.assertEqual(self.files(), ['answer.json'])
 
 
 if __name__ == '__main__':

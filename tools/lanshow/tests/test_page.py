@@ -10,10 +10,12 @@ class PageTest(unittest.TestCase):
     def test_page_has_checkboxes_and_buttons(self):
         h = page.build(FR, "Q?", False)
         self.assertEqual(len(re.findall(r'<input type=checkbox', h)), 2)
-        for b in ('Back', 'Next', 'Keep all', 'Cut all', 'Send answer'):
+        for b in ('Back', 'Next', 'Keep all', 'Cut all', 'Send this scene', 'Previous scene',
+                  'Next scene'):
             self.assertIn(b, h)
-        self.assertNotIn('Render', h)
-        self.assertIn('Render', page.build(FR, "Q?", True))
+        self.assertNotIn('Send &amp; Render', h)
+        self.assertIn('Send &amp; Render', page.build(FR, "Q?", True))
+        self.assertNotIn('Send answer', h)
 
     def test_hidden_tile(self):
         h = page.build([{"file": None, "t": 2.0, "label": "0:02.0", "group": "g"}], "Q", False)
@@ -31,6 +33,12 @@ class PageTest(unittest.TestCase):
         self.assertIn('"hidden": null', h)               # the default text is used
         self.assertEqual(h.count('"hidden": "x"'), 0)    # a shown frame has no hidden text
         self.assertIn("f.hidden||'hidden: could not blur safely'", h)
+
+    def test_frames_carry_scene(self):
+        h = page.build(FR + [{"file": "b.jpg", "t": 50.0, "label": "0:50.0", "group": "g",
+                              "scene": 2}], "Q", False)
+        self.assertEqual(h.count('"scene": 1'), 2)      # no scene: scene 1
+        self.assertEqual(h.count('"scene": 2'), 1)
 
     def test_script_close_in_question_is_escaped(self):
         h = page.build(FR, "</script><b>", False)
