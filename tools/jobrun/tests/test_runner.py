@@ -438,6 +438,74 @@ class LuckyStepsTest(unittest.TestCase):
         self.assertIs(verify._steps("lucky"), cl.LUCKY_STEPS)
 
 
+class AutoRenderTest(Base):
+    def lucky_impl(self, state="ready", marks=None):
+        impl = ok_impl([], [s.id for s in cl.LUCKY_STEPS])
+
+        def report(projdir, req):
+            projects.job_update(self.root, self.slug, state=state, step="report")
+            return {"ok": True}
+        impl["report"] = report
+        return impl
+
+    def run_lucky(self, auto_render, **kw):
+        projects.queue_request(self.root, "lucky", self.slug,
+                               {"movie": "m.mkv", "auto_render": auto_render})
+        return runner.run_once(self.root, self.lucky_impl(**kw), **self.opts())
+
+    def renders(self):
+        return [f for f in os.listdir(self.qd) if f.endswith("-render.json")]
+
+    def test_runner_auto_render_queues_render(self):
+        rev = projects.load(self.root, self.slug)["rev"]
+        self.assertEqual(self.run_lucky(True), "done")
+        self.assertEqual(len(self.renders()), 1)
+        with open(os.path.join(self.qd, self.renders()[0])) as f:
+            body = json.load(f)
+        self.assertEqual((body["kind"], body["approved_rev"], body["lucky"]),
+                         ("render", rev, True))
+        self.assertEqual(self.job()["state"], "render queued")
+        self.assertTrue(os.listdir(os.path.join(self.qd, "done")))   # the lucky request moved first
+
+    def test_runner_auto_render_refused_needs_line(self):
+        proj = projects.load(self.root, self.slug)
+        proj["marks"] = [{"id": "n1", "mode": "N", "start": 5.0, "end": 6.0, "by": "claude"}]
+        projects.save_marks(self.root, self.slug, proj["marks"], 3)
+        with mock.patch("jobrun.approval.blockers",
+                        lambda p: [{"t": 65.0, "why": "Open note"}]):
+            self.assertEqual(self.run_lucky(True), "done")
+        self.assertEqual(self.renders(), [])
+        job = self.job()
+        self.assertEqual(job["state"], "ready")
+        self.assertTrue(any(n.startswith("Auto render not started: fix these first")
+                            for n in job["needs"]), job["needs"])
+        self.assertIn("Open note", " ".join(job["needs"]))
+
+    def test_runner_auto_render_refused_when_not_ready(self):
+        self.assertEqual(self.run_lucky(True, state="needs you"), "done")
+        self.assertEqual(self.renders(), [])
+        self.assertTrue(self.job()["needs"][-1].startswith("Auto render not started: "))
+        self.assertEqual(self.job()["state"], "needs you")
+
+    def test_runner_no_auto_render_no_render(self):
+        self.assertEqual(self.run_lucky(False), "done")
+        self.assertEqual(self.renders(), [])
+        self.assertEqual(self.job()["state"], "ready")
+
+    def test_runner_auto_render_only_for_lucky_kind(self):
+        projects.queue_request(self.root, "notes", self.slug, {"auto_render": True})
+        impl = ok_impl([], NOTES_IDS)
+        runner.run_once(self.root, impl, **self.opts())
+        self.assertEqual(self.renders(), [])
+
+    def test_runner_failed_lucky_job_no_render(self):
+        projects.queue_request(self.root, "lucky", self.slug, {"auto_render": True})
+        impl = self.lucky_impl()
+        impl["blur"] = lambda projdir, req: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")
+        self.assertEqual(self.renders(), [])
+
+
 class PickTest(Base):
     def setUp(self):
         super().setUp()

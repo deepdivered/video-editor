@@ -626,12 +626,13 @@ def queue_notes(root, slug):
         return dict(snap, request=os.path.basename(path))
 
 
-def queue_render(root, slug, rev, blockers):
+def queue_render(root, slug, rev, blockers, extra=None):
     """Approve & render: under the project lock, queue a render request holding the snapshot
     Ed approved {approved_rev, marks, words, filters, title, movie} and set job state
     "render queued" (rev unchanged). Refused (RenderRefused 409) when a job for the film is
     queued or running, unless the job is ready or rendered, when rev is not the stored rev ("marks changed, look again"), or when
     blockers(project) lists anything ({error, blockers}). Never starts a render itself.
+    extra: optional dict of more request fields (e.g. {'lucky': True}); never overrides the snapshot.
     Returns the request's file name."""
     with _lock(root, slug):
         proj = load(root, slug)
@@ -647,10 +648,10 @@ def queue_render(root, slug, rev, blockers):
         if found:
             raise RenderRefused(409, {'error': 'fix these first', 'blockers': found})
         src = proj.get('source') if isinstance(proj.get('source'), dict) else {}
-        path = queue_request(root, 'render', slug, {
+        path = queue_request(root, 'render', slug, dict(extra or {}, **{
             'approved_rev': stored, 'marks': copy.deepcopy(proj.get('marks') or []),
             'words': copy.deepcopy(proj.get('words') or []), 'filters': copy.deepcopy(proj.get('filters')),
-            'title': proj.get('title'), 'movie': src.get('file')})
+            'title': proj.get('title'), 'movie': src.get('file')}))
         job['state'] = 'render queued'
         job['updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         proj['job'] = job

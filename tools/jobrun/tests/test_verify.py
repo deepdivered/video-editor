@@ -18,6 +18,7 @@ import projects  # noqa: E402
 
 STEP = {s.id: s for s in cl.CLEAN_STEPS}
 NSTEP = {s.id: s for s in cl.NOTES_STEPS}
+LSTEP = {s.id: s for s in cl.LUCKY_STEPS}
 MOVIE = "Film (2001).mkv"
 STUB = os.path.join(HERE, "stub_claude.py")
 REAL = {n: getattr(V, n) for n in ("heard_words", "loudness", "picture_hits", "movie_hits")}
@@ -156,7 +157,7 @@ class Base(unittest.TestCase):
                 for c in calls]
 
     def steps(self):
-        return STEP if self.kind == "clean" else NSTEP
+        return {"clean": STEP, "lucky": LSTEP}.get(self.kind, NSTEP)
 
     def write_project(self, **fields):
         proj = {"title": "Film (2001)", "slug": self.slug, "rev": 4, "marks": [],
@@ -1617,6 +1618,92 @@ class NotesJobTest(Base):
         self.record("report", rep)
         self.assertEqual(rep["draft"], self.draft["name"])
         self.assertEqual(self.project()["job"]["state"], "ready")
+
+
+class LuckyChainTest(Base):
+    def _record_checks(self):
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": []})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
+                                       "flagged": [], "needs": []})
+
+    def queued(self):
+        qd = os.path.join(self.root, "queue")
+        return sorted(os.listdir(qd)) if os.path.isdir(qd) else []
+
+    def test_clean_report_lucky_queues_lucky(self):
+        self._record_checks()
+        self.req.update({"lucky": True, "auto_render": True, "filters": {"a": 1}})
+        data = V.report_impl(self.projdir, self.req)
+        files = [f for f in self.queued() if f.endswith("-lucky.json")]
+        self.assertEqual(len(files), 1)
+        with open(os.path.join(self.root, "queue", files[0])) as f:
+            body = json.load(f)
+        self.assertEqual((body["kind"], body["slug"], body["movie"], body["filters"],
+                          body["auto_render"]), ("lucky", self.slug, MOVIE, {"a": 1}, True))
+        job = self.project()["job"]
+        self.assertEqual((job["state"], job["step"]), ("queued", "report"))
+        self.assertIn("lucky: Claude reviews next", job["log"])
+        self.assertNotIn("ready", [job["state"]])
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(self.project()["drafts"]), 1)   # everything else as now
+
+    def test_clean_report_lucky_twice_queues_once(self):
+        self._record_checks()
+        self.req["lucky"] = True
+        V.report_impl(self.projdir, self.req)
+        V.report_impl(self.projdir, self.req)
+        self.assertEqual(len([f for f in self.queued() if f.endswith("-lucky.json")]), 1)
+
+    def test_clean_report_lucky_without_auto_render(self):
+        self._record_checks()
+        self.req["lucky"] = True
+        V.report_impl(self.projdir, self.req)
+        f = [x for x in self.queued() if x.endswith("-lucky.json")][0]
+        with open(os.path.join(self.root, "queue", f)) as fh:
+            self.assertIs(json.load(fh)["auto_render"], False)
+
+    def test_clean_report_not_lucky_unchanged(self):
+        self._record_checks()
+        V.report_impl(self.projdir, self.req)
+        self.assertEqual([f for f in self.queued() if f.endswith("-lucky.json")], [])
+        self.assertEqual(self.project()["job"]["state"], "ready")
+
+    def test_notes_report_ignores_lucky_flag(self):
+        self.kind = "notes"
+        self.req["kind"] = "notes"
+        self.req["lucky"] = True
+        self.set_draft(1)
+        self._record_checks()
+        V.report_impl(self.projdir, self.req)
+        self.assertEqual([f for f in self.queued() if f.endswith("-lucky.json")], [])
+        self.assertEqual(self.project()["job"]["state"], "ready")
+
+
+class LuckyReportTest(Base):
+    kind = "lucky"
+
+    def test_lucky_report_lists_lucky_lines(self):
+        self.record("lucky_review", {"ok": True, "items": 2, "ids": ["a", "b"],
+                                     "lines": ["Lucky: cut 1:05 kept", "Lucky: flag at 2:00 unsure"],
+                                     "needs": ["Lucky: flag at 2:00 unsure"], "summary": "x"})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": ["Swear still heard at 0:10"]})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
+                                       "flagged": [], "needs": []})
+        self.record("lucky_recheck", {"ok": True, "items": 1, "ids": ["c"],
+                                      "lines": ["Lucky: recheck 3:00 removed"],
+                                      "needs": [], "summary": "x"})
+        self.write_project(job={"state": "running", "step": "", "log": [],
+                                "needs": ["Lucky: flag at 2:00 unsure"]})  # add_needs already put it here
+        data = V.report_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"], ["Lucky: cut 1:05 kept", "Lucky: flag at 2:00 unsure",
+                                         "Swear still heard at 0:10", "Lucky: recheck 3:00 removed"])
+        self.assertEqual(self.project()["job"]["state"], "ready")
+        self.assertEqual([f for f in os.listdir(os.path.join(self.root, "queue"))
+                          if f.endswith("-lucky.json")] if os.path.isdir(os.path.join(self.root, "queue")) else [], [])
 
 
 class RegisterTest(Base):

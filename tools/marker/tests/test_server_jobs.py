@@ -212,6 +212,25 @@ class Jobs(unittest.TestCase):
         self.assertEqual(e.exception.code, 409)
         self.assertEqual(len([x for x in self.queue() if x.endswith('-notes.json')]), 1)
 
+    def test_queue_render_extra_fields_merged(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='ready')
+        rev = self.projects.load(self.PROJ, slug)['rev']
+        name = self.projects.queue_render(self.PROJ, slug, rev, lambda p: [], extra={'lucky': True})
+        body = self.rj(os.path.join(self.PROJ, 'queue', name))
+        self.assertIs(body['lucky'], True)
+        self.assertEqual((body['kind'], body['approved_rev']), ('render', rev))
+        # extra never overrides the snapshot fields; no extra = no lucky key
+        os.unlink(os.path.join(self.PROJ, 'queue', name))
+        self.projects.job_update(self.PROJ, slug, state='ready')
+        name = self.projects.queue_render(self.PROJ, slug, rev, lambda p: [], extra={'approved_rev': 99, 'marks': 1})
+        body = self.rj(os.path.join(self.PROJ, 'queue', name))
+        self.assertEqual((body['approved_rev'], body['marks']), (rev, []))
+        os.unlink(os.path.join(self.PROJ, 'queue', name))
+        self.projects.job_update(self.PROJ, slug, state='ready')
+        name = self.projects.queue_render(self.PROJ, slug, rev, lambda p: [])
+        self.assertNotIn('lucky', self.rj(os.path.join(self.PROJ, 'queue', name)))
+
     def test_marks_get_says_a_busy_state_is_stale(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
         self.projects.job_update(self.PROJ, slug, state='running')

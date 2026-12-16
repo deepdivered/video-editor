@@ -1106,6 +1106,9 @@ def report_impl(projdir, req):
         if step.id == "report":
             break
         data = ss._read_json(cl.out_path(projdir, step))
+        if (kind == "lucky" and step.id in ("lucky_review", "lucky_recheck")
+                and isinstance(data, dict) and isinstance(data.get("lines"), list)):
+            lists.append(data["lines"])  # every Lucky: line; gather_needs drops repeats
         if isinstance(data, dict) and isinstance(data.get("needs"), list):
             lists.append(data["needs"])
         if isinstance(data, dict) and isinstance(data.get("needs_cleared"), list):
@@ -1125,7 +1128,17 @@ def report_impl(projdir, req):
     counts = mark_counts(projects.load(root, slug).get("marks") or [])
     mutes = _output(projdir, kind, "verify_mutes")
     summary = report_summary(counts, mutes, needs)
-    projects.job_update(root, slug, state="ready", step="report", log=summary)
+    if kind == "clean" and req.get("lucky"):
+        # hand off: Claude reviews next; the lucky job's report sets ready
+        qd = os.path.join(root, "queue")
+        if not [n for n in projects._requests_for(qd, slug) if n.endswith("-lucky.json")]:
+            projects.queue_request(root, "lucky", slug, {  # once, even if report reruns
+                "movie": req.get("movie"), "filters": req.get("filters"),
+                "auto_render": bool(req.get("auto_render"))})
+        projects.job_update(root, slug, state="queued", step="report",
+                            log=[summary, "lucky: Claude reviews next"])
+    else:
+        projects.job_update(root, slug, state="ready", step="report", log=summary)
     # the job is ready: the drafts this one replaced go (Ed 2026-12-15)
     log = lambda line: projects.job_update(root, slug, log=line)  # noqa: E731
     try:

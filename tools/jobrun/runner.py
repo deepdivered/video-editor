@@ -64,7 +64,7 @@ for _p in (os.path.dirname(HERE), os.path.join(os.path.dirname(HERE), "marker"))
         sys.path.insert(0, _p)
 
 from jobrun import checklist as cl  # noqa: E402
-from jobrun import guard  # noqa: E402
+from jobrun import approval, guard  # noqa: E402
 import projects  # noqa: E402
 
 STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS,
@@ -130,6 +130,33 @@ def _move(path, sub):
     dest = os.path.join(d, os.path.basename(path))
     os.replace(path, dest)
     return dest
+
+
+def _auto_render(root, slug):
+    """After a lucky job: queue the render for the current marks, the way Approve & render
+    does (the runner is the only caller; never the page). A refusal or any error leaves the
+    job as it is plus one Needs line."""
+    try:
+        rev = projects.load(root, slug).get("rev", 0)
+        projects.queue_render(root, slug, rev, approval.blockers, extra={"lucky": True})
+        _say("[%s] auto render queued" % slug)
+    except Exception as e:
+        body = getattr(e, "body", None)
+        if isinstance(body, dict) and body.get("error"):
+            why = str(body["error"])
+            blockers = [b for b in body.get("blockers") or [] if isinstance(b, dict)]
+            if blockers:
+                from jobrun import steps_draft
+                why += ": " + ", ".join(
+                    "%s at %s" % (b.get("why"), steps_draft.mmss(b.get("t") or 0))
+                    for b in blockers[:5])
+        else:
+            why = "%s: %s" % (type(e).__name__, e)
+        _say("[%s] auto render not started: %s" % (slug, why))
+        try:
+            projects.add_needs(root, slug, ["Auto render not started: " + why])
+        except Exception:
+            _say(traceback.format_exc())
 
 
 def pick(queue_dir, sleep=time.sleep, clock=time.monotonic, wait=BAD_FILE_WAIT):
@@ -505,6 +532,8 @@ def run_once(root, impl=None, **opts):
             result = "failed"
         _move(path, "done" if result == "done" else "failed")
         _say("[%s] %s" % (slug, result))
+        if result == "done" and kind == "lucky" and body.get("auto_render") is True:
+            _auto_render(root, slug)
         return result
     finally:
         release_lock(qd)
