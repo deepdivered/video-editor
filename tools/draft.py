@@ -85,7 +85,10 @@ def read_json(path):
         return None
 
 
-def publish(tmp, out_dir, title, result, h, naming=DRAFT_NAMING):
+_PUBLISH_KEYS = ("name", "n", "path", "hash", "pending", "tmp")
+
+
+def publish(tmp, out_dir, title, result, h, naming=DRAFT_NAMING, extra=None):
     """Move tmp to the next free draft name; returns the result {name, n, path, hash}.
 
     The name is written to `result` as pending before it is reserved, so a stop at any
@@ -94,7 +97,7 @@ def publish(tmp, out_dir, title, result, h, naming=DRAFT_NAMING):
     while True:
         name = naming.name(title, n)
         final = os.path.join(out_dir, name)
-        res = {"name": name, "n": n, "path": out_dir + "/" + name, "hash": h}
+        res = dict(extra or {}, name=name, n=n, path=out_dir + "/" + name, hash=h)
         write_json(result, dict(res, pending=True, tmp=tmp))
         try:
             fd = os.open(final, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o664)
@@ -120,7 +123,8 @@ def finish_pending(result, title, naming=DRAFT_NAMING):
     final, tmp = p["path"], p.get("tmp")
     if tmp and os.path.exists(tmp):
         if os.path.exists(final) and os.path.getsize(final) > 0:
-            return publish(tmp, os.path.dirname(final), title, result, p["hash"], naming)
+            return publish(tmp, os.path.dirname(final), title, result, p["hash"], naming,
+                           {k: v for k, v in p.items() if k not in _PUBLISH_KEYS})
         os.replace(tmp, final)
         os.chmod(final, 0o664)
     elif not (os.path.exists(final) and os.path.getsize(final) > 0):
@@ -128,7 +132,7 @@ def finish_pending(result, title, naming=DRAFT_NAMING):
         if os.path.exists(final):
             os.remove(final)  # our empty reservation
         return None
-    res = {k: p[k] for k in ("name", "n", "path", "hash")}
+    res = {k: v for k, v in p.items() if k not in ("pending", "tmp")}
     write_json(result, res)
     return res
 

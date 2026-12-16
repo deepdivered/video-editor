@@ -27,6 +27,7 @@ never takes a number and finish_pending completes a stopped publish first. The r
 frames in the frame loop; exits non-zero on any ffmpeg failure.
 """
 import json
+import math
 import os
 import re
 import signal
@@ -63,33 +64,35 @@ def finish_pending(result, title):
 # ---- cuts (pure) ----
 
 def _num(x):
-    return ("%.6f" % x).rstrip("0").rstrip(".") if x != int(x) else str(int(x))
+    return ("%.9f" % x).rstrip("0").rstrip(".")
 
 
 def keep_expr(cuts):
-    """ffmpeg expression true for what stays: not(between(t,a,b)+...); "" with no cuts."""
+    """ffmpeg expression true for what stays: not(gte(t,a)*lt(t,b)+...); "" with no cuts.
+    A cut is [a, b): a belongs to the cut, b is kept (approval.out_time's rule)."""
     if not cuts:
         return ""
-    return "not(%s)" % "+".join("between(t,%s,%s)" % (_num(a), _num(b)) for a, b in cuts)
+    return "not(%s)" % "+".join("gte(t,%s)*lt(t,%s)" % (_num(a), _num(b)) for a, b in cuts)
+
+
+def pts_expr(cuts):
+    """setpts/asetpts expression: source time minus the cut time before it. Timestamps are
+    mapped, not counted, so partial audio frames and late starts cannot drift."""
+    return "PTS-(%s)/TB" % "+".join("gte(T,%s)*%s" % (_num(b), _num(b - a)) for a, b in cuts)
 
 
 def in_cut(t, cuts):
-    """between(t,a,b) semantics: both ends belong to the cut."""
-    return any(a <= t <= b for a, b in cuts)
+    return any(a <= t < b for a, b in cuts)
 
 
 def video_offset(t0, rate, cuts):
-    """Output time of the first kept video frame: its movie time minus the cuts before it
-    (the audio starts at movie time 0, less the same cuts)."""
+    """Output time of the first kept video frame: its movie time minus the cuts before it."""
     t, fi = float(t0), 0
     for a, b in cuts:
-        if a <= t <= b:
-            fi = int((b - t0) * rate) + 1  # first frame past this cut's end
+        if a <= t < b:
+            fi = int(math.ceil((b - t0) * rate - 1e-9))
             t = t0 + fi / rate
-            while in_cut(t, [[a, b]]):
-                fi += 1
-                t = t0 + fi / rate
-    removed = sum(b - a for a, b in cuts if b < t)
+    removed = sum(b - a for a, b in cuts if b <= t)
     return max(0.0, t - removed)
 
 
@@ -97,61 +100,117 @@ def needs_frames(plan):
     return bool(plan.get("blurs") or plan.get("pans"))
 
 
+def check_full(plan):
+    """A full-quality plan renders at the source's own size: refuse anything else."""
+    if not plan.get("full"):
+        return
+    sw, sh = plan.get("src_width"), plan.get("src_height")
+    if not (sw and sh):
+        raise ValueError("full plan needs src_width and src_height")
+    if (plan["width"], plan["height"]) != (sw, sh):
+        raise ValueError("full plan is %dx%d, the source is %dx%d"
+                         % (plan["width"], plan["height"], sw, sh))
+
+
+# ---- colour ----
+
+def matrix_of(plan):
+    """The source's colour matrix: plan["matrix"] (bt709 or bt601), else by size (HD = bt709)."""
+    m = plan.get("matrix")
+    if m in ("bt709", "bt601"):
+        return m
+    return "bt709" if (plan.get("height") or 0) >= 720 else "bt601"
+
+
+def color_tags(plan):
+    c = "bt709" if matrix_of(plan) == "bt709" else "smpte170m"
+    return ["-colorspace", c, "-color_primaries", c, "-color_trc", c]
+
+
 # ---- ffmpeg command lines (pure) ----
 
-def encode_args(tmp, fps):
+def encode_args(tmp, fps, plan):
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high",
-            "-level", "4.1", "-pix_fmt", "yuv420p", "-r", str(fps),
+            "-level", "4.1", "-pix_fmt", "yuv420p", "-r", str(fps)] + color_tags(plan) + [
             "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
             "-movflags", "+faststart", "-f", "mp4", tmp]
 
 
 def audio_filter(plan):
-    """The mute filter first, then the cut selection (asetpts closes the gaps)."""
+    """The mute filter first, then the cut selection with mapped timestamps; aresample
+    fills the gaps a partial frame leaves and starts the sound at 0 (a late start stays
+    as silence)."""
     parts = [plan["af"]] if plan.get("af") else []
-    keep = keep_expr(plan.get("cuts") or [])
-    if keep:
-        parts.append("aselect='%s',asetpts=N/SR/TB" % keep)
+    cuts = plan.get("cuts") or []
+    if cuts:
+        parts += ["aselect='%s'" % keep_expr(cuts), "asetpts='%s'" % pts_expr(cuts),
+                  "aresample=async=1:first_pts=0"]
     return ",".join(parts)
 
 
 def plain_cmd(plan, tmp):
     fps = plan["fps"]
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", plan["movie"],
-           "-map", "0:v:0", "-map", "0:a:0?", "-sn"]
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", "-y",
+           "-i", plan["movie"], "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-map_chapters", "-1"]
     cuts = plan.get("cuts") or []
-    keep = keep_expr(cuts)
-    if keep:
-        off = video_offset(plan.get("t0") or 0.0, draft.frame_rate(fps), cuts)
-        pts = "setpts=N/FRAME_RATE/TB" + ("+%.6f/TB" % off if off > 0 else "")
-        cmd += ["-vf", "select='%s',%s" % (keep, pts)]
+    if cuts:
+        cmd += ["-vf", "select='%s',setpts='%s'" % (keep_expr(cuts), pts_expr(cuts))]
     af = audio_filter(plan)
     if af:
         cmd += ["-af", af]
-    return cmd + encode_args(tmp, fps)
+    return cmd + encode_args(tmp, fps, plan)
 
 
 def loop_cmds(plan, tmp):
-    """(decoder argv, encoder argv) of the frame loop, at the plan's width x height."""
+    """(decoder argv, encoder argv) of the frame loop, at the plan's width x height. Colour
+    is converted with the source's matrix both ways and the output is tagged."""
     W, H, fps = plan["width"], plan["height"], plan["fps"]
+    m = matrix_of(plan)
     dec = ["ffmpeg", "-nostdin", "-v", "error", "-i", plan["movie"], "-map", "0:v:0",
-           "-vf", "scale=%d:%d,fps=%s" % (W, H, fps), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+           "-vf", "scale=%d:%d:in_color_matrix=%s:out_color_matrix=%s,fps=%s" % (W, H, m, m, fps),
+           "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     enc = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", "%dx%d" % (W, H), "-r", str(fps)]
     off = video_offset(plan.get("t0") or 0.0, draft.frame_rate(fps), plan.get("cuts") or [])
     if off > 0:
         enc += ["-itsoffset", "%.6f" % off]
-    enc += ["-i", "-", "-i", plan["movie"], "-map", "0:v", "-map", "1:a:0?", "-sn"]
+    enc += ["-i", "-", "-i", plan["movie"], "-map", "0:v", "-map", "1:a:0?", "-sn",
+            "-map_chapters", "-1",
+            "-vf", "scale=out_color_matrix=%s:out_range=tv,format=yuv420p" % m]
     af = audio_filter(plan)
     if af:
         enc += ["-af", af]
-    return dec, enc + encode_args(tmp, fps)
+    return dec, enc + encode_args(tmp, fps, plan)
+
+
+def probe_length(path):
+    """Duration in seconds of a media file (ffprobe)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                        "-of", "default=nw=1:nk=1", path], capture_output=True, text=True)
+    try:
+        return round(float(r.stdout.strip()), 3)
+    except ValueError:
+        raise RuntimeError("ffprobe gave no duration for %s" % path)
 
 
 # ---- rendering ----
 
 def render_plain(plan, tmp):
-    rc = subprocess.run(plain_cmd(plan, tmp)).returncode
+    proc = subprocess.Popen(plain_cmd(plan, tmp), stdout=subprocess.PIPE, text=True)
+    frame, secs, last = 0, 0.0, 0
+    for line in proc.stdout:
+        k, _, v = line.strip().partition("=")
+        try:
+            if k == "frame":
+                frame = int(v)
+            elif k == "out_time_us":
+                secs = int(v) / 1e6
+        except ValueError:
+            continue
+        if k == "progress" and frame // 5000 > last:
+            last = frame // 5000
+            print("frame %d (%.0f s)" % (frame, secs), flush=True)
+    rc = proc.wait()
     if rc != 0:
         raise RuntimeError("ffmpeg failed (exit %s)" % rc)
 
@@ -210,6 +269,7 @@ def main(argv):
     signal.signal(signal.SIGTERM, _on_term)
     with open(argv[1]) as f:
         plan = json.load(f)
+    check_full(plan)
     out_dir, result = plan["out_dir"], plan["result"]
     os.makedirs(out_dir, exist_ok=True)
     done = finish_pending(result, plan["title"])
@@ -222,7 +282,8 @@ def main(argv):
         if os.path.exists(tmp):
             os.unlink(tmp)  # left by an interrupted render of this same run
         render(plan, tmp)
-        res = draft.publish(tmp, out_dir, plan["title"], result, plan["hash"], RENDER_NAMING)
+        res = draft.publish(tmp, out_dir, plan["title"], result, plan["hash"], RENDER_NAMING,
+                            {"length": probe_length(tmp)})
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
