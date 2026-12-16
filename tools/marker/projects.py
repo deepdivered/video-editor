@@ -273,6 +273,21 @@ def add_draft(root, slug, entry):
         return True
 
 
+def add_left_ranges(root, slug, ranges):
+    """Remember ranges the job marked as possible nudity left in (left_ranges), so a range
+    Ed deleted is not marked again. Under the project lock; never changes rev."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        have = list(proj.get('left_ranges') or [])
+        for r in ranges:
+            r = {'start': r['start'], 'end': r['end']}
+            if r not in have:
+                have.append(r)
+        proj['left_ranges'] = have
+        _write(root, slug, proj)
+        return proj
+
+
 def set_words(root, slug, words):
     """Replace words (the Words found list) under the project lock. Never changes rev. Returns the project."""
     with _lock(root, slug):

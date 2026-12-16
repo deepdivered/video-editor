@@ -12,14 +12,20 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         when a ticked form (words.forms_regex) is heard with p >= 0.3
         overlapping the mark, or when its RMS inside [start, end] is above
         -50 dBFS (verify_draft.py). Every mark gets its own result; repeats
-        are never merged. Failed marks are widened by 0.15 s each side, once
+        are never merged. Only Claude's own untouched mutes are widened (ruling
+        R30); Ed's or touched ones that fail get the S mark and need at once,
+        without unsure on Ed's mark. Failed Claude mutes are widened by 0.15 s
+        each side, once
         (scratch/verify-mutes-state.json remembers which), and the output says
         rerun: true; verify_picture then raises the one Rerun("draft") that
         covers both steps (ruling R29), so the draft re-renders as a new N. A
         mark that fails again, or fails when the one rerun is used, stays as
         it is with unsure: true, an S mark "swear may still be heard" (by
         claude, unsure; not added twice) and the need "Swear still heard at
-        m:ss". Output {ok, draft, checked, passed, failed, widened, unsure,
+        m:ss". Whether the rerun was done is read from steps/reruns.json (the
+        draft may come back under the same name); a resumed step before the
+        rerun re-applies the widen (idempotent). A draft with no sound gets
+        the need NO_SOUND and no Whisper. Output {ok, draft, checked, passed, failed, widened, unsure,
         attempt, results:[{id, start, end, heard, db, ok}], needs, rerun?}.
 verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         draft inside every B mark only, one sample every 0.5 s (C marks are
@@ -31,12 +37,15 @@ verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         same span) are saved as JPEGs in scratch/blurfix/<id>/ for a
         claude_step call (prompts/blurfix.md, mode "boxes"; answer checked by
         claude_step.check_blurfix_boxes; a failed call leaves detector boxes
-        only). Both sets of boxes become new keyframes (detector: auto_blur's
-        pad baked in; Claude's boxes as given, one id per shape), shapes in
+        only). Both sets of boxes become keyframes of a NEW B mark over the
+        missed span only (detector: auto_blur's pad baked in; Claude's boxes
+        as given, one id per shape), so they do not hold over the whole
+        parent; the parent's shapes in
         the missed span grow 25%, the mark is extended 0.3 s each side
         (clamped to the movie), under the lock (one rev bump), only if Ed has
-        not moved it. scratch/verify-picture-state.json records the fix. Ed's
-        or touched marks are never patched. A fix and/or verify_mutes' rerun:
+        not moved it. scratch/verify-picture-state.json records the fix; a
+        resumed step re-applies it (idempotent) until reruns.json shows the
+        verify_picture rerun done. Ed's or touched marks are never patched. A fix and/or verify_mutes' rerun:
         true -> one Rerun("draft", keys=[verify_mutes?, verify_picture?]):
         each budget is used once per run, so at most 2 extra drafts per job.
         Flag: for each miss left, Claude is asked once more on draft frames
@@ -49,7 +58,9 @@ verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         preprocessing as the scan2 step) over the whole draft at 2 frames/s,
         hits inside C/B dropped; hits <= 1 s apart form one range, each a new
         N mark (by claude, unsure, note "possible nudity left in, check"; one
-        locked write; a range already marked is not added again) and a need.
+        locked write) and a need. A range overlapping an N mark, or one the
+        job marked before (project left_ranges, kept when Ed deletes the
+        mark), gets no new mark, and a deleted one no need.
         No fix and no Claude check for these. Output {ok, draft, checked,
         step, fixed:[ids], flagged:[{id, t}], cleared, left:[{start, end}],
         needs}: times only.
@@ -143,19 +154,6 @@ def widen(m, pad=WIDEN):
     return {"start": round(max(0.0, m["start"] - pad), 3), "end": round(m["end"] + pad, 3)}
 
 
-def plan_mutes(results, widened, can_rerun):
-    """(to widen, to flag) mark ids from the failed results.
-
-    A failure not widened before is widened while a rerun is left; anything
-    else that fails is flagged unsure."""
-    failed = [r["id"] for r in results if not r["ok"]]
-    if can_rerun:
-        to_widen = [i for i in failed if i not in widened]
-        if to_widen:
-            return to_widen, []
-    return [], failed
-
-
 # ---- pure: picture ----
 
 def blur_misses(marks, hit_times, every=SAMPLE_EVERY, run=RUN):
@@ -214,10 +212,9 @@ def box_keyframes(hits, W0, H0, t0, t1, kid, pad=BLUR_PAD):
     return pts
 
 
-def fix_patch(m, miss, new_pts, dur, grow=GROW, extend=EXTEND, near=PAD):
-    """{start, end, pts} for a missed blur: new keyframes added, the shapes in the
-    missed span (+-near s) grown by `grow`, the mark extended `extend` s each side
-    (clamped to 0..dur)."""
+def fix_patch(m, miss, dur, grow=GROW, extend=EXTEND, near=PAD):
+    """{start, end, pts} for a missed blur: the shapes in the missed span (+-near s)
+    grown by `grow`, the mark extended `extend` s each side (clamped to 0..dur)."""
     a, b = miss["t"] - near, miss["t1"] + near
     pts = []
     for q in m.get("pts") or []:
@@ -226,10 +223,22 @@ def fix_patch(m, miss, new_pts, dur, grow=GROW, extend=EXTEND, near=PAD):
             q["w"] = round(min(1.0, q["w"] * (1 + grow)), 4)
             q["h"] = round(min(1.0, q["h"] * (1 + grow)), 4)
         pts.append(q)
-    pts = sorted(pts + new_pts, key=lambda q: (q.get("t", 0), q.get("id") or 0))
     end = m["end"] + extend
     return {"start": round(max(0.0, m["start"] - extend), 3),
             "end": round(min(dur, end) if dur > 0 else end, 3), "pts": pts}
+
+
+def fix_mark(m, lo, hi, new_pts, dur):
+    """A new B mark over the missed span only, holding the new keyframes, so the extra
+    shapes do not hold over the whole parent mark (blur_frames holds an id's first and
+    last keyframe to the mark's edges). None when there are no new keyframes."""
+    if not new_pts:
+        return None
+    return {"id": projects._new_id(), "mode": "B", "start": round(lo, 3),
+            "end": round(min(dur, hi) if dur > 0 else hi, 3), "by": "claude",
+            "reason": "blur fix: nudity still seen in the draft", "conf": 0.6,
+            "shape": m.get("shape") or "rect", "note": FIX_NOTE % m["id"],
+            "pts": sorted(new_pts, key=lambda q: (q["t"], q["id"]))}
 
 
 def sample_times(a, b, every=SAMPLE_EVERY):
@@ -264,6 +273,7 @@ def confirmed(miss, answer):
     return round(ts[0], 3) if ts else None
 
 
+FIX_NOTE = "added by the draft check to blur %s"
 LEFT_NOTE = "possible nudity left in, check"
 LEFT_NEED = "Possible nudity left in at %s: check"
 
@@ -359,14 +369,15 @@ def heard_words(projdir, draft, windows):
 
 
 def loudness(projdir, draft, ranges):
-    """dBFS (None = silent) of the draft inside each range, in order (cached in scratch)."""
+    """(dBFS per range in order, None = silent; True if the draft has no sound at all)."""
     rfile = ss._scratch(projdir, "verify-rms-ranges.json")
     out = ss._scratch(projdir, "verify-rms.json")
     ss._write_json(rfile, ranges)
     data = sd._cached_run(projdir, "verify-rms", {"movie": draft, "ranges": ranges},
                           verify_argv(draft, rfile, out), RMS_TIMEOUT, "verify_draft.py", out,
                           lambda d: isinstance(d, list) and len(d) == len(ranges))
-    return [r.get("db") if isinstance(r, dict) else None for r in data]
+    dbs = [r.get("db") if isinstance(r, dict) else None for r in data]
+    return dbs, any(isinstance(r, dict) and r.get("no_audio") for r in data)
 
 
 def _scan(projdir, name, movie, ranges, step):
@@ -471,6 +482,7 @@ def _set_unsure(root, slug, ids):
 
 
 S_NOTE = "swear may still be heard"
+NO_SOUND = "Draft has no sound: mutes could not be checked"
 
 
 def still_heard_mark(m):
@@ -480,7 +492,8 @@ def still_heard_mark(m):
 
 
 def _flag_mutes(root, slug, marks):
-    """unsure: true on each mute and one S mark at it (not added twice), one locked write."""
+    """One S mark at each mute (not added twice) and unsure: true on Claude's own untouched
+    ones, in one locked write."""
     if not marks:
         return
     ids = {m["id"] for m in marks}
@@ -489,8 +502,9 @@ def _flag_mutes(root, slug, marks):
         have = {(x.get("start"), x.get("end")) for x in cur
                 if isinstance(x, dict) and x.get("mode") == "S" and x.get("by") == "claude"}
         for x in cur:
-            if isinstance(x, dict) and x.get("id") in ids and x.get("unsure") is not True:
-                x["unsure"] = True
+            if (isinstance(x, dict) and x.get("id") in ids and fixable(x)
+                    and x.get("unsure") is not True):
+                x["unsure"] = True  # Ed's or touched mutes keep their own state (ruling R30)
         for m in marks:
             if (m["start"], m["end"]) not in have:
                 cur.append(dict(still_heard_mark(m), id=projects._new_id()))
@@ -500,10 +514,11 @@ def _flag_mutes(root, slug, marks):
 
 
 def _widen_marks(root, slug, spans):
-    """Widen each mark id whose span is still the recorded one (Ed may have moved it)."""
+    """Widen each recorded mark still at its recorded span and still Claude's own untouched
+    mark (idempotent: a widened mark no longer matches)."""
     def fn(marks):
         for m in marks:
-            if isinstance(m, dict) and m.get("id") in spans:
+            if isinstance(m, dict) and m.get("id") in spans and fixable(m):
                 old = spans[m["id"]]
                 if _span(m) == (old["start"], old["end"]):
                     m.update(widen(m))
@@ -516,6 +531,12 @@ def _ensure_ids(root, slug):
     projects.update_marks(root, slug, lambda marks: marks)
 
 
+def _rerun_used(projdir, key):
+    """Has this run already re-rendered the draft for `key`? (the runner's steps/reruns.json)"""
+    r = ss._read_json(os.path.join(projdir, "steps", "reruns.json"))
+    return isinstance(r, dict) and isinstance(r.get(key), int) and r[key] >= 1
+
+
 def verify_mutes_impl(projdir, req):
     root, slug = req["root"], req["slug"]
     d, draft = _draft(projdir, req)
@@ -524,43 +545,43 @@ def verify_mutes_impl(projdir, req):
     marks = _marks(proj, "M")
     state_path = ss._scratch(projdir, STATE)
     state = ss._read_json(state_path)
-    if not isinstance(state, dict):
-        state = {"widened": {}, "draft": None}
-    widened = state.get("widened") or {}
-    attempt = 2 if widened else 1
-    base = {"ok": True, "draft": d["name"], "attempt": attempt, "widened": sorted(widened)}
+    widened = (state.get("widened") if isinstance(state, dict) else None) or {}
+    used = _rerun_used(projdir, "verify_mutes")
+    base = {"ok": True, "draft": d["name"], "attempt": 2 if used else 1,
+            "widened": sorted(widened)}
     if not marks:
         return dict(base, checked=0, passed=0, failed=[], unsure=[], results=[], needs=[],
                     summary="no mutes to check")
-    if widened and state.get("draft") == d["name"]:
-        # widened, but the draft was not made again yet: the rerun is still to come
-        return dict(base, attempt=1, rerun=True, checked=0, passed=0, failed=[], unsure=[],
-                    results=[], needs=[], summary="mutes widened, draft to be made again")
+    if widened and not used:
+        # widened before a stop, the rerun not done yet: make sure the widen is in, ask again
+        _widen_marks(root, slug, widened)
+        return dict(base, rerun=True, checked=0, passed=0, failed=[], unsure=[], results=[],
+                    needs=[], summary="mutes widened, draft to be made again")
+    dbs, silent = loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
     ticked = sw.W.ticked_words(sw._profile(req))
-    words = heard_words(projdir, draft, mute_windows(marks)) if ticked else []
-    dbs = loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
+    words = heard_words(projdir, draft, mute_windows(marks)) if ticked and not silent else []
     results = mute_results(marks, heard(words, ticked), dbs)
-    to_widen, flag = plan_mutes(results, widened, can_rerun=not widened)
+    by_id = {m["id"]: m for m in marks}
+    failed = [r["id"] for r in results if not r["ok"]]
+    # only Claude's own untouched mutes are widened, once (ruling R30); the rest flag at once
+    to_widen = ([i for i in failed if fixable(by_id[i])] if not (widened or used) else [])
+    flag = [i for i in failed if i not in to_widen]
+    _flag_mutes(root, slug, [by_id[i] for i in flag])
+    needs = ["Swear still heard at %s" % sd.mmss(by_id[i]["start"]) for i in flag]
+    if silent:
+        needs.append(NO_SOUND)
+    ss.add_needs(root, slug, needs)
+    out = dict(base, checked=len(results), passed=len(results) - len(failed), failed=failed,
+               unsure=flag, results=results, needs=needs)
     if to_widen:
-        spans = {m["id"]: {"start": m["start"], "end": m["end"]} for m in marks
-                 if m["id"] in to_widen}
+        spans = {i: {"start": by_id[i]["start"], "end": by_id[i]["end"]} for i in to_widen}
         ss._write_json(state_path, {"widened": spans, "draft": d["name"]})
         _widen_marks(root, slug, spans)
         # verify_picture asks for the one rerun that covers both (ruling R29)
-        failed = [r["id"] for r in results if not r["ok"]]
-        return dict(base, widened=sorted(spans), rerun=True, checked=len(results),
-                    passed=len(results) - len(failed), failed=failed, unsure=[],
-                    results=results, needs=[],
+        return dict(out, widened=sorted(spans), rerun=True,
                     summary="%d mutes still heard, widened by %g s: %s"
                             % (len(to_widen), WIDEN, ", ".join(to_widen)))
-    by_id = {m["id"]: m for m in marks}
-    _flag_mutes(root, slug, [by_id[i] for i in flag])
-    needs = ["Swear still heard at %s" % sd.mmss(by_id[i]["start"]) for i in flag]
-    ss.add_needs(root, slug, needs)
-    failed = [r["id"] for r in results if not r["ok"]]
-    return dict(base, checked=len(results), passed=len(results) - len(failed), failed=failed,
-                unsure=flag, results=results, needs=needs,
-                summary="%d mutes checked, %d failed" % (len(results), len(failed)))
+    return dict(out, summary="%d mutes checked, %d failed" % (len(results), len(failed)))
 
 
 def _fix_blurs(projdir, req, proj, draft, marks, misses):
@@ -576,8 +597,7 @@ def _fix_blurs(projdir, req, proj, draft, marks, misses):
     for x in misses:
         m = by_id[x["id"]]
         lo, hi = max(0.0, x["t"] - PAD), x["t1"] + PAD
-        kid = max([q.get("id") or 0 for q in m.get("pts") or [] if isinstance(q, dict)] + [-1]) + 1
-        new = box_keyframes(hits, W0, H0, lo, hi, kid)
+        new = box_keyframes(hits, W0, H0, lo, hi, 0)
         folder = os.path.join(projdir, "scratch", BLURFIX, m["id"])
         times = sample_times(lo, hi)
         frames = ([dict(f, kind="original") for f in grab_frames(movie, times, folder, "orig",
@@ -585,9 +605,10 @@ def _fix_blurs(projdir, req, proj, draft, marks, misses):
                   + [dict(f, kind="draft") for f in grab_frames(draft, times, folder, "draft",
                                                                 sd.DRAFT_W)])
         ans = ask_blurfix(projdir, "boxes", m, frames, m["start"], m["end"]) if frames else None
-        new += claude_keyframes((ans or {}).get("boxes") or [], kid + 1)
+        new += claude_keyframes((ans or {}).get("boxes") or [], 1)
         patches[m["id"]] = {"span": [m["start"], m["end"]],
-                            "patch": fix_patch(m, x, new, dur),
+                            "patch": fix_patch(m, x, dur),
+                            "add": fix_mark(m, lo, hi, new, dur),
                             "claude": None if ans is None else len(ans["boxes"])}
     return patches
 
@@ -603,20 +624,42 @@ def _confirm(projdir, draft, m, miss):
 
 
 def _apply_fixes(root, slug, patches):
+    """Apply recorded fixes (idempotent: a patched mark no longer has its recorded span, an
+    added mark is not added twice). Only Claude's own untouched marks are changed."""
     def fn(marks):
-        for m in marks:
+        ids = {m.get("id") for m in marks if isinstance(m, dict)}
+        for m in list(marks):
             p = patches.get(m.get("id")) if isinstance(m, dict) else None
-            if p and fixable(m) and list(_span(m) or ()) == p["span"]:
+            if not (p and fixable(m)):
+                continue
+            if list(_span(m) or ()) == p["span"]:
                 m.update(p["patch"])
+            add = p.get("add")
+            if add and add["id"] not in ids:
+                marks.append(dict(add))
+                ids.add(add["id"])
         return marks
     projects.update_marks(root, slug, fn)
 
 
+def _clear_frames(projdir, req):
+    """Delete scratch/blurfix (frames never outlive the step); a failed delete is logged."""
+    folder = os.path.join(projdir, "scratch", BLURFIX)
+    if not os.path.exists(folder):
+        return
+    try:
+        shutil.rmtree(folder)
+    except OSError as e:
+        projects.job_update(req["root"], req["slug"],
+                            log="verify_picture: could not delete scratch/%s: %s" % (BLURFIX, e))
+
+
 def verify_picture_impl(projdir, req):
+    _clear_frames(projdir, req)  # left over from a stopped run
     try:
         return _verify_picture(projdir, req)
-    finally:  # frames never outlive the step
-        shutil.rmtree(os.path.join(projdir, "scratch", BLURFIX), ignore_errors=True)
+    finally:
+        _clear_frames(projdir, req)
 
 
 def _verify_picture(projdir, req):
@@ -632,21 +675,24 @@ def _verify_picture(projdir, req):
     keys, why = [], []
     mstep = next(s for s in _steps(req.get("kind")) if s.id == "verify_mutes")
     mutes = ss._read_json(cl.out_path(projdir, mstep)) or {}
-    if mutes.get("rerun") is True:  # one rerun covers both steps (ruling R29)
+    if mutes.get("rerun") is True and not _rerun_used(projdir, "verify_mutes"):
+        # one rerun covers both steps (ruling R29)
         keys.append("verify_mutes")
         why.append(str(mutes.get("summary") or "mutes widened"))
     fps, dur = draft_info(draft)
     step = max(1, int(round(fps * SAMPLE_EVERY)))
     misses = []
-    if marks and fixed and state.get("draft") == d["name"]:
-        # patched, but the draft was not made again yet (stopped before the rerun)
+    used = _rerun_used(projdir, "verify_picture")
+    if marks and fixed and not used:
+        # patched before a stop, the rerun not done yet: make sure the fix is in, ask again
+        _apply_fixes(root, slug, fixed)
         keys.append("verify_picture")
         why.append("blurs patched: %s" % ", ".join(sorted(fixed)))
     elif marks:
         ranges = sd._merged([list(_span(m)) for m in marks])
         misses = blur_misses(marks, picture_hits(projdir, draft, ranges, step))
         by_id = {m["id"]: m for m in marks}
-        to_fix = [x for x in misses if not fixed and fixable(by_id[x["id"]])]
+        to_fix = [x for x in misses if not (fixed or used) and fixable(by_id[x["id"]])]
         if to_fix:
             patches = _fix_blurs(projdir, req, proj, draft, marks, to_fix)
             ss._write_json(state_path, {"fixed": patches, "draft": d["name"]})
@@ -663,8 +709,7 @@ def _verify_picture(projdir, req):
         if t is not None:
             flagged.append({"id": x["id"], "t": t})
     _set_unsure(root, slug, [f["id"] for f in flagged])
-    left = _rescan(projdir, proj, draft, step, dur)
-    _add_left_marks(root, slug, left)
+    left = _add_left_marks(root, slug, _rescan(projdir, proj, draft, step, dur))
     needs = (["Blur may miss at %s" % sd.mmss(f["t"]) for f in flagged]
              + [LEFT_NEED % sd.mmss(r["start"]) for r in left])
     ss.add_needs(root, slug, needs)
@@ -687,20 +732,36 @@ def _rescan(projdir, proj, draft, step, dur):
     return hit_ranges(times, dur)
 
 
-def _add_left_marks(root, slug, left):
-    """One N mark per range left in (one locked write; a range already marked is not added again)."""
-    if not left:
-        return
+def _overlaps(r, x):
+    return r["start"] <= x["end"] and r["end"] >= x["start"]
+
+
+def _add_left_marks(root, slug, found):
+    """N marks for rescan ranges, in one locked write. A range overlapping an N mark that
+    is there, or a range the job marked before (project left_ranges, kept even after Ed
+    deletes the mark), gets no new mark. Returns the ranges that have an N mark now
+    (the needs), so a range Ed deleted is not raised again."""
+    if not found:
+        return []
+    seen = projects.load(root, slug).get("left_ranges") or []
+    added = []
 
     def fn(cur):
-        have = {(x.get("start"), x.get("end")) for x in cur
-                if isinstance(x, dict) and x.get("mode") == "N" and x.get("by") == "claude"}
-        for r in left:
-            if (r["start"], r["end"]) not in have:
-                cur.append(dict(left_mark(r), id=projects._new_id()))
-                have.add((r["start"], r["end"]))
+        ns = [{"start": x["start"], "end": x["end"]} for x in cur
+              if isinstance(x, dict) and x.get("mode") == "N" and _span(x)]
+        for r in found:
+            if any(_overlaps(r, x) for x in ns + seen):
+                continue
+            cur.append(dict(left_mark(r), id=projects._new_id()))
+            ns.append(r)
+            added.append(r)
         return cur
     projects.update_marks(root, slug, fn)
+    if added:
+        projects.add_left_ranges(root, slug, added)
+    now = [{"start": x["start"], "end": x["end"]} for x in projects.load(root, slug)["marks"]
+           if isinstance(x, dict) and x.get("mode") == "N" and _span(x)]
+    return [r for r in found if any(_overlaps(r, x) for x in now)]
 
 
 def _made(path):
@@ -778,8 +839,8 @@ def validate_verify_mutes(data, projdir):
     if data.get("passed") != len(res) - len(failed):
         e.append("passed must be checked minus failed")
     if data.get("rerun") is True:
-        if data["unsure"] or not data["widened"]:
-            e.append("a pending rerun has widened mutes and none flagged yet")
+        if not data["widened"] or not set(data["unsure"]) <= set(failed):
+            e.append("a pending rerun needs widened mutes (and flags only failed ones)")
     elif data["unsure"] != failed:
         e.append("every failed mute must be flagged unsure")
     if data.get("attempt") not in (1, 2):
@@ -824,6 +885,12 @@ def validate_report(data, projdir):
         return e + ["cannot read project: %s" % x]
     if not any(isinstance(x, dict) and x.get("name") == data["draft"] for x in drafts):
         e.append("draft %s is not in the project's drafts" % data["draft"])
+    req = ss._read_json(os.path.join(projdir, "request.json"))
+    kind = req.get("kind") if isinstance(req, dict) else None
+    mstep = next(s for s in _steps(kind) if s.id == "verify_mutes")
+    mutes = ss._read_json(cl.out_path(projdir, mstep))
+    if isinstance(mutes, dict) and mutes.get("rerun") is True:
+        e.append("verify_mutes still waits for its draft rerun")
     return e
 
 
