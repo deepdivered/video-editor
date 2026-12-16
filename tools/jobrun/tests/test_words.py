@@ -11,11 +11,12 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "marker"))
 
 from jobrun import checklist as cl  # noqa: E402
 from jobrun import runner  # noqa: E402
+from jobrun import steps_words as SW  # noqa: E402
 from jobrun import words as W  # noqa: E402
 import projects  # noqa: E402
 from test_steps_scene import Base, MOVIE, STEP, filters  # noqa: E402
 
-REAL_ARGV = W.word_times_argv
+REAL_ARGV = SW.word_times_argv
 TICKED = ["fuck", "shit", "motherfucker", "ass", "bitch"]
 
 
@@ -38,20 +39,23 @@ def ww(word, t0, t1, p=0.9):
 
 class FormsTest(unittest.TestCase):
     def test_forms_match(self):
-        for text, want in [("fuck", "fuck"), ("Fucking hell", "fuck"),
+        for text, want in [("fuck", "fuck"), ("Fucking well", "fuck"),
                            ("you motherfucker!", "motherfucker"), ("an asshole", "ass"),
                            ("those bitches", "bitch"), ("FUCKIN' A", "fuck"),
                            ("bullshit", "shit"), ("shitty", "shit"), ("dumbass", "ass"),
-                           ("half-assed", "ass")]:
-            self.assertEqual([w for w, _ in found(text)], [want], text)
-        self.assertEqual(found("Fucking hell")[0][1], "Fucking")
+                           ("half-assed", "ass"), ("what a fuckup", "fuck"),
+                           ("hellish", "hell"), ("hellfire", "hell")]:
+            self.assertEqual([w for w, _ in found(text, TICKED + ["hell"])], [want], text)
+        self.assertEqual(found("Fucking well")[0][1], "Fucking")
         self.assertEqual(found("you motherfucker!")[0][1], "motherfucker")
         # without motherfucker ticked, the mother- prefix still makes it a form of fuck
         self.assertEqual(found("motherfucker", ["fuck"]), [("fuck", "motherfucker")])
 
     def test_forms_no_false_hits(self):
-        text = "class assassin pass bass Dickens hello shell Scunthorpe embassy cocky Christy"
-        self.assertEqual(found(text, TICKED + ["dick", "hell", "cock", "christ", "cunt"]), [])
+        text = ("class assassin pass bass Dickens hello shell Scunthorpe embassy cocky Christy "
+                "titter godhead godless christies dicker cocked cocker goddess godly")
+        self.assertEqual(found(text, TICKED + ["dick", "hell", "cock", "christ", "cunt", "tit",
+                                               "god"]), [])
 
     def test_phrase_matches_across_punctuation(self):
         self.assertEqual(found("Oh, my God!", ["oh my god"]), [("oh my god", "Oh, my God")])
@@ -143,6 +147,50 @@ class MutesTest(unittest.TestCase):
         h = W.whisper_hits([ww("Oh", 3.0, 3.2), ww("my", 3.3, 3.4), ww("God!", 9.5, 9.9)], rx)
         self.assertEqual(h, [])
 
+    def test_hit_does_not_steal_next_lines_word(self):
+        # Whisper missed the third fuck of line 0 (~11.7 s); it must not take line 1's word
+        subs = srt((10, 12, "Fuck, fuck! What the fuck"), (12.5, 13.5, "fuck this"))
+        hits, rows = self.rows(subs, [ww("Fuck,", 10.1, 10.4), ww("fuck!", 10.6, 10.9),
+                                      ww("fuck", 12.6, 12.9)])
+        by = {r["hit"]: r for r in rows}
+        self.assertEqual([by[i]["source"] for i in range(4)],
+                         ["whisper", "whisper", "subtitle-estimate", "whisper"])
+        self.assertEqual((by[0]["wt"], by[1]["wt"], by[3]["wt"]), (10.1, 10.6, 12.6))
+        self.assertTrue(by[2]["unchecked"])
+        self.assertGreater(by[2]["wt"], 11.0)
+        self.assertEqual([r for r in rows if r["hit"] is None], [])
+
+    def test_overlapping_windows_pair_each_line_with_its_own_word(self):
+        # windows of the two lines overlap; line 0's word was not heard
+        subs = srt((10, 11, "Shit."), (11.3, 12.3, "Oh shit."))
+        hits, rows = self.rows(subs, [ww("shit.", 11.9, 12.2)])
+        self.assertEqual(W.hit_windows(hits), [[8.5, 13.8]])
+        by = {r["hit"]: r for r in rows}
+        self.assertEqual((by[0]["source"], by[1]["source"]), ("subtitle-estimate", "whisper"))
+        self.assertEqual(by[1]["wt"], 11.9)
+
+    def test_second_pass_uses_pad_when_line_span_has_nothing(self):
+        # subtitle shown slightly early: the word is heard 1 s after the line ends
+        hits, rows = self.rows(srt((10, 11, "Shit.")), [ww("shit", 12.0, 12.3)])
+        self.assertEqual((rows[0]["source"], rows[0]["wt"]), ("whisper", 12.0))
+
+    def test_same_line_pairing_keeps_text_order(self):
+        # nearest-first alone would give hit 0 the later word; text order must hold
+        hits, rows = self.rows(srt((10, 14, "Fuck you, fuck")),
+                               [ww("fuck", 13.0, 13.3), ww("fuck", 11.0, 11.3)])
+        by = {r["hit"]: r for r in rows}
+        self.assertEqual((by[0]["wt"], by[1]["wt"]), (11.0, 13.0))
+        self.assertEqual(len(rows), 2)
+
+    def test_merge_matches_drops_film_duplicates(self):
+        near = [{"word": "shit", "form": "shit", "t0": 10.0, "t1": 10.3, "p": 0.9}]
+        film = [{"word": "shit", "form": "shit", "t0": 10.05, "t1": 10.35, "p": 0.8},
+                {"word": "fuck", "form": "fuck", "t0": 10.1, "t1": 10.3, "p": 0.8},
+                {"word": "shit", "form": "shit", "t0": 300.0, "t1": 300.3, "p": 0.8}]
+        pool = W.merge_matches(near, film)
+        self.assertEqual([(m["word"], m["t0"]) for m in pool],
+                         [("shit", 10.0), ("fuck", 10.1), ("shit", 300.0)])
+
     def test_words_list_shape(self):
         _, rows = self.rows(srt((5, 7, "shit")), [ww("shit", 5.5, 5.8)])
         self.assertEqual(W.words_list(rows, {"shit": "profanity"}),
@@ -173,7 +221,7 @@ class WordsStepTest(Base):
                                          "FAKE_CALLS": self.fake_calls})
         p.start()
         self.addCleanup(p.stop)
-        p = mock.patch.object(W, "word_times_argv",
+        p = mock.patch.object(SW, "word_times_argv",
                               lambda movie, wins, out: [sys.executable, self.script, movie,
                                                         wins, out])
         p.start()
@@ -193,7 +241,7 @@ class WordsStepTest(Base):
             with open(path, "w") as f:
                 f.write(text)
         self.record("subs", {"ok": True, "srt": path, "hi": True, "shift": shift, "drift": drift,
-                             "notes": "", "needs": [] if path else [W.ss.NO_SUBS_NEED]})
+                             "notes": "", "needs": [] if path else [SW.ss.NO_SUBS_NEED]})
 
     def wt_calls(self):
         if not os.path.exists(self.fake_calls):
@@ -211,7 +259,8 @@ class WordsStepTest(Base):
                          [("fuck", "whisper", 0), ("fuck", "whisper", 1),
                           ("bitch", "subtitle-estimate", 2)])
         calls = self.wt_calls()
-        self.assertEqual(calls, [["/videos/in/" + MOVIE, [[9.5, 14.5], [29.5, 35.5]]]])
+        self.assertEqual(calls, [["/videos/in/" + MOVIE, [[9.5, 14.5], [29.5, 35.5]]],
+                                 ["/videos/in/" + MOVIE, [[0.0, None]]]])
         proj = projects.load(self.root, self.slug)
         self.assertEqual(proj["words"], data["words"])
         self.assertEqual(proj["rev"], 4)
@@ -220,7 +269,7 @@ class WordsStepTest(Base):
         # resumed: the step is done and whisper is not run again
         self.assertIsNone(cl.next_step(self.projdir, [STEP["subs"], STEP["words"]]))
         self.run_step("words")
-        self.assertEqual(len(self.wt_calls()), 1)
+        self.assertEqual(len(self.wt_calls()), 2)
 
     def test_words_step_without_subtitles_runs_whole_film(self):
         self.subs(None)
@@ -256,7 +305,7 @@ class WordsStepTest(Base):
     def test_validator_needs_one_row_per_hit(self):
         self.subs(srt((10, 12, "Fuck, fuck!")))
         self.whisper([ww("Fuck,", 10.2, 10.5), ww("fuck!", 10.9, 11.2)])
-        data = W.words_impl(self.projdir, self.req)
+        data = SW.words_impl(self.projdir, self.req)
         self.assertEqual(STEP["words"].validate(data, self.projdir), [])
         bad = dict(data, mutes=data["mutes"][:1], words=data["words"][:1])
         self.assertTrue(STEP["words"].validate(bad, self.projdir))
@@ -270,6 +319,27 @@ class WordsStepTest(Base):
         badw = dict(data, words=[{"word": "fuck", "t": 1}] + data["words"][1:])
         self.assertTrue(STEP["words"].validate(badw, self.projdir))
 
+    def test_whole_film_always_heard_extra_words_muted_once(self):
+        # the subtitle leaves out the swear at 500 s; the line's word is heard twice
+        self.subs(srt((10, 12, "Fuck!"), (499, 501, "Well, well.")))
+        self.whisper([ww("Fuck!", 10.2, 10.5), ww("Well,", 499.1, 499.4),
+                      ww("shit.", 500.0, 500.3)])
+        data = self.run_step("words")
+        self.assertEqual(self.wt_calls()[1], ["/videos/in/" + MOVIE, [[0.0, None]]])
+        self.assertEqual([(m["word"], m["source"], m["hit"], m["wt"]) for m in data["mutes"]],
+                         [("fuck", "whisper", 0, 10.2), ("shit", "whisper", None, 500.0)])
+        self.assertEqual(data["hits"], 1)
+
+    def test_validator_row_word_must_match_its_hit(self):
+        self.subs(srt((10, 12, "Fuck, shit!")))
+        self.whisper([ww("Fuck,", 10.2, 10.5), ww("shit!", 10.9, 11.2)])
+        data = SW.words_impl(self.projdir, self.req)
+        self.assertEqual(STEP["words"].validate(data, self.projdir), [])
+        swapped = dict(data, mutes=[dict(data["mutes"][0], hit=1), dict(data["mutes"][1], hit=0)])
+        self.assertTrue(STEP["words"].validate(swapped, self.projdir))
+        badform = dict(data, mutes=[dict(data["mutes"][0], form="shit"), data["mutes"][1]])
+        self.assertTrue(STEP["words"].validate(badform, self.projdir))
+
     def test_word_times_argv(self):
         out = os.path.join(self.projdir, "scratch", "word-times.json")
         wins = os.path.join(self.projdir, "scratch", "word-windows.json")
@@ -282,6 +352,16 @@ class WordsStepTest(Base):
     def test_load_impls_registers_words(self):
         self.assertIn("words", runner.IMPLS)
         self.assertIn("words", cl.VALIDATORS)
+
+
+class WordTimesPiecesTest(unittest.TestCase):
+    def test_pieces_are_at_most_10_minutes(self):
+        sys.path.insert(0, os.path.join(HERE, "..", ".."))
+        import word_times
+        self.assertEqual(word_times.pieces([[0, None]], 1500.0),
+                         [(0.0, 600.0), (600.0, 1200.0), (1200.0, 1500.0)])
+        self.assertEqual(word_times.pieces([[8.5, 13.5], [2990, None]], 3000.0),
+                         [(8.5, 13.5), (2990.0, 3000.0)])
 
 
 if __name__ == "__main__":
