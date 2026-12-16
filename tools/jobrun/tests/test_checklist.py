@@ -93,6 +93,27 @@ class ChecklistTest(unittest.TestCase):
         with self.assertRaises(cl.Invalid):
             cl.record(self.dir, cl.CLEAN_STEPS[0], [1, 2])
 
+    def test_record_file_mode_follows_umask(self):
+        old = os.umask(0o002)
+        try:
+            cl.record(self.dir, cl.CLEAN_STEPS[0], {"ok": True})
+        finally:
+            os.umask(old)
+        mode = os.stat(cl.out_path(self.dir, cl.CLEAN_STEPS[0])).st_mode & 0o777
+        self.assertEqual(mode, 0o664)
+
+    def test_raising_validator_means_not_done(self):
+        self._write(cl.CLEAN_STEPS[0], {"ok": True})
+        cl.register("guides", lambda data, projdir: data["missing"])
+        self.assertEqual(cl.next_step(self.dir, cl.CLEAN_STEPS).id, "guides")
+
+    def test_raising_validator_in_record_is_invalid(self):
+        cl.register("guides", lambda data, projdir: data["missing"])
+        with self.assertRaises(cl.Invalid) as cm:
+            cl.record(self.dir, cl.CLEAN_STEPS[0], {"ok": True})
+        self.assertTrue(cm.exception.errors[0].startswith("validator error: KeyError"))
+        self.assertFalse(os.path.exists(cl.out_path(self.dir, cl.CLEAN_STEPS[0])))
+
     def test_reset_from_keeps_earlier(self):
         for s in cl.CLEAN_STEPS[:5]:
             self._write(s, {"ok": True})

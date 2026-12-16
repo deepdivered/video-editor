@@ -97,13 +97,21 @@ def out_path(projdir, step):
     return os.path.join(projdir, "steps", "%02d-%s.json" % (step.n, step.id))
 
 
+def _check(step, data, projdir):
+    """Run the validator; a validator that raises counts as invalid."""
+    try:
+        return list(step.validate(data, projdir))
+    except Exception as e:  # wrong-shaped data must not crash the runner
+        return ["validator error: %r" % (e,)]
+
+
 def _is_done(projdir, step):
     try:
         with open(out_path(projdir, step), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return False
-    return not step.validate(data, projdir)
+    return not _check(step, data, projdir)
 
 
 def next_step(projdir, steps) -> Optional[Step]:
@@ -116,7 +124,7 @@ def next_step(projdir, steps) -> Optional[Step]:
 
 def record(projdir, step, data):
     """Validate, then write atomically. Raises Invalid without writing."""
-    errors = step.validate(data, projdir)
+    errors = _check(step, data, projdir)
     if errors:
         raise Invalid(errors)
     path = out_path(projdir, step)
@@ -128,6 +136,10 @@ def record(projdir, step, data):
             json.dump(data, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
+        # mkstemp makes 0600; the mark tool (another user) must read it
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
         os.replace(tmp, path)
     except BaseException:
         try:
