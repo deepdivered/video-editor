@@ -246,10 +246,15 @@ def merge_claude_marks(root, slug, new_marks, ids=None):
     return update_marks(root, slug, fn)
 
 
+SUPERSEDED_MAX = 20
+
+
 def job_update(root, slug, state=None, step=None, log=None, needs=None, request=None, gallery=None):
     """Set job fields under the project lock. Never changes rev. Returns the project.
 
     gallery: job.gallery, the review gallery Ed can open ({id, url, kind, made_at, applied}).
+    A new id puts the old gallery's id, when it was not applied, on job.superseded_galleries
+    (the last SUPERSEDED_MAX).
 
     request: the queue file name of the job (the runner sets it when a job starts), so Retry
     takes back exactly that request."""
@@ -261,6 +266,13 @@ def job_update(root, slug, state=None, step=None, log=None, needs=None, request=
         if request is not None:
             job['request'] = request
         if gallery is not None:
+            old = job.get('gallery')
+            if (isinstance(old, dict) and old.get('id') and old.get('id') != gallery.get('id')
+                    and old.get('applied') is not True):
+                # a newer gallery replaces one Ed has not answered: an answer sent there later
+                # is never applied, the runner reports it (one Needs line)
+                sup = [g for g in job.get('superseded_galleries') or [] if g != old['id']]
+                job['superseded_galleries'] = (sup + [old['id']])[-SUPERSEDED_MAX:]
             job['gallery'] = dict(gallery)
         if step is not None:
             job['step'] = step

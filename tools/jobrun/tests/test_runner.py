@@ -925,6 +925,66 @@ class WaitingTest(Base):
                                                     "answer-late-20261216T1301.json")))
 
 
+    # ---- superseded review galleries ----
+
+    RID2 = "test-movie-review-20261216T150000Z"
+    OLD_LINE = ("An answer was sent on an older gallery and was not used: "
+                "open the newest gallery link and send again")
+
+    def supersede(self, render=False, render_button=False):
+        """Gallery RID, then a newer review gallery RID2; Ed answers on the old one."""
+        self.review(render_button=render_button)
+        before = projects.load(self.root, self.slug)["marks"]
+        self.review(rid=self.RID2)
+        self.assertEqual(self.job()["gallery"]["id"], self.RID2)
+        self.assertIn(self.RID, self.job()["superseded_galleries"])
+        self.answer(self.RID, render=render, frames=[{"t": 99.5, "choice": "skip"}])
+        return before
+
+    def test_superseded_answer_gets_needs_line(self):
+        before = self.supersede()
+        runner.watch(self.root)
+        self.assertEqual(self.job()["needs"].count(self.OLD_LINE), 1)
+        self.assertEqual(self.applies(), [])                      # never applied
+        self.assertEqual(projects.load(self.root, self.slug)["marks"], before)
+        self.assertFalse(self.job()["gallery"]["applied"])        # the new gallery still open
+        # an applied gallery is not superseded; the list keeps the last 20
+        for n in range(25):
+            projects.job_update(self.root, self.slug, gallery={
+                "id": "test-movie-review-x%02d" % n, "url": "u", "kind": "review",
+                "made_at": "x", "applied": n % 2 == 1})
+        sup = self.job()["superseded_galleries"]
+        self.assertLessEqual(len(sup), 20)
+        self.assertFalse([g for g in sup if g.endswith(("x01", "x03"))])
+        self.assertIn("test-movie-review-x22", sup)
+
+    def test_superseded_render_not_rendered(self):
+        self.supersede(render=True, render_button=True)
+        runner.watch(self.root)
+        self.assertEqual(self.job()["needs"].count(
+            self.OLD_LINE + " (your Render tap was not used)"), 1)
+        self.assertNotIn(self.OLD_LINE, self.job()["needs"])
+        self.assertEqual((self.applies(), self.renders()), ([], []))
+        # an apply request for the old gallery (queued before the new one came) applies nothing
+        before = projects.load(self.root, self.slug)["marks"]
+        projects.queue_request(self.root, "apply", self.slug,
+                               {"gallery": self.RID, "prev_state": "ready"})
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(self.renders(), [])
+        self.assertEqual(projects.load(self.root, self.slug)["marks"], before)
+        self.assertNotEqual(self.job()["state"], "render queued")
+
+    def test_superseded_line_once(self):
+        self.supersede()
+        runner.watch(self.root)
+        runner.watch(self.root)
+        self.assertEqual(self.job()["needs"].count(self.OLD_LINE), 1)
+        projects.remove_needs(self.root, self.slug, [self.OLD_LINE])
+        runner.watch(self.root)
+        self.assertNotIn(self.OLD_LINE, self.job()["needs"])      # reported once per gallery
+        self.assertTrue(os.path.exists(os.path.join(self.show, self.RID, runner.SUPERSEDED_SEEN)))
+
 class PickTest(Base):
     def setUp(self):
         super().setUp()

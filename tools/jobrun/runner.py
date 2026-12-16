@@ -57,6 +57,9 @@ released. Before picking, every run checks (watch):
                   extra {gallery: id}. answer.json stays after the apply (job.gallery.applied
                   is the guard), so a later send is a late file.
   late answers    answer-late-*.json not yet in the gallery's .late-seen -> one Needs line.
+  superseded      answer.json in a gallery on job.superseded_galleries (a newer review gallery
+                  replaced it unanswered), no .superseded-seen there yet -> one Needs line
+                  (" (your Render tap was not used)" when it asked to render). Never applied.
 
 The try count is not kept across restarts: if the runner is killed during
 a step's second try, that step gets two fresh tries after the restart.
@@ -102,6 +105,7 @@ BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 WAITING = "waiting for you"
 GONE = "Gallery gone: press Retry to ask again"
 LATE_SEEN = ".late-seen"
+SUPERSEDED_SEEN = ".superseded-seen"
 
 IMPLS = {}
 
@@ -677,6 +681,27 @@ def check_late(root, slug, shows):
             f.write("".join(n + "\n" for n in new))
 
 
+def check_superseded(root, slug):
+    """One Needs line per superseded review gallery (job.superseded_galleries) whose folder
+    holds an answer.json not reported before (<gallery>/.superseded-seen). Never applied."""
+    from jobrun import steps_gallery
+    job = projects.load(root, slug).get("job") or {}
+    for gid in job.get("superseded_galleries") or []:
+        gdir = _gallery_dir(gid) if isinstance(gid, str) else None
+        if not gdir or os.path.exists(os.path.join(gdir, SUPERSEDED_SEEN)):
+            continue
+        answer = steps_gallery._read_dict(os.path.join(gdir, "answer.json"))
+        if answer is None or (steps_gallery._read_dict(os.path.join(gdir, "gallery.json"))
+                              or {}).get("slug") != slug:
+            continue
+        line = steps_gallery.SUPERSEDED + (
+            steps_gallery.SUPERSEDED_RENDER if answer.get("render") is True else "")
+        projects.add_needs(root, slug, [line])
+        projects.job_update(root, slug, log="%s (%s)" % (line, gid))
+        with open(os.path.join(gdir, SUPERSEDED_SEEN), "w", encoding="utf-8") as f:
+            f.write("answer.json\n")
+
+
 def watch(root):
     """The checks run before each pick; one that fails is logged and never stops the runner."""
     from jobrun import steps_gallery
@@ -689,7 +714,8 @@ def watch(root):
     except OSError:
         shows = []
     for slug in _project_slugs(root):
-        for fn in (lambda: check_review(root, slug), lambda: check_late(root, slug, shows)):
+        for fn in (lambda: check_review(root, slug), lambda: check_late(root, slug, shows),
+                   lambda: check_superseded(root, slug)):
             try:
                 fn()
             except Exception:

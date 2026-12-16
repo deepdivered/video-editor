@@ -412,6 +412,15 @@ def gallery_publish_impl(projdir, req):
 # ---- Ed's answer to a review gallery (the apply job's first step) ----
 
 LATE = "A later gallery answer was saved but not used"
+SUPERSEDED = ("An answer was sent on an older gallery and was not used: "
+              "open the newest gallery link and send again")
+SUPERSEDED_RENDER = " (your Render tap was not used)"
+
+
+def superseded(proj, gid):
+    """True when a newer review gallery replaced gid before it was applied: never apply it."""
+    sup = (proj.get("job") or {}).get("superseded_galleries")
+    return isinstance(sup, list) and gid in sup
 
 
 def _read_dict(path):
@@ -468,6 +477,13 @@ def gallery_apply_impl(projdir, req):
               and shown.get("kind") == KIND)
     proj = projects.load(root, slug)
     os.makedirs(os.path.dirname(recp), exist_ok=True)
+    if superseded(proj, gid) and not projects.applied(proj, gid):
+        # a newer gallery replaced this one: nothing applied or rendered (the runner's
+        # superseded check gives Ed one Needs line)
+        out = {"ok": True, "gallery": gid, "lines": [], "needs": [], "render": False,
+               "summary": "gallery %s was replaced by a newer one: answer not used" % gid}
+        _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
+        return out
     if projects.applied(proj, gid):   # killed after the marks write: never apply again
         out = {"ok": True, "gallery": gid, "lines": [RESTART_LINE], "needs": [],
                "render": render, "summary": RESTART_LINE}
