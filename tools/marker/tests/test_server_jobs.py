@@ -82,6 +82,32 @@ class Jobs(unittest.TestCase):
         self.assertEqual(os.stat(os.path.join(self.PROJ, d['slug'])).st_mode & 0o7777, 0o2775)
         self.assertTrue(json.loads(req(self.base + '/api/filters')[2])['profile']['words']['mild']['words']['damn'])
 
+    def _job_flags(self, extra):
+        body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
+        body.update(extra)
+        s, _, b = self.post('/api/job', body)
+        self.assertEqual(s, 200, b)
+        return self.rj(os.path.join(self.PROJ, 'queue', self.queue()[-1]))
+
+    def test_job_carries_lucky_flags(self):
+        j = self._job_flags({'lucky': True, 'auto_render': True})
+        self.assertIs(j['lucky'], True); self.assertIs(j['auto_render'], True)
+
+    def test_job_auto_render_ignored_without_lucky(self):
+        j = self._job_flags({'lucky': False, 'auto_render': True})
+        self.assertIs(j['lucky'], False); self.assertIs(j['auto_render'], False)
+
+    def test_job_lucky_flags_default_false(self):
+        j = self._job_flags({})
+        self.assertIs(j['lucky'], False); self.assertIs(j['auto_render'], False)
+
+    def test_job_lucky_must_be_bool(self):
+        for extra in ({'lucky': 'yes'}, {'lucky': True, 'auto_render': 1}):
+            body = {'movie': 'Movie One [1080p].mkv', 'filters': self.defaults}
+            body.update(extra)
+            self.assertEqual(self.post('/api/job', body)[0], 400)
+        self.assertEqual(self.queue(), [])
+
     def test_queue_dir_created_when_missing(self):
         import shutil; shutil.rmtree(os.path.join(self.PROJ, 'queue'))
         self.assertEqual(self.post('/api/job', {'movie': 'b.MP4', 'filters': self.defaults})[0], 200)

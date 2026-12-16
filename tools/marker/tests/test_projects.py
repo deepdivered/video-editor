@@ -36,6 +36,11 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError):
             P.queue_request(self.root, 'nope', p['slug'], {})
 
+    def test_queue_request_lucky_kind(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        path = P.queue_request(self.root, 'lucky', p['slug'], {})
+        self.assertTrue(os.path.basename(path).endswith('-%s-lucky.json' % p['slug']))
+
     def test_failed_render_request_is_retried_like_the_others(self):
         p = P.new_project(self.root, 'A.mp4', {})
         path = P.queue_request(self.root, 'render', p['slug'], {'marks': []})

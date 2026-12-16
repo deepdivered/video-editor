@@ -265,9 +265,11 @@ def _job_post(self,path,q):
             m=D.get('movie')
             if not isinstance(m,str) or m not in movies(): return bad('unknown movie')
             prof=_profile_ok(D.get('filters'))
+            lucky=D.get('lucky',False); auto=D.get('auto_render',False)
+            if type(lucky) is not bool or type(auto) is not bool: return bad('lucky and auto_render must be true or false')
             projects.save_profile(PROJ,prof)
             slug=projects.new_project(PROJ,m,prof)['slug']
-            try: projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof})
+            try: projects.queue_request(PROJ,'clean',slug,{'movie':m,'filters':prof,'lucky':lucky,'auto_render':lucky and auto})
             except Exception:
                 shutil.rmtree(PROJ+'/'+slug,ignore_errors=True)
                 return self.send(500,b'{"error":"could not queue job"}')

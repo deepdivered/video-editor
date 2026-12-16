@@ -134,6 +134,17 @@ NOTES_STEPS = _build([
     ("report", "script", False),
 ])
 
+LUCKY_STEPS = _build([
+    ("lucky_review", "batch", False),
+    ("marks", "script", False),
+    ("blur", "script", True),
+    ("draft", "script", True),
+    ("verify_mutes", "script", True),
+    ("verify_picture", "script", True),
+    ("lucky_recheck", "batch", False),
+    ("report", "script", False),
+])
+
 RENDER_STEPS = _build([
     ("render_check", "script", False),
     ("render", "script", True),

@@ -660,7 +660,7 @@ def queue_render(root, slug, rev, blockers):
 
 def queue_request(root, kind, slug, extra):
     """Write root/queue/<UTC stamp>-<slug>-<kind>.json (mode 0664, appears complete or not at all)."""
-    if kind not in ('clean', 'notes', 'render'):
+    if kind not in ('clean', 'notes', 'lucky', 'render'):
         raise ValueError('bad kind')
     _path(root, slug)
     qd = os.path.join(root, 'queue')

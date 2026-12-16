@@ -67,7 +67,8 @@ from jobrun import checklist as cl  # noqa: E402
 from jobrun import guard  # noqa: E402
 import projects  # noqa: E402
 
-STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS, "render": cl.RENDER_STEPS}
+STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS,
+         "lucky": cl.LUCKY_STEPS, "render": cl.RENDER_STEPS}
 LOCK = ".running"
 BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting

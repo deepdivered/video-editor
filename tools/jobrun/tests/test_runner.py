@@ -421,6 +421,23 @@ sys.exit(runner.main(["--once", "--root", root]))
 """
 
 
+class LuckyStepsTest(unittest.TestCase):
+    def test_lucky_steps_order(self):
+        self.assertEqual([s.id for s in cl.LUCKY_STEPS],
+                         ["lucky_review", "marks", "blur", "draft", "verify_mutes",
+                          "verify_picture", "lucky_recheck", "report"])
+        self.assertIs(runner.STEPS["lucky"], cl.LUCKY_STEPS)
+        by = {s.id: s for s in cl.LUCKY_STEPS}
+        self.assertEqual((by["lucky_review"].kind, by["lucky_recheck"].kind), ("batch", "batch"))
+        notes = {s.id: s for s in cl.NOTES_STEPS}
+        for sid in ("marks", "blur", "draft", "verify_mutes", "verify_picture", "report"):
+            self.assertEqual((by[sid].kind, by[sid].heavy), (notes[sid].kind, notes[sid].heavy))
+
+    def test_verify_knows_lucky(self):
+        from jobrun import verify
+        self.assertIs(verify._steps("lucky"), cl.LUCKY_STEPS)
+
+
 class PickTest(Base):
     def setUp(self):
         super().setUp()
