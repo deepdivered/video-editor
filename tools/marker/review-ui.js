@@ -637,7 +637,8 @@ var RVUI = (function () {
     if (!j) { s.textContent = ''; return; }
     var log = j.log && j.log.length ? j.log[j.log.length - 1] : '';
     if (log && typeof log !== 'string') log = log.msg || log.text || JSON.stringify(log);
-    s.textContent = 'Job: ' + (j.state || '?') + (j.step ? ' · ' + j.step : '') + (log ? ' — ' + log : '');
+    s.textContent = j.state === 'rendered' && PROJ.last_render ? 'Rendered: ' + PROJ.last_render
+      : 'Job: ' + (j.state || '?') + (j.step ? ' · ' + j.step : '') + (log ? ' — ' + log : '');
     s.className = 'rv-js-' + String(j.state || '').replace(/[^a-z]/g, '');
     if (window.RV.canRetry(j)) {
       var b = el('button', 'rv-retry', retrying ? 'Retrying…' : 'Retry');
@@ -646,6 +647,117 @@ var RVUI = (function () {
       s.appendChild(document.createTextNode(' '));
       s.appendChild(b);
     }
+    if (window.RV.canApprove(j)) {
+      var ab = el('button', 'rv-approve', 'Approve & render');
+      ab.onclick = openApproval;
+      s.appendChild(document.createTextNode(' '));
+      s.appendChild(ab);
+    }
+  }
+
+  // Approve & render: full screen. The server's plain-words list (categories, actions, fixed notes and times only),
+  // the blockers (tap = go to that time) and the Not checked lines. Approve posts the rev the list was made from.
+  var A = {box: null, list: null, busy: false, file: null};
+  function approvalPanel() {
+    if (A.box) return A.box;
+    var b = el('div', 'rvj');
+    b.id = 'aprp';
+    b.hidden = true;
+    b.innerHTML = '<div class="rvj-h"><b class="rvj-t">Approve &amp; render</b><button class="rvj-x">Close</button></div>' +
+      '<div class="rvj-body"></div><div class="rvj-err"></div>' +
+      '<div class="rvj-f"><button class="rva-go on">Approve and render</button></div>';
+    b.querySelector('.rvj-x').onclick = closeApproval;
+    b.querySelector('.rva-go').onclick = approve;
+    b.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Escape') closeApproval(); });
+    document.body.appendChild(b);
+    A.box = b;
+    return b;
+  }
+  function aprErr(t) { var e = A.box && A.box.querySelector('.rvj-err'); if (e) e.textContent = t || ''; }
+  function closeApproval() {
+    if (A.box) A.box.hidden = true;
+    document.body.classList.remove('rvj-on');
+  }
+  function openApproval() {
+    if (!isProj()) return;
+    var b = approvalPanel(), sp = $id('setp'), f = PROJ.file;
+    close(); closeJob(); if (sp) sp.hidden = true;
+    A.list = null; A.file = f;
+    b.hidden = false;
+    document.body.classList.add('rvj-on');
+    drawApproval();
+    loadApproval(f);
+  }
+  // Saves are flushed first, so the list is made from the marks on screen.
+  function loadApproval(f) {
+    var flush = function () { return saving ? saving.then(flush) : Promise.resolve(); };
+    return flush().then(function () {
+      return fetch('/api/approval?slug=' + encodeURIComponent(f.slice(5)));
+    }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+      if (A.file !== f) return;
+      A.list = d; drawApproval();
+    }).catch(function () { if (A.file === f) aprErr('Could not load the list'); });
+  }
+  function jumpTo(t) {
+    closeApproval();
+    v.pause(); v.currentTime = t;
+    var m = (marks || []).filter(function (x) { return x.start === t; })[0];
+    if (m && window.pickMark) window.pickMark(m); else draw();
+  }
+  function drawApproval() {
+    var b = A.box, body = b.querySelector('.rvj-body'), go = b.querySelector('.rva-go'), L = A.list;
+    body.textContent = '';
+    aprErr('');
+    var blk = L && Array.isArray(L.blockers) ? L.blockers : [];
+    go.disabled = A.busy || !L || blk.length > 0;
+    go.textContent = A.busy ? 'Queueing…' : 'Approve and render';
+    if (!L) { body.appendChild(el('div', 'rvj-note', 'Loading…')); return; }
+    body.appendChild(el('div', 'rva-head', window.RV.approvalHead(L)));
+    var c = L.counts || {};
+    body.appendChild(el('div', 'rvj-note', (c.cut || 0) + ' cuts, ' + (c.mute || 0) + ' mutes, ' + (c.blur || 0) + ' blurs, ' + (c.pan || 0) + ' pans'));
+    var rows = window.RV.approvalRows(L);
+    var ol = el('ol', 'rva-list');
+    rows.forEach(function (r) {
+      var li = el('li', r.unsure ? 'rva-unsure' : null);
+      li.appendChild(el('span', 'rva-t', r.time));
+      li.appendChild(document.createTextNode(' ' + r.text));
+      ol.appendChild(li);
+    });
+    if (!rows.length) body.appendChild(el('div', 'rvj-note', 'No changes: the file would be the whole movie.'));
+    else body.appendChild(ol);
+    if (blk.length) {
+      var bs = sec(body, 'Fix these first (' + blk.length + ')', 'Approve stays off until they are done. Tap one to go to it.');
+      bs.classList.add('rva-blk');
+      blk.forEach(function (x) {
+        var bb = el('button', 'rva-bi', window.RV.clock(x.t) + ' \u2014 ' + x.why);
+        bb.onclick = function () { jumpTo(x.t); };
+        bs.appendChild(bb);
+      });
+    }
+    var un = Array.isArray(L.unchecked) ? L.unchecked : [];
+    if (un.length) {
+      var us = sec(body, 'Not checked', null);
+      un.forEach(function (t) { us.appendChild(el('div', 'rv-needs-i', t)); });
+    }
+  }
+  function approve() {
+    if (!isProj() || A.busy || !A.list || (A.list.blockers || []).length) return;
+    var f = A.file;
+    A.busy = true; drawApproval();
+    postJSON('/api/render?slug=' + encodeURIComponent(f.slice(5)), {rev: A.list.rev}).then(function (r) {
+      A.busy = false;
+      if (A.file !== f) return;
+      if (!r.ok) {
+        if (r.j && Array.isArray(r.j.blockers)) A.list.blockers = r.j.blockers;
+        drawApproval(); aprErr(errText(r)); say(errText(r));
+        if (r.status === 409 && r.j && typeof r.j.rev === 'number') loadApproval(f);  // marks changed: show the new list
+        return;
+      }
+      closeApproval();
+      if (isProj() && PROJ.file === f) PROJ.job = Object.assign({}, PROJ.job, {state: 'render queued'});
+      say('Render queued: the job line shows its progress');
+      renderReview();
+    });
   }
   // Retry: the server moves this film's newest failed request back to the queue (same run folder: it resumes).
   var retrying = false;
@@ -674,7 +786,7 @@ var RVUI = (function () {
       var mid = pinOpen() || (typeof window.midEdit === 'function' && window.midEdit());
       var act = window.RV.pollAction({rev: PROJ.rev, dirty: !!(saving || saveSnap || mid), busy: busyState(PROJ.job)}, d);
       if (act === 'reload' && typeof window.takeServer === 'function') { window.takeServer(d); return; }
-      PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
+      PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items; PROJ.last_render = d.last_render;
       renderReview();
     }).catch(function () {});
   }
@@ -687,11 +799,9 @@ var RVUI = (function () {
     var L = [];
     if (isProj()) {
       ((PROJ.job && PROJ.job.needs) || []).forEach(function (n) { L.push(String(n)); });
+      // the server sends each guide item as a Needs line (reasons.guide_need): category and time, never the guide's text
       (PROJ.guide_items || []).forEach(function (g) {
-        if (g && g.found_mark_id === null) {
-          var src = Array.isArray(g.sources) ? g.sources.join(', ') : (g.sources || '');
-          L.push('Guide mentions, not found: ' + g.text + (src ? ' (' + src + ')' : ''));
-        }
+        if (g && g.found_mark_id === null && typeof g.need === 'string') L.push(g.need);
       });
     }
     b.hidden = !L.length;
@@ -729,7 +839,7 @@ var RVUI = (function () {
       }
       return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
         if (!isProj() || PROJ.file !== f) return;
-        PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
+        PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items; PROJ.last_render = d.last_render;
       }).catch(function () {});
     }).then(function () { sending = false; renderReview(); });
   }
@@ -792,7 +902,7 @@ var RVUI = (function () {
     setInterval(poll, 10000);
   }
 
-  return {pickFolder:pickFolder, recCut:recCut, TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
+  return {pickFolder:pickFolder, recCut:recCut, TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, openApproval:openApproval, closeApproval:closeApproval, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
     cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, stripHead:stripHead, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;

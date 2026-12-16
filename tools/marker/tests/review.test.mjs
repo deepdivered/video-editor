@@ -579,3 +579,36 @@ test('reapply: an id-less mark the job changed is not kept twice or reported kep
 test('pollAction never reloads onto an older server rev (re-review)', () => {
   assert.equal(RV.pollAction({rev: 5, dirty: false, busy: true}, {rev: 4, job: {state: 'ready'}}), 'status');
 });
+
+test('approvalRows formats times and puts unsure first in each group', () => {
+  const list = {items: [
+    {t0: 5, t1: 9.5, action: 'MUTE ONLY', category: 'Swear word', note: 'detector hit', unsure: false, by: 'claude', story: null},
+    {t0: 62, t1: 70, action: 'CUT', category: 'Nudity', note: 'detector hit', unsure: false, by: 'claude', story: null},
+    {t0: 62.4, t1: 64, action: 'BLUR', category: 'Nudity', note: 'Claude unsure', unsure: true, by: 'claude', story: 'He says goodbye'},
+    {t0: 3725, t1: 3725, action: 'KEEP', category: 'Sex heard', note: 'Claude would leave', unsure: false, by: 'claude', story: null},
+    {t0: 4000, t1: 4010, action: 'CUT', category: null, note: null, unsure: false, by: 'ed', story: null},
+  ]};
+  assert.deepEqual(RV.approvalRows(list), [
+    {time: '0:05–0:09', text: 'Swear word · MUTE ONLY · detector hit', action: 'MUTE ONLY', unsure: false},
+    {time: '1:02–1:04', text: 'Unsure · Nudity · BLUR · Claude unsure · Story: He says goodbye', action: 'BLUR', unsure: true},
+    {time: '1:02–1:10', text: 'Nudity · CUT · detector hit', action: 'CUT', unsure: false},
+    {time: '1:02:05', text: 'Sex heard · KEEP · Claude would leave', action: 'KEEP', unsure: false},
+    {time: '1:06:40–1:06:50', text: 'Your mark · CUT', action: 'CUT', unsure: false},
+  ]);
+  assert.deepEqual(RV.approvalRows(null), []);
+  assert.deepEqual(RV.approvalRows({items: 'x'}), []);
+});
+
+test('approvalHead names the new file and its length, or says length unknown', () => {
+  assert.equal(RV.approvalHead({out_name_hint: 'Heat - Clean.mp4', length: 5025.6}), 'New file: Heat - Clean.mp4, about 1:23:45');
+  assert.equal(RV.approvalHead({out_name_hint: 'Heat - Clean.mp4', length: 59}), 'New file: Heat - Clean.mp4, about 0:00:59');
+  assert.equal(RV.approvalHead({out_name_hint: 'Heat - Clean.mp4', length: null}), 'New file: Heat - Clean.mp4, length unknown');
+});
+
+test('canApprove only when the job is ready or rendered; rendered is not busy', () => {
+  for (const s of ['ready', 'rendered']) assert.equal(RV.canApprove({state: s}), true, s);
+  for (const s of ['running', 'queued', 'render queued', 'needs you', 'notes queued']) assert.equal(RV.canApprove({state: s}), false, s);
+  assert.equal(RV.canApprove(null), false);
+  assert.equal(RV.jobBusy({state: 'rendered'}), false);
+  assert.equal(RV.jobBusy({state: 'render queued'}), true);
+});

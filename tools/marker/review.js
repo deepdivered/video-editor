@@ -81,7 +81,7 @@ var RV = (function () {
   }
 
   // ---- a job writing the marks while a tab is open (I2) ----
-  function jobBusy(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done'); }
+  function jobBusy(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done' && j.state !== 'rendered'); }
   // What a poll result means. local {rev, dirty (a save is pending), busy (the job ran at the
   // last look)}, server {rev, job}: 'reload' the marks when they changed (newer rev) or the job
   // just finished, and nothing is unsaved; else only 'status' (an unsaved change gets the 409).
@@ -93,6 +93,41 @@ var RV = (function () {
   }
   // The mark tool's job line offers Retry only for a job stopped with "needs you" (I5).
   function canRetry(j) { return !!(j && j.state === 'needs you'); }
+  // ---- Approve & render (Plan 3) ----
+  // The Approve & render button shows once a job has finished: a ready draft, or after a render.
+  function canApprove(j) { return !!(j && (j.state === 'ready' || j.state === 'rendered')); }
+  // m:ss, or h:mm:ss from one hour (whole seconds, rounded down).
+  function clock(t) {
+    t = Math.max(0, Math.floor(+t || 0));
+    var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60, p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return h ? h + ':' + p(m) + ':' + p(s) : m + ':' + p(s);
+  }
+  function hms(t) {
+    t = Math.max(0, Math.floor(+t || 0));
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return Math.floor(t / 3600) + ':' + p(Math.floor(t % 3600 / 60)) + ':' + p(t % 60);
+  }
+  // First line of the approval panel: the new file's name and its length (approval_list's out_name_hint, length).
+  function approvalHead(list) {
+    list = list || {};
+    var len = typeof list.length === 'number' && isFinite(list.length) ? 'about ' + hms(list.length) : 'length unknown';
+    return 'New file: ' + (list.out_name_hint || '') + ', ' + len;
+  }
+  // approval_list items -> rows {time, text, action, unsure} in movie order. Items that start in the same second
+  // form a group: its unsure items come first. The text is fixed words only: Unsure, category, action, note, and
+  // a story note the server already cleaned; an item with no category that Ed made reads "Your mark".
+  function approvalRows(list) {
+    var items = list && Array.isArray(list.items) ? list.items : [];
+    var rows = items.filter(function (i) { return i && isFinite(i.t0); }).map(function (i, n) {
+      var t1 = isFinite(i.t1) ? i.t1 : i.t0, a = clock(i.t0), b = clock(t1);
+      var parts = [i.unsure ? 'Unsure' : null, i.category || (i.by === 'ed' ? 'Your mark' : null), i.action, i.note,
+        i.story ? 'Story: ' + i.story : null];
+      return {k: [Math.floor(i.t0), i.unsure ? 0 : 1, n],
+        row: {time: a === b ? a : a + '\u2013' + b, text: parts.filter(Boolean).join(' \u00b7 '), action: i.action, unsure: !!i.unsure}};
+    });
+    rows.sort(function (x, y) { return x.k[0] - y.k[0] || x.k[1] - y.k[1] || x.k[2] - y.k[2]; });
+    return rows.map(function (x) { return x.row; });
+  }
   // The mark in `marks` with m's id (a selection kept across a reload), or null.
   function sameMark(m, marks) {
     if (!m || !m.id) return null;
@@ -387,7 +422,7 @@ var RV = (function () {
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]; });
   }
-  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry};
+  return {pictureArea:pictureArea, panDir:panDir, panEdge:panEdge, panSize:panSize, panCrop:panCrop, sameBlur:sameBlur, editOwnLook:editOwnLook, modeTag:modeTag, esc:esc, COL:COL, S_CHIPS:S_CHIPS, autoNote:autoNote, autoFirstOpen:autoFirstOpen, hitShape:hitShape, LOOK_DEF:LOOK_DEF, effStyle:effStyle, ownLook:ownLook, fxRegion:fxRegion, blurSegment:blurSegment, clockOffset:clockOffset, bigTime:bigTime, nextMark:nextMark, SPANS:SPANS, spanLabel:spanLabel, centerWindow:centerWindow, rulerTicks:rulerTicks, viewWindow:viewWindow, history:history, addPin:addPin, removePin:removePin, pinsAt:pinsAt, pinHit:pinHit, movePin:movePin, blocks:blocks, cutAt:cutAt, isMuted:isMuted, wordsToggle:wordsToggle, statusLabel:statusLabel, openCount:openCount, adoptIds:adoptIds, jobBusy:jobBusy, pollAction:pollAction, sameMark:sameMark, reapply:reapply, canRetry:canRetry, canApprove:canApprove, clock:clock, approvalHead:approvalHead, approvalRows:approvalRows};
 })();
 if (typeof window !== 'undefined') window.RV = RV;
 if (typeof module !== 'undefined') module.exports = RV;

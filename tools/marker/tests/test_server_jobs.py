@@ -296,3 +296,171 @@ class Units(unittest.TestCase):
         self.assertEqual(self.projects.load_profile(self.root)['scenes']['sex_heard']['value'], 'mute')
 
 if __name__ == '__main__': unittest.main()
+
+
+SRC = {'fps': '24/1', 'vstart': 0.0, 'start': 0.0, 'duration': 600.0}
+BAD = ('naked', 'shower', 'thrust', 'topless', 'moan', 'bare', 'kissing', 'woman')
+
+
+class Render(unittest.TestCase):
+    """Approve & render: GET /api/approval and POST /api/render (Plan 3, Task 7)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.root = self.tmp.name
+        self.base, self.srv = start(self.root)
+        import projects, server
+        self.projects, self.server = projects, server
+        self.PROJ = os.path.join(self.root, 'work', 'projects')
+        with open(os.path.join(self.root, 'videos', 'in', 'b.MP4'), 'wb') as f: f.write(b'x')
+        self.probes = []
+        server.probe_movie = lambda path: (self.probes.append(path), dict(SRC))[1]
+        self.slug = projects.new_project(self.PROJ, 'b.MP4', {'words': {'w': {'words': {'shit': True}}}})['slug']
+        self.marks = [
+            {'id': 'a', 'mode': 'C', 'start': 10.0, 'end': 20.0, 'by': 'claude', 'status': 'ok',
+             'reason': 'Nudity: detector hit', 'note': 'she is naked in the shower', 'unsure': True},
+            {'id': 'b', 'mode': 'C', 'start': 30.0, 'end': 40.0, 'by': 'claude', 'status': 'ok',
+             'reason': 'Sex scene: thrusting on a topless woman'},
+            {'id': 'c', 'mode': 'M', 'start': 50.0, 'end': 51.0, 'by': 'ed', 'status': 'done',
+             'note': 'mute the moaning'},
+            {'id': 'd', 'mode': 'C', 'start': 70.0, 'end': 75.0, 'by': 'claude', 'status': 'ok',
+             'reason': 'kissing bare woman', 'note': 'He tells her the plan'},
+        ]
+        projects.save_marks(self.PROJ, self.slug, self.marks, 0)
+        projects.set_words(self.PROJ, self.slug, [{'word': 'shit', 't': 50.5}])
+        projects.job_update(self.PROJ, self.slug, state='ready',
+                            needs=['Possible nudity left in at 1:02: a bare woman', 'Swear still heard at 0:50'])
+        projects.set_guide_items(self.PROJ, self.slug, [
+            {'text': 'A topless woman in the shower', 'category': 'nudity', 't0': 62.0, 'found_mark_id': None},
+            {'text': 'kissing in bed', 'found_mark_id': None},
+            {'text': 'naked man', 'category': 'nudity', 'found_mark_id': 'a'}])
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
+    def post(self, path, body, hdr=TS):
+        return req(self.base + path, body, dict({'Content-Type': 'application/json'}, **hdr), 'POST')
+    def rev(self):
+        return self.projects.load(self.PROJ, self.slug)['rev']
+    def renders(self):
+        d = os.path.join(self.PROJ, 'queue')
+        return sorted(n for n in os.listdir(d) if n.endswith('-render.json')) if os.path.isdir(d) else []
+    def render(self, rev=None, hdr=TS):
+        return self.post('/api/render?slug=' + self.slug, {'rev': self.rev() if rev is None else rev}, hdr)
+
+    def test_render_requires_tailscale(self):
+        for hdr in ({'Host': 'testhost'}, {'Tailscale-User-Login': '', 'Host': 'testhost'}):
+            s, _, b = self.render(hdr=hdr)
+            self.assertEqual(s, 403); self.assertEqual(json.loads(b), {'error': 'Use the Tailscale address to start jobs'})
+        for extra in ({'Origin': 'https://evil.example'}, {'Sec-Fetch-Site': 'cross-site'}, {'Host': 'evil'}):
+            self.assertEqual(self.render(hdr=dict(TS, **extra))[0], 403, extra)
+        self.assertEqual(self.post('/api/render?slug=' + self.slug, b'{}', dict(TS, **{'Content-Type': 'text/plain'}))[0], 415)
+        self.assertEqual(self.renders(), [])
+        self.assertEqual(self.projects.load(self.PROJ, self.slug)['job']['state'], 'ready')
+
+    def test_render_refused_with_blockers(self):
+        m = self.marks + [{'id': 'e', 'mode': 'N', 'start': 90.0, 'end': 90.0, 'by': 'ed', 'status': 'open', 'note': 'x'},
+                          {'id': 'f', 'mode': 'B', 'start': 95.0, 'end': 99.0, 'by': 'ed', 'pts': []}]
+        self.projects.save_marks(self.PROJ, self.slug, m, self.rev())
+        s, _, b = self.render()
+        self.assertEqual(s, 409, b)
+        self.assertEqual(json.loads(b)['blockers'], [{'t': 90.0, 'why': 'Open note'}, {'t': 95.0, 'why': 'Blur has no shape'}])
+        self.assertEqual(self.renders(), [])
+        a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
+        self.assertEqual(a['blockers'], json.loads(b)['blockers'])
+
+    def test_render_refused_on_stale_rev(self):
+        old = self.rev()
+        self.projects.save_marks(self.PROJ, self.slug, self.marks[:2], old)
+        s, _, b = self.render(rev=old)
+        self.assertEqual(s, 409, b)
+        self.assertEqual(json.loads(b)['error'], 'marks changed, look again')
+        for bad in ({'rev': 'x'}, {}, {'rev': True}, [1]):
+            self.assertEqual(self.post('/api/render?slug=' + self.slug, bad)[0], 400, bad)
+        self.assertEqual(self.post('/api/render?slug=nope', {'rev': 1})[0], 404)
+        self.assertEqual(self.renders(), [])
+
+    def test_render_refused_while_job_running(self):
+        for st in ('running', 'queued', 'notes queued', 'render queued'):
+            self.projects.job_update(self.PROJ, self.slug, state=st)
+            s, _, b = self.render()
+            self.assertEqual(s, 409, st); self.assertIn('queued or running', json.loads(b)['error'])
+        self.projects.job_update(self.PROJ, self.slug, state='ready')
+        self.projects.queue_request(self.PROJ, 'notes', self.slug, {'snapshot': []})
+        self.assertEqual(self.render()[0], 409)  # a request waiting in the queue counts too
+        self.assertEqual(self.renders(), [])
+
+    def test_render_queues_snapshot(self):
+        rev = self.rev(); P = self.projects.load(self.PROJ, self.slug)
+        s, _, b = self.render(rev=rev)
+        self.assertEqual(s, 200, b); self.assertTrue(json.loads(b)['ok'])
+        q = self.renders(); self.assertEqual(len(q), 1)
+        j = self.rj(os.path.join(self.PROJ, 'queue', q[0]))
+        self.assertEqual((j['kind'], j['slug'], j['approved_rev']), ('render', self.slug, rev))
+        self.assertEqual(j['marks'], P['marks']); self.assertEqual(j['words'], P['words'])
+        self.assertEqual(j['filters'], P['filters']); self.assertEqual(j['title'], P['title'])
+        self.assertEqual(j['movie'], '/videos/in/b.MP4')
+        after = self.projects.load(self.PROJ, self.slug)
+        self.assertEqual(after['rev'], rev)  # queueing never bumps rev
+        self.assertEqual(after['job']['state'], 'render queued')
+        # Ed edits after approving: the request keeps what he approved
+        self.projects.save_marks(self.PROJ, self.slug, [], rev)
+        self.assertEqual(self.rj(os.path.join(self.PROJ, 'queue', q[0]))['marks'], P['marks'])
+        # a second tap while it waits is refused
+        self.assertEqual(self.render()[0], 409)
+        self.assertEqual(len(self.renders()), 1)
+
+    def test_approval_get_has_no_free_text(self):
+        s, _, b = req(self.base + '/api/approval?slug=' + self.slug)  # any address may look
+        self.assertEqual(s, 200, b)
+        low = b.decode().lower()
+        for w in BAD: self.assertNotIn(w, low)
+        a = json.loads(b)
+        self.assertEqual(a['rev'], self.rev())
+        self.assertEqual(a['out_name_hint'], 'b - Clean.mp4')
+        self.assertEqual(a['length'], 600.0 - 25.0)
+        self.assertEqual([(i['t0'], i['action'], i['category'], i['note']) for i in a['items']],
+                         [(10.0, 'CUT', 'Nudity', 'detector hit'), (30.0, 'CUT', 'Sex scene', None),
+                          (50.0, 'MUTE ONLY', None, None), (70.0, 'CUT', None, None)])
+        self.assertEqual(a['items'][3]['story'], 'He tells her the plan')
+        self.assertEqual(a['unchecked'], ['Swear still heard at 0:50'])
+        self.assertEqual(self.probes, [os.path.join(self.root, 'videos', 'in', 'b.MP4')])
+        self.assertEqual(req(self.base + '/api/approval?slug=nope')[0], 404)
+
+    def test_approval_length_unknown_when_probe_fails(self):
+        self.server.probe_movie = lambda path: None
+        a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
+        self.assertIsNone(a['length']); self.assertEqual(len(a['items']), 4)
+
+    def test_probe_movie_cached_by_size_and_mtime(self):
+        import importlib; importlib.reload(self.server)
+        calls = []
+        def vinfo(name):
+            calls.append(name)
+            if name == 'gone.mkv': raise OSError('no')
+            return {'dur': 120.5, 'w': 1920, 'h': 1080, 'fps': 23.976, 'audio': True}
+        self.server._vinfo = vinfo
+        f = os.path.join(self.root, 'videos', 'in', 'b.MP4')
+        want = {'fps': 23.976, 'vstart': None, 'start': None, 'duration': 120.5}
+        self.assertEqual(self.server.probe_movie(f), want)
+        self.assertEqual(self.server.probe_movie(f), want)
+        self.assertEqual(calls, ['b.MP4'])
+        with open(f, 'wb') as fh: fh.write(b'longer')
+        self.server.probe_movie(f); self.assertEqual(calls, ['b.MP4', 'b.MP4'])
+        g = os.path.join(self.root, 'videos', 'in', 'gone.mkv')
+        with open(g, 'wb') as fh: fh.write(b'x')
+        self.assertIsNone(self.server.probe_movie(g)); self.assertIsNone(self.server.probe_movie(g))
+        self.assertEqual(calls.count('gone.mkv'), 2)  # a failure is not cached
+        self.assertIsNone(self.server.probe_movie(os.path.join(self.root, 'nope.mkv')))
+
+    def test_marks_guide_items_are_need_lines(self):
+        d = json.loads(req(self.base + '/api/marks?file=proj_' + self.slug)[2])
+        self.assertEqual(d['guide_items'], [
+            {'found_mark_id': None, 'need': 'Guide lists Nudity near 1:02: not found, check'},
+            {'found_mark_id': None, 'need': 'Guide lists a scene (time unknown)'},
+            {'found_mark_id': 'a', 'need': 'Guide lists Nudity (time unknown): not found, check'}])
+
+    def test_marks_has_last_render(self):
+        self.assertIsNone(json.loads(req(self.base + '/api/marks?file=proj_' + self.slug)[2])['last_render'])
+        self.projects.add_render(self.PROJ, self.slug, {'n': 1, 'file': '/videos/out/b - Clean.mp4', 'made_at': 'x'})
+        self.projects.add_render(self.PROJ, self.slug, {'n': 2, 'file': '/videos/out/b - Clean 2.mp4', 'made_at': 'y'})
+        self.assertEqual(json.loads(req(self.base + '/api/marks?file=proj_' + self.slug)[2])['last_render'], 'b - Clean 2.mp4')
+
+    def rj(self, p):
+        with open(p) as f: return json.load(f)

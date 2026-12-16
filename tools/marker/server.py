@@ -3,6 +3,8 @@ import os,sys,json,math,re,shutil,urllib.parse
 import projects
 sys.path.insert(1,os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from blur_rules import clean_style
+# ruling P3: the approval list and reasons come from the job runner's own files (tools/jobrun), never a copy
+from jobrun import approval, reasons
 MAX_MARKS=16*1024*1024
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 W=os.environ.get('MARK_WORK','/srv/mergerfs/storage/storage/videos/library/editor/work')
@@ -44,6 +46,49 @@ def same_site_error(h):
     if o is not None and o.strip().lower() not in('http://'+host,'https://'+host): return 403,'bad origin'
     if (h.headers.get('Content-Type') or '').split(';')[0].strip().lower()!='application/json': return 415,'json only'
     return None
+EDITOR_API=os.environ.get('EDITOR_API','http://192.168.1.111:8766')
+def _vinfo(name):
+    # the editor container's ffprobe of /videos/in/<name> (this server runs as claude-ops: no docker, no ffprobe)
+    import urllib.request
+    with urllib.request.urlopen(EDITOR_API+'/api/vinfo?file='+urllib.parse.quote(name),timeout=15) as r: return json.loads(r.read())
+_PROBES={}
+def probe_movie(path):
+    # host path of a movie in /videos/in -> {fps, vstart, start, duration} for approval_list (rulings P11/P18), cached
+    # by size+mtime; None when the probe fails (the list then says length unknown). vinfo gives no stream starts: t0 0.
+    try: st=os.stat(path)
+    except OSError: return None
+    key=(path,st.st_size,st.st_mtime)
+    if key in _PROBES: return _PROBES[key]
+    try: d=_vinfo(os.path.basename(path))
+    except Exception: return None
+    num=lambda v: v if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) else None
+    dur=num(d.get('dur')) if isinstance(d,dict) else None
+    if not dur or dur<=0: return None
+    fps=d.get('fps') if isinstance(d.get('fps'),str) else num(d.get('fps'))
+    out={'fps':fps,'vstart':num(d.get('vstart')),'start':num(d.get('start')),'duration':dur}
+    _PROBES[key]=out
+    return out
+def guide_lines(items):
+    # guide_items for the page: found_mark_id and a Needs line (category + time only); the guide's own text never leaves
+    out=[]
+    for g in items or []:
+        if not isinstance(g,dict): continue
+        t=g.get('t0') if isinstance(g.get('t0'),(int,float)) and not isinstance(g.get('t0'),bool) else None
+        need=reasons.guide_need(g['category'],t) if g.get('category') in reasons.CATEGORY else 'Guide lists a scene (time unknown)'
+        out.append({'found_mark_id':g.get('found_mark_id'),'need':need})
+    return out
+def last_render(P):
+    rs=[r for r in P.get('renders') or [] if isinstance(r,dict) and isinstance(r.get('file'),str)]
+    return os.path.basename(rs[-1]['file']) if rs else None
+def approval_view(P):
+    # approval_list of the project with the probed movie as its source (P18)
+    src=dict(P.get('source') or {}) if isinstance(P.get('source'),dict) else {}
+    f=map_vid(src.get('file'))
+    pr=probe_movie(f) if f else None
+    if pr: src.update(pr)
+    a=approval.approval_list(dict(P,source=src))
+    a['rev']=P.get('rev',0) if type(P.get('rev')) is int else 0
+    return a
 MOVIE_EXT=('.mp4','.mkv','.m4v')
 def movies():
     d=VID+'/in'
@@ -121,11 +166,16 @@ class H(BaseHTTPRequestHandler):
         if p=='/api/project':
             try: return self.send(200,json.dumps(projects.load(PROJ,q.get('slug',[''])[0])).encode())
             except (ValueError,OSError): return self.send(404,b'no')
+        if p=='/api/approval':
+            try: P=projects.load(PROJ,q.get('slug',[''])[0])
+            except (ValueError,OSError): return self.send(404,b'no')
+            return self.send(200,json.dumps(approval_view(P)).encode())
         if p=='/api/marks' and q.get('file',[''])[0].startswith('proj_'):
             slug=q['file'][0][5:]
             try: P=projects.load(PROJ,slug)
             except (ValueError,OSError): return self.send(404,b'no')
-            o={k:P.get(k) for k in ('marks','rev','words','guide_items','job','music_tools')}; o['file']='proj/'+slug
+            o={k:P.get(k) for k in ('marks','rev','words','job','music_tools')}; o['file']='proj/'+slug
+            o['guide_items']=guide_lines(P.get('guide_items')); o['last_render']=last_render(P)
             if type(o['rev']) is not int: o['rev']=0
             return self.send(200,json.dumps(o).encode())
         if p=='/api/marks':
@@ -157,7 +207,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError: return 400,None
     def do_POST(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
-        if u.path in('/api/filters','/api/job','/api/notes-job','/api/job-retry'):
+        if u.path in('/api/filters','/api/job','/api/notes-job','/api/job-retry','/api/render'):
             if not trusted(self): return self.send(403,json.dumps({'error':'Use the Tailscale address to start jobs'}).encode())
             e=csrf_error(self)
             if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
@@ -210,6 +260,12 @@ def _job_post(self,path,q):
                 return self.send(500,b'{"error":"could not queue job"}')
             return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
         slug=q.get('slug',[''])[0]; projects.load(PROJ,slug)
+        if path=='/api/render':
+            rev=D.get('rev')
+            if type(rev) is not int: return bad('rev required')
+            try: name=projects.queue_render(PROJ,slug,rev,approval.blockers)
+            except projects.RenderRefused as e: return self.send(e.code,json.dumps(e.body).encode())
+            return self.send(200,json.dumps({'ok':True,'slug':slug,'request':name}).encode())
         if path=='/api/job-retry':
             try: name=projects.retry_request(PROJ,slug)
             except projects.RetryRefused as e: return self.send(e.code,json.dumps({'error':str(e)}).encode())
@@ -220,7 +276,7 @@ def _job_post(self,path,q):
         # rev, ids and marks: when its marks equal these (ids aside) the mark tool takes the ids and rev
         return self.send(200,json.dumps({'ok':True,'slug':slug,'rev':snap['rev'],'ids':snap['ids'],'marks':snap['marks']}).encode())
     except ValueError as e:
-        return bad(str(e)) if path not in('/api/notes-job','/api/job-retry') else self.send(404,b'no')
+        return bad(str(e)) if path not in('/api/notes-job','/api/job-retry','/api/render') else self.send(404,b'no')
     except OSError: return self.send(404,b'no')
 H.job_post=_job_post
 def make_server(host,port):

@@ -527,6 +527,47 @@ def retry_request(root, slug):
         return name
 
 
+class RenderRefused(Exception):
+    """queue_render will not queue; .code is the HTTP status (409), .body the JSON answer."""
+
+    def __init__(self, code, body):
+        super().__init__(body.get('error'))
+        self.code, self.body = code, body
+
+
+BUSY_STATES = ('running', 'queued', 'notes queued', 'render queued')
+
+
+def queue_render(root, slug, rev, blockers):
+    """Approve & render: under the project lock, queue a render request holding the snapshot
+    Ed approved {approved_rev, marks, words, filters, title, movie} and set job state
+    "render queued" (rev unchanged). Refused (RenderRefused 409) when a job for the film is
+    queued or running, when rev is not the stored rev ("marks changed, look again"), or when
+    blockers(project) lists anything ({error, blockers}). Never starts a render itself.
+    Returns the request's file name."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        if job.get('state') in BUSY_STATES or _requests_for(os.path.join(root, 'queue'), slug):
+            raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
+        stored = proj.get('rev', 0)
+        if rev != stored:
+            raise RenderRefused(409, {'error': 'marks changed, look again', 'rev': stored})
+        found = blockers(proj)
+        if found:
+            raise RenderRefused(409, {'error': 'fix these first', 'blockers': found})
+        src = proj.get('source') if isinstance(proj.get('source'), dict) else {}
+        path = queue_request(root, 'render', slug, {
+            'approved_rev': stored, 'marks': copy.deepcopy(proj.get('marks') or []),
+            'words': copy.deepcopy(proj.get('words') or []), 'filters': copy.deepcopy(proj.get('filters')),
+            'title': proj.get('title'), 'movie': src.get('file')})
+        job['state'] = 'render queued'
+        job['updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        proj['job'] = job
+        _write(root, slug, proj)
+        return os.path.basename(path)
+
+
 def queue_request(root, kind, slug, extra):
     """Write root/queue/<UTC stamp>-<slug>-<kind>.json (mode 0664, appears complete or not at all)."""
     if kind not in ('clean', 'notes', 'render'):
