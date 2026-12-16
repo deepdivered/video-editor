@@ -531,6 +531,7 @@ class VerifyPictureTest(Base):
         self.assertEqual((add["mode"], add["start"], add["end"], add["by"]),
                          ("B", 100.5, 102.5, "claude"))
         self.assertTrue(add["id"] and add["reason"] and add["conf"])
+        self.assertIs(add["unsure"], True)
         # box 192x108 at (960, 540), pad 0.5 each side -> 0.2 x 0.2 of the frame, centred
         self.assertEqual(add["pts"], [{"t": 101.2, "id": 0, "x": 0.55, "y": 0.55, "w": 0.2,
                                        "h": 0.2, "a": 0}])

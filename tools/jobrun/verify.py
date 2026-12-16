@@ -236,7 +236,7 @@ def fix_mark(m, lo, hi, new_pts, dur):
         return None
     return {"id": projects._new_id(), "mode": "B", "start": round(lo, 3),
             "end": round(min(dur, hi) if dur > 0 else hi, 3), "by": "claude",
-            "reason": "blur fix: nudity still seen in the draft", "conf": 0.6,
+            "reason": "blur fix: nudity still seen in the draft", "conf": 0.6, "unsure": True,
             "shape": m.get("shape") or "rect", "note": FIX_NOTE % m["id"],
             "pts": sorted(new_pts, key=lambda q: (q["t"], q["id"]))}
 
