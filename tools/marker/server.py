@@ -213,8 +213,8 @@ def _job_post(self,path,q):
         if (projects.load(PROJ,slug).get('job') or {}).get('state')=='running': return self.send(409,b'{"error":"a job is running"}')
         snap=projects.notes_snapshot(PROJ,slug)
         projects.queue_request(PROJ,'notes',slug,{'snapshot':snap['snapshot']}); projects.set_job_state(PROJ,slug,'notes queued')
-        # rev and ids: the mark tool adds the ids to its marks and takes the rev (no 409 on its next save)
-        return self.send(200,json.dumps({'ok':True,'slug':slug,'rev':snap['rev'],'ids':snap['ids']}).encode())
+        # rev, ids and marks: when its marks equal these (ids aside) the mark tool takes the ids and rev
+        return self.send(200,json.dumps({'ok':True,'slug':slug,'rev':snap['rev'],'ids':snap['ids'],'marks':snap['marks']}).encode())
     except ValueError as e:
         return bad(str(e)) if path!='/api/notes-job' else self.send(404,b'no')
     except OSError: return self.send(404,b'no')

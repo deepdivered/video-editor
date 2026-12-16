@@ -139,7 +139,8 @@ class Jobs(unittest.TestCase):
         self.assertEqual(P['rev'], 2)                                # ids given: one bump
         ids = [m['id'] for m in P['marks']]
         self.assertTrue(all(ids)); self.assertEqual(ids[0], 'm1')
-        self.assertEqual(json.loads(b), {'ok': True, 'slug': slug, 'rev': 2, 'ids': ids})
+        self.assertEqual(json.loads(b), {'ok': True, 'slug': slug, 'rev': 2, 'ids': ids,
+                                         'marks': P['marks']})
         self.assertEqual(snap, [{'id': 'm1', 'mode': 'C', 'start': 1.0, 'end': 2.0, 'status': 'open',
                                  'note': 'earlier', 'gain_db': None, 'pts': None},
                                 {'id': ids[1], 'mode': 'N', 'start': 5.0, 'end': 5.0, 'status': 'open',

@@ -160,21 +160,23 @@ NOTE_SNAPSHOT_KEYS = ('id', 'mode', 'start', 'end', 'status', 'note', 'gain_db',
 
 
 def notes_snapshot(root, slug):
-    """Send notes: {snapshot, rev, ids}. snapshot is [{id, mode, start, end, status, note,
-    gain_db, pts}] of the open marks (status "open"); ids is every mark's id in order and rev
-    the stored rev, so the mark tool can take both and keep saving.
+    """Send notes: {snapshot, rev, ids, marks}. snapshot is [{id, mode, start, end, status,
+    note, gain_db, pts}] of the open marks (status "open"); ids is every mark's id in order,
+    marks the stored marks and rev the stored rev: the mark tool takes rev and ids only when
+    its own marks equal these marks (ids aside), so a stale tab never overwrites newer marks.
 
     Under the lock, id-less marks get an id first (update_marks); that writes and bumps rev
     once only when some mark had no id. With every id present nothing is written."""
-    got, ids = [], []
+    got, ids, stored = [], [], []
 
     def fn(marks):
+        stored[:] = copy.deepcopy(marks)
         got[:] = [{k: m.get(k) for k in NOTE_SNAPSHOT_KEYS} for m in marks
                   if isinstance(m, dict) and m.get('status') == 'open']
         ids[:] = [m.get('id') if isinstance(m, dict) else None for m in marks]
         return marks
     rev = update_marks(root, slug, fn)
-    return {'snapshot': got, 'rev': rev, 'ids': ids}
+    return {'snapshot': got, 'rev': rev, 'ids': ids, 'marks': stored}
 
 
 def merge_claude_marks(root, slug, new_marks, ids=None):

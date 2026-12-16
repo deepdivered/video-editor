@@ -693,14 +693,13 @@ var RVUI = (function () {
     }).then(function (r) {
       if (!r.ok) { say(errText(r)); return; }
       say('Notes sent to Claude');
-      // the server may have given id-less marks an id (one rev bump): take the ids and that rev
+      // the server may have given id-less marks an id (one rev bump): take the ids and its rev
+      // only when our marks are its marks (ids aside); else the next save gets 409 and reloads
       if (isProj() && PROJ.file === f && !saving && !saveSnap && typeof r.j.rev === 'number'
-          && window.RV.adoptIds(marks, r.j.ids)) PROJ.rev = r.j.rev;
-      // the server bumped rev: take the new rev only if its marks are exactly ours (else the next save gets 409 and reloads)
+          && window.RV.adoptIds(marks, r.j.marks)) PROJ.rev = r.j.rev;
       return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
         if (!isProj() || PROJ.file !== f) return;
         PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;
-        if (!saving && !saveSnap && JSON.stringify(d.marks || []) === JSON.stringify(marks)) PROJ.rev = d.rev;
       }).catch(function () {});
     }).then(function () { sending = false; renderReview(); });
   }

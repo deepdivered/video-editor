@@ -51,14 +51,32 @@ var RV = (function () {
     return '';
   }
 
-  // Send notes reply: the server gave id-less marks an id. Put each id on our mark when our
-  // marks line up with its list (same count, no id that differs); true when they did.
-  function adoptIds(marks, ids) {
-    if (!Array.isArray(marks) || !Array.isArray(ids) || marks.length !== ids.length) return false;
-    for (var i = 0; i < marks.length; i++) {
-      if (typeof ids[i] !== 'string' || !ids[i] || !marks[i] || (marks[i].id && marks[i].id !== ids[i])) return false;
+  // Send notes reply: the server gave id-less marks an id. Take the ids only when our marks
+  // are the server's marks with ids aside (same order, same content; an id we already have
+  // must be the same). Anything else (a job or another tab changed the marks, Ed added one)
+  // changes nothing and returns false: the next save gets the normal 409 and reloads.
+  function canon(v) {
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    if (v && typeof v === 'object') {
+      return '{' + Object.keys(v).sort().filter(function (k) { return v[k] !== undefined; })
+        .map(function (k) { return JSON.stringify(k) + ':' + canon(v[k]); }).join(',') + '}';
     }
-    marks.forEach(function (m, i) { if (!m.id) m.id = ids[i]; });
+    return JSON.stringify(v);
+  }
+  function noId(m) {
+    var o = {};
+    Object.keys(m || {}).forEach(function (k) { if (k !== 'id') o[k] = m[k]; });
+    return canon(o);
+  }
+  function adoptIds(marks, server) {
+    if (!Array.isArray(marks) || !Array.isArray(server) || marks.length !== server.length) return false;
+    for (var i = 0; i < marks.length; i++) {
+      var m = marks[i], s = server[i];
+      if (!m || !s || typeof s.id !== 'string' || !s.id) return false;
+      if (m.id && m.id !== s.id) return false;
+      if (noId(m) !== noId(s)) return false;
+    }
+    marks.forEach(function (m, i) { if (!m.id) m.id = server[i].id; });
     return true;
   }
 

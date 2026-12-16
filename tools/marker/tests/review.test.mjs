@@ -480,14 +480,26 @@ test('panCrop centres on the centre dot but never crosses the edge or leaves the
   assert.deepEqual(r4(RV.panCrop({x:.6, y:.5, dir:'l', fx:.2, fy:0}, .5, full)), {x:0, y:0, w:.5, h:.5});
 });
 
-test('adoptIds takes the ids Send notes gave', () => {
-  const ms = [{id:'m1', mode:'C'}, {mode:'N'}, {mode:'M'}];
-  assert.equal(RV.adoptIds(ms, ['m1', 'mA', 'mB']), true);
-  assert.deepEqual(ms.map(m => m.id), ['m1', 'mA', 'mB']);
-  const other = [{id:'m1'}, {mode:'N'}];
-  assert.equal(RV.adoptIds(other, ['m1']), false);              // Ed added a mark: no match
-  assert.equal(RV.adoptIds(other, ['mX', 'mA']), false);        // an id that differs
-  assert.equal(RV.adoptIds(other, ['m1', null]), false);
-  assert.equal(RV.adoptIds(other, undefined), false);
-  assert.equal(other[1].id, undefined);                          // nothing changed on a miss
+test('adoptIds takes ids only when our marks are the server marks', () => {
+  const server = [{mode:'C', start:1, end:2, by:'ed', status:'open', note:'x', id:'m1'},
+                  {mode:'N', start:5, end:5, pts:[], status:'open', id:'mA'}];
+  // matching content (key order and a missing id do not matter) -> ids taken
+  const ms = [{id:'m1', mode:'C', start:1, end:2, by:'ed', status:'open', note:'x'},
+              {pts:[], mode:'N', start:5, end:5, status:'open'}];
+  assert.equal(RV.adoptIds(ms, server), true);
+  assert.deepEqual(ms.map(m => m.id), ['m1', 'mA']);
+  // same count, different content (a job or another tab changed a mark) -> nothing taken
+  const stale = [{mode:'C', start:1, end:2, by:'ed', status:'open', note:'x'},
+                 {mode:'N', start:6, end:6, pts:[], status:'open'}];
+  assert.equal(RV.adoptIds(stale, server), false);
+  assert.deepEqual(stale.map(m => m.id), [undefined, undefined]);
+  // Ed added a mark after Send -> nothing taken
+  const added = [{mode:'C', start:1, end:2, by:'ed', status:'open', note:'x'},
+                 {mode:'N', start:5, end:5, pts:[], status:'open'}, {mode:'M', start:9, end:10}];
+  assert.equal(RV.adoptIds(added, server), false);
+  assert.equal(added[0].id, undefined);
+  // an id of ours that differs, or no server marks -> nothing taken
+  assert.equal(RV.adoptIds([{id:'mZ', mode:'C', start:1, end:2, by:'ed', status:'open', note:'x'},
+                            {mode:'N', start:5, end:5, pts:[], status:'open'}], server), false);
+  assert.equal(RV.adoptIds(ms, undefined), false);
 });
