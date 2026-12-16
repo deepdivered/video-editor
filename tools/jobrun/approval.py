@@ -37,14 +37,20 @@ def _span(m):
     return None
 
 
-def merged_cuts(marks):
-    """C spans (start < end) sorted, with touching and overlapping ones merged: [[a, b]]."""
-    spans = sorted([m["start"], m["end"]] for m in marks or []
+DEFAULT_FRAME = 0.04   # s: the gap that merges two cuts when the frame rate is unknown
+
+
+def merged_cuts(marks, fps=None):
+    """C spans sorted and merged: [[a, b]]. Starts are clamped to 0; spans that end at or
+    before 0 or before they start are dropped; cuts touching, overlapping or less than one
+    frame apart (1/fps, else 0.04 s) become one."""
+    gap = 1.0 / fps if _num(fps) and fps > 0 else DEFAULT_FRAME
+    spans = sorted([max(0, m["start"]), m["end"]] for m in marks or []
                    if isinstance(m, dict) and m.get("mode") == "C" and _span(m)
-                   and m["start"] < m["end"])
+                   and m["start"] < m["end"] and m["end"] > 0)
     out = []
     for a, b in spans:
-        if out and a <= out[-1][1]:
+        if out and a - out[-1][1] < gap:
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])
@@ -65,8 +71,10 @@ def out_time(t, cuts):
 
 
 def joins(cuts, dur):
-    """One join per cut end that is not the film's end: [{"src": b, "out": out_time(b)}]."""
-    return [{"src": b, "out": out_time(b, cuts)} for a, b in cuts if b < dur]
+    """One join per cut end that is not the film's end: [{"src": b, "out": out_time(b)}].
+    With no duration (None) every cut end counts."""
+    return [{"src": b, "out": out_time(b, cuts)} for a, b in cuts
+            if not _num(dur) or b < dur]
 
 
 def expected_length(dur, cuts):
@@ -75,13 +83,9 @@ def expected_length(dur, cuts):
 
 
 def _is_open_note(m):
-    """Ruling P5: status "open" and (mode S or N, or a non-empty note written by Ed)."""
-    if m.get("status") != "open":
-        return False
-    if m.get("mode") in ("S", "N"):
-        return True
-    note = m.get("note")
-    return m.get("by") != "claude" and isinstance(note, str) and bool(note.strip())
+    """Ruling P5 (amended): any mark with status "open", as the runner counts them
+    (steps_scene.is_open_note). A Claude mark waiting on Ed is open too."""
+    return m.get("status") == "open"
 
 
 def _pan_set(m):
@@ -157,7 +161,24 @@ def _duration(proj):
     return None
 
 
+def _clock(t):
+    t = int(max(0, t))
+    return "%d:%02d" % (t // 60, t % 60)
+
+
+def _flag_line(m):
+    """The needs wording for a Claude S or N flag mark (verify.py's lines), times only."""
+    a, b = m["start"], m["end"]
+    if m["mode"] == "S":
+        return "Swear still heard at %s" % _clock(a)
+    if b - a > 1.0:
+        return "Possible nudity left in %s\u2013%s" % (_clock(a), _clock(b))
+    return "Possible nudity left in at %s" % _clock(a)
+
+
 def _unchecked(proj):
+    """Still-open check lines, times only: from job.needs and from Claude's own S/N flag
+    marks whose status is not ok or done (so they show even without job.needs)."""
     job = proj.get("job") if isinstance(proj.get("job"), dict) else {}
     out = []
     for line in job.get("needs") or []:
@@ -167,6 +188,12 @@ def _unchecked(proj):
                 if hit.group(1) not in out:
                     out.append(hit.group(1))
                 break
+    for m in proj.get("marks") or []:
+        if (isinstance(m, dict) and m.get("mode") in ("S", "N") and m.get("by") == "claude"
+                and m.get("status") not in ("ok", "done") and _span(m)):
+            line = _flag_line(m)
+            if line not in out:
+                out.append(line)
     return out
 
 
@@ -174,10 +201,12 @@ def approval_list(proj):
     """The plain-words list Ed approves: {title, out_name_hint, length, items, blockers,
     counts, unchecked}. Items are in movie order: {t0, t1, action, category, note, unsure,
     by, story}. A mute, blur or pan wholly inside a cut is left out (it is cut anyway).
-    length is None when the project holds no source duration (source.duration)."""
+    length is None when the project holds no source duration (source.duration).
+    unchecked also lists Claude's own open S/N flag marks."""
     proj = proj or {}
     marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
-    cuts = merged_cuts(marks)
+    src = proj.get("source") if isinstance(proj.get("source"), dict) else {}
+    cuts = merged_cuts(marks, src.get("fps"))
     items, counts = [], {"cut": 0, "mute": 0, "blur": 0, "pan": 0}
     for m in marks:
         action, sp = _action(m), _span(m)

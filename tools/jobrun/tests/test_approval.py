@@ -4,6 +4,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "marker"))
 
 from jobrun import approval as A  # noqa: E402
 from jobrun import reasons as R  # noqa: E402
@@ -50,6 +51,63 @@ class TimeMapTest(unittest.TestCase):
         self.assertEqual(A.expected_length(100, []), 100)
 
 
+class FixRound1Test(unittest.TestCase):
+    def test_any_open_mark_blocks(self):
+        marks = [mk("C", 11, 12, status="open", note="", by="ed"),
+                 mk("C", 13, 14, status="open", note="x", by="claude"),
+                 blur(20, 21, status="open", by="claude")]
+        self.assertEqual([b["t"] for b in A.blockers({"marks": marks})], [11, 13, 20])
+
+    def test_unchecked_from_claude_flag_marks_without_needs(self):
+        marks = [mk("S", 61, 62, by="claude", status=None, unsure=True),
+                 mk("N", 123, 123.5, by="claude", status=None),
+                 mk("N", 31, 35, by="claude"),
+                 mk("S", 70, 71, by="claude", status="ok"),
+                 mk("N", 80, 81, by="claude", status="done"),
+                 mk("S", 90, 91, by="ed", status="ok")]
+        for m in marks[:3]:
+            m.pop("status", None)
+        out = A.approval_list({"title": "T", "marks": marks,
+                               "job": {"needs": ["Swear still heard at 1:01"]}})
+        self.assertEqual(out["unchecked"], ["Swear still heard at 1:01",
+                                            "Possible nudity left in at 2:03",
+                                            "Possible nudity left in 0:31\u20130:35"])
+
+    def test_merged_cuts_clamp_and_frame_gap(self):
+        self.assertEqual(A.merged_cuts([mk("C", -3, 5)]), [[0, 5]])
+        self.assertEqual(A.merged_cuts([mk("C", -3, -1)]), [])
+        self.assertEqual(A.merged_cuts([mk("C", 10, 20), mk("C", 20.03, 30)]), [[10, 30]])
+        self.assertEqual(A.merged_cuts([mk("C", 10, 20), mk("C", 20.05, 30)]),
+                         [[10, 20], [20.05, 30]])
+        self.assertEqual(A.merged_cuts([mk("C", 10, 20), mk("C", 20.05, 30)], fps=10),
+                         [[10, 30]])
+        self.assertEqual(A.merged_cuts([mk("C", 10, 20), mk("C", 20.03, 30)], fps=100),
+                         [[10, 20], [20.03, 30]])
+
+    def test_joins_without_duration(self):
+        self.assertEqual(A.joins([[0, 5], [10, 12]], None),
+                         [{"src": 5, "out": 0}, {"src": 12, "out": 5}])
+
+
+class DriftTest(unittest.TestCase):
+    """approval.py cannot import the runner modules (server imports it by path), so its
+    copies of the runner's strings are pinned here."""
+
+    def test_runner_strings_match(self):
+        from jobrun import steps_draft as sd
+        from jobrun import verify as V
+        for text in (sd.PAN_NOTE, R.STORY_LEFT_OUT, V.S_NOTE, V.LEFT_NOTE):
+            self.assertIn(text, A.SYSTEM_NOTES)
+        self.assertTrue(V.FIX_NOTE.startswith(A.SYSTEM_NOTE_PREFIX))
+        for line in (V.LEFT_NEED % "0:05", V.LEFT_NEED_RANGE % ("0:31", "0:35"),
+                     "Swear still heard at 1:01"):
+            self.assertEqual(len(A._unchecked({"job": {"needs": [line]}})), 1, line)
+        a = A._flag_line({"mode": "N", "start": 31, "end": 35})
+        self.assertEqual(a + ": check", V.LEFT_NEED_RANGE % ("0:31", "0:35"))
+        a = A._flag_line({"mode": "N", "start": 5, "end": 5.5})
+        self.assertEqual(a + ": check", V.LEFT_NEED % "0:05")
+
+
 class BlockersTest(unittest.TestCase):
     def why(self, marks):
         return [(b["t"], b["why"]) for b in A.blockers({"marks": marks})]
@@ -72,8 +130,7 @@ class BlockersTest(unittest.TestCase):
     def test_ok_note_does_not_block(self):
         marks = [mk("S", 5, 6, status="ok", by="claude", note="x"),
                  mk("C", 9, 10, status="done", note="fixed"),
-                 mk("C", 11, 12, status="open", note="", by="ed"),     # no note: not an open note
-                 mk("C", 13, 14, status="open", note="x", by="claude"),  # Claude's own text
+                 mk("C", 11, 12, status="ok", note="", by="ed"),
                  blur(20, 21), pan(30, 31)]
         self.assertEqual(A.blockers({"marks": marks}), [])
 
