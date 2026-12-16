@@ -981,10 +981,17 @@ class RescanCacheTest(Base):
         self.marks = [self.cut, B("b1", 100.0, 105.0, by="ed"), M("m1", 300.0, 300.4)]
         self.write_project(marks=self.marks, rev=6)
         self.cache = os.path.join(self.root, self.slug, "rescan.json")
+        self.built_from(self.marks)
 
-    def run_notes(self, marks=None, hits=(), vit=()):
+    def built_from(self, marks):
+        """The draft step's record of the marks it was built from."""
+        self.draft = dict(self.draft, pic_marks=V._picture_marks(marks))
+        cl.record(self.projdir, loose(self.steps()["draft"]), self.draft)
+
+    def run_notes(self, marks=None, hits=(), vit=(), built=None):
         if marks is not None:
             self.write_project(marks=marks, rev=7)
+        self.built_from(self.project()["marks"] if built is None else built)
         self.rescan, self.vit = list(hits), list(vit)
         self.calls.clear()
         data = V.verify_picture_impl(self.projdir, self.req)
@@ -1048,6 +1055,43 @@ class RescanCacheTest(Base):
         self.assertEqual(self.scans(), [])
         self.assertEqual(self.scans("vit"), [])
         self.assertEqual([r["start"] for r in data["left"]], [400.0, 900.0, 2000.0])
+
+    def test_edit_between_draft_and_verify_stays_unscanned_no_more(self):
+        """Ed deletes a cut after the draft was built: the draft still had it dimmed, so the
+        cache must not claim that range was scanned (review round 1)."""
+        live = [self.marks[1], self.marks[2]]                    # the cut is gone
+        self.run_notes(live, hits=[60.0], built=self.marks)      # the draft still has it
+        self.assertEqual(self.scans(), [[[0.0, 50.0], [80.0, 100.0], [105.0, 5400.0]]])
+        with open(self.cache) as f:
+            self.assertEqual([m["id"] for m in json.load(f)["marks"]], ["c1", "b1"])
+        data = self.run_notes(live, hits=[60.0])                 # next draft has no cut
+        self.assertEqual(self.scans(), [[[48.0, 82.0]]])
+        self.assertEqual(data["left"][0], {"start": 60.0, "end": 60.5})
+
+    def test_draft_without_record_does_whole_rescan_and_no_cache(self):
+        self.first_run()
+        os.unlink(self.cache)
+        self.draft.pop("pic_marks")
+        cl.record(self.projdir, loose(self.steps()["draft"]), self.draft)
+        self.rescan, self.vit = [], []
+        self.calls.clear()
+        V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(len(self.scans()), 1)
+        self.assertFalse(os.path.exists(self.cache))
+
+    def test_slivers_shorter_than_a_sample_are_not_sent_to_vit(self):
+        self.first_run()
+        marks = self.marks + [{"id": "c3", "mode": "C", "start": 700.0, "end": 700.2,
+                               "by": "ed"}]
+        self.run_notes(marks)
+        self.assertEqual(self.scans("vit"), [[[698.0, 700.0], [700.2, 702.2]]])
+        # nothing but slivers: vit is not called at all (never the whole film)
+        self.assertEqual(V.long_enough([[1.0, 1.2], [3.0, 3.5]]), [[3.0, 3.5]])
+
+    def test_cache_write_failure_never_fails_the_job(self):
+        with mock.patch.object(V.ss, "_write_json", side_effect=TypeError("boom")):
+            data = self.run_notes(hits=[400.0])
+        self.assertEqual(data["left"][0]["start"], 400.0)
 
     def test_cache_mismatch_does_whole_rescan(self):
         whole = [[[0.0, 50.0], [80.0, 100.0], [105.0, 5400.0]]]

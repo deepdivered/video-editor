@@ -838,7 +838,7 @@ def _verify_picture(projdir, req):
         if t is not None:
             flagged.append({"id": x["id"], "t": t})
     _set_unsure(root, slug, [f["id"] for f in flagged])
-    found, cache = _rescan(projdir, proj, draft, step, dur, req)
+    found, cache = _rescan(projdir, proj, draft, step, dur, req, d.get("pic_marks"))
     left = _add_left_marks(root, slug, found)
     needs = (["Blur may miss at %s" % sd.mmss(f["t"]) for f in flagged]
              + [left_need(r) for r in left])
@@ -858,9 +858,7 @@ CHANGE_PAD = 2.0     # s each side of a changed mark that the notes rescan cover
 CACHE = "rescan.json"
 
 
-def _picture_marks(marks):
-    return [m for m in marks or [] if isinstance(m, dict) and m.get("mode") in PIC_MODES
-            and _span(m)]
+_picture_marks = sd.picture_marks
 
 
 def _sig(m):
@@ -923,18 +921,25 @@ def _save_rescan_cache(req, projdir, result, cache):
         return
     try:
         ss._write_json(_cache_path(req), cache)
-    except OSError:
+    except Exception:  # the cache never fails a job
         pass
 
 
-def _rescan(projdir, proj, draft, step, dur, req):
+def long_enough(ranges, least=SAMPLE_EVERY):
+    """Ranges of at least one ViT sample (scan2.py reads no frame from a shorter one)."""
+    return [r for r in ranges if r[1] - r[0] >= least]
+
+
+def _rescan(projdir, proj, draft, step, dur, req, built=None):
     """Whole-draft rescan (brief, ruling R29) outside C and B ranges -> (hit ranges
     [{start, end}], cache to save). A notes job with a cache for this movie rescans only
-    inside changed_spans and reuses the cached hits elsewhere (Ed 2026-12-15)."""
-    pic = _picture_marks(proj.get("marks"))
+    inside changed_spans and reuses the cached hits elsewhere (Ed 2026-12-15).
+    built: the picture marks the draft was made from (the draft step's record); the draft is
+    scanned against those, not the live marks. None (an old record): live marks, no cache."""
+    pic = _picture_marks(proj.get("marks") if built is None else built)
     excluded = sd._merged([list(_span(m)) for m in pic if m["mode"] in ("C", "B")])
     full = outside(excluded, dur)
-    stamp = _cache_stamp(req, proj)
+    stamp = _cache_stamp(req, proj) if built is not None else None
     cache = _read_cache(req, stamp) if req.get("kind") == "notes" else None
     times = []
     if cache:
@@ -945,7 +950,9 @@ def _rescan(projdir, proj, draft, step, dur, req):
         ranges = full
     if ranges:
         times += rescan_hits(projdir, draft, ranges, step)
-        times += [t for t, sc in vit_scores(projdir, draft, ranges) if sc >= VIT_THR]
+        vit_ranges = long_enough(ranges)
+        if vit_ranges:
+            times += [t for t, sc in vit_scores(projdir, draft, vit_ranges) if sc >= VIT_THR]
     times = sorted(t for t in times if not any(a <= t <= b for a, b in excluded))
     saved = dict(stamp, marks=pic, hits=times) if stamp else None
     return hit_ranges(times, dur), saved

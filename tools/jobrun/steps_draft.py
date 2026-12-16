@@ -722,9 +722,17 @@ def build_plan(proj, movie, src, area, result_file, tag):
     return plan
 
 
-def _draft_output(res, movie, rev):
+def picture_marks(marks):
+    """The C/B/P marks with a valid span: what changes the draft's picture."""
+    return [m for m in marks or [] if isinstance(m, dict) and m.get("mode") in ("C", "B", "P")
+            and _span(m)]
+
+
+def _draft_output(res, movie, rev, marks):
+    """pic_marks: the picture marks this draft was built from (the rescan cache keys on them,
+    not on what Ed has edited since)."""
     return {"ok": True, "draft": host_path(res["path"]), "name": res["name"], "n": res["n"],
-            "movie": movie, "rev": rev}
+            "movie": movie, "rev": rev, "pic_marks": picture_marks(marks)}
 
 
 def draft_impl(projdir, req):
@@ -741,7 +749,7 @@ def draft_impl(projdir, req):
     if isinstance(prev, dict) and not prev.get("pending"):
         if (prev.get("hash") == plan["hash"] and _text(prev.get("path"))
                 and _text(prev.get("name"))):
-            out = _draft_output(prev, movie, prev.get("rev", plan["rev"]))
+            out = _draft_output(prev, movie, prev.get("rev", plan["rev"]), marks)
             if not validate_draft(out, projdir):
                 return out  # this run already drafted these marks: no new N
         os.unlink(result_file)  # an older draft (recorded before) or a bad file
@@ -756,7 +764,7 @@ def draft_impl(projdir, req):
         raise cl.Invalid(["draft.py exit %s, no draft: %s" % (rc, tail)])
     res["rev"] = plan["rev"]
     ss._write_json(result_file, res)
-    return _draft_output(res, movie, plan["rev"])
+    return _draft_output(res, movie, plan["rev"], marks)
 
 
 # ---- validators ----

@@ -13,7 +13,8 @@ Writes out.json atomically when the whole film is done:
   {"video", "fps", "thr", "model", "frames", "hits", "scores": [[t, score], ...], "done": true}
 (thr is recorded and counted only; the job runner merges hits into ranges with
 jobrun.steps_scene.vit_ranges). Progress goes to <out.json>.prog.
-Exit 2 if ffmpeg fails or no frame was read (no out.json then).
+Exit 2 if ffmpeg fails or no frame was read (no out.json then); with ranges, no frame at
+all is an empty result.
 Env: SCAN2_MODEL (model path), SCAN2_THREADS (onnxruntime threads, default 4).
 """
 import json
@@ -85,7 +86,7 @@ def main(argv):
         finally:
             proc.stdout.close()
         rc = proc.wait() or rc
-    if rc != 0 or not scores:
+    if rc != 0 or (not scores and not ranges):  # ranges that hold no frame: an empty result
         with open(out + '.prog', 'w') as f:
             f.write('FAILED ffmpeg exit %d frames=%d\n' % (rc, len(scores)))
         print('scan2: ffmpeg exit %d, %d frames' % (rc, len(scores)), file=sys.stderr)

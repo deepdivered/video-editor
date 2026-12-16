@@ -472,6 +472,29 @@ class Scan2Test(Base):
                                      "/work/projects/film-2001/runs/req1/scratch/scan2.json",
                                      "1", "0.6"])
 
+    def test_scan2_ranges_without_frames_is_an_empty_result(self):
+        import importlib.util
+        import io
+        import sys as _sys
+        spec = importlib.util.spec_from_file_location(
+            "scan2_under_test", os.path.join(os.path.dirname(ss.__file__), "..", "scan2.py"))
+        stubs = {"numpy": mock.MagicMock(), "onnxruntime": mock.MagicMock()}
+        with mock.patch.dict(_sys.modules, stubs):
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        out = os.path.join(self.projdir, "scan2-empty.json")
+
+        def popen(cmd, stdout=None):
+            return mock.Mock(stdout=io.BytesIO(b""), wait=lambda: 0)
+        with mock.patch.object(mod.subprocess, "Popen", popen):
+            self.assertEqual(mod.main(["/v.mp4", out, "2", "0.6", "1.00-1.20,5.00-5.30"]), 0)
+            with open(out) as f:
+                data = json.load(f)
+            self.assertEqual((data["scores"], data["done"], data["ranges"]),
+                             ([], True, [[1.0, 1.2], [5.0, 5.3]]))
+            self.assertTrue(ss._scan2_done(data, "/v.mp4", 2.0, [[1.0, 1.2], [5.0, 5.3]]))
+            self.assertEqual(mod.main(["/v.mp4", out + "2", "2", "0.6"]), 2)  # whole film: still an error
+
     def test_scan2_argv_and_done_take_ranges(self):
         out = os.path.join(self.projdir, "scratch", "scan2.json")
         argv = ss.scan2_argv("/v.mp4", out, 2.0, 0.6, [[1.0, 2.5], [10.0, 12.0]])
