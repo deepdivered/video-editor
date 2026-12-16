@@ -71,3 +71,21 @@ Date: 2026-12-16. Read-only audit (nothing changed, nothing run).
 
 ## Side finding
 - `work/notify.json` (old runner's mail settings) holds a plaintext mail app password in the editor work folder. CLAUDE.md says secrets belong under `.../<area>/secrets/`. Not changed.
+
+## Ed's decisions (2026-12-16, one card per gap)
+
+1. **Subtitles:** YES. Restore the old full search: every site, by IMDb number, trying files until the timing matches.
+2. **Sex heard but not seen:** YES. Mute only the sex sounds, via stems (CDX23). Music and effects stay.
+3. **Halloween look, grain and loudness match:** YES, but only for the Halloween edit. Claude should know how to do it, because Ed may ask for it in job notes.
+4. **Halloween mood music under added scenes:** YES, a one-off for the Halloween edit. Claude should know how to do it for when job notes ask.
+5. **Same-sex romance edit:** YES, as a pre-job filter option.
+6. **Sound check at every cut** (leftover moans, music jumps, clicks): YES.
+7. **Skin measure for dark scenes** (faces ignored): YES.
+8. **Claude may place pans in lucky mode:** YES, with this rule:
+   - non-sex nudity: pan, or cut if the scene is worthless;
+   - sex scene: cut, unless something plot-important happens during it. Then pan, and mute only the sex sounds, keeping the other sounds.
+9. **Swear-heavy lines** (3 or more swears, or swears are half the words or more): NEVER cut. Mute the voice for the whole sentence, keeping music and effects.
+10. **Crude sex talk:** NO. Mute only the swears Ed selected.
+11. **No parents guide:** YES. Claude does a quick look through the whole film, on top of the detectors.
+12. **Alerts:** YES. Email or text when a job is done or needs Ed, using the old mail settings with the password moved into the secrets folder.
+13. **5.1 sound:** keep the original channel layout in final renders (5.1 stays 5.1). Drafts may stay stereo.
