@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -29,9 +31,13 @@ def filters(**values):
     return prof
 
 
+CATS = {"nudity": "nudity", "sex sounds": "sex_heard", "sex scene": "sex_seen",
+        "kissing only": "hot_heavy", "nothing found": "nudity"}
+
+
 def answer(i, action, start, end, reason, **kw):
     a = {"id": "c%03d" % i, "action": action, "start": start, "end": end, "reason": reason,
-         "conf": 0.8, "unsure": action in ("blur", "pan")}
+         "category": CATS[reason], "conf": 0.8, "unsure": action in ("blur", "pan")}
     a.update(kw)
     return a
 
@@ -130,25 +136,33 @@ class BriefTests(Base):
                  {"mode": "C", "start": 90.0, "end": 100.0},   # overlaps: label of the longer-reaching cut
                  {"mode": "C", "start": 500.0, "end": 500.5},
                  {"mode": "M", "start": 1.0, "end": 2.0},
-                 {"mode": "P", "start": 700.0, "end": 710.0}]  # pans get no overlay
+                 {"mode": "P", "start": 700.0, "end": 710.0,   # a set pan: no cover
+                  "pts": [{"t": 700.0, "x": 0.3, "y": 0.5, "dir": "r"}]},
+                 {"mode": "P", "start": 720.0, "end": 730.0, "pts": []},   # unset: covered
+                 {"mode": "B", "start": 95.0, "end": 120.0, "pts": []},    # no shape: covered
+                 {"mode": "B", "start": 800.0, "end": 810.0,
+                  "pts": [{"t": 800.0, "id": 0, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}]}]
         self.assertEqual(sd.cut_overlays(marks),
                          [{"t0": 60.0, "t1": 90.0, "label": "CUT 0:35"},
                           {"t0": 90.0, "t1": 100.0, "label": "CUT 0:10"},
-                          {"t0": 500.0, "t1": 500.5, "label": "CUT 0:00.5"}])
+                          {"t0": 100.0, "t1": 120.0, "label": "BLUR: no shape"},
+                          {"t0": 500.0, "t1": 500.5, "label": "CUT 0:00.5"},
+                          {"t0": 720.0, "t1": 730.0, "label": "PAN: not set"}])
         self.assertEqual(sd.cut_label([{"mode": "C", "start": 0, "end": 125.4}], 3), "CUT 2:05")
 
     def test_marks_step_uses_scene_actions(self):
-        self.req["filters"] = filters(nudity="blur", sex_heard="mute")
+        self.req["filters"] = filters(nudity="blur", sex_heard="mute", hot_heavy="leave")
         self.record("review", {"ok": True, "answers": [
             answer(1, "blur", 100.0, 110.0, "nudity"),
             answer(2, "mute", 200.0, 220.0, "sex sounds"),
             answer(3, "cut", 300.0, 330.0, "nudity"),          # disagrees with nudity=blur
-            answer(4, "leave", 400.0, 401.0, "kissing only")]})
+            answer(4, "leave", 400.0, 401.0, "kissing only"),
+            answer(5, "cut", 500.0, 530.0, "nudity", category="hot_heavy")]})  # Ed: Leave
         self.record("words", {"ok": True, "mutes": []}, steps={"words": _loose("words", 7)})
         data = sd.marks_impl(self.projdir, self.req)
         marks = {m["id"]: m for m in self.project()["marks"]}
         got = [marks[i] for i in data["ids"]]
-        self.assertEqual([m["mode"] for m in got], ["B", "M", "C"])
+        self.assertEqual([m["mode"] for m in got], ["B", "M", "C"])  # hot_heavy Leave: no mark
         self.assertEqual([m["unsure"] for m in got], [True, False, True])
         for m in got:
             self.assertEqual(m["by"], "claude")
@@ -263,6 +277,22 @@ class MarksStepTest(Base):
         self.assertEqual(first["ids"], second["ids"])
         self.assertEqual(len(self.project()["marks"]), 1 + 6)
 
+    def test_rerun_with_same_marks_keeps_rev(self):
+        self.run_marks()
+        rev = self.project()["rev"]
+        sd.marks_impl(self.projdir, self.req)
+        self.assertEqual(self.project()["rev"], rev)
+
+    def test_touched_claude_mark_not_repeated(self):
+        projects.update_marks(self.root, self.slug, lambda ms: [
+            dict(m, touched=True, note="Ed: keep", status="open") if m["id"] == "old" else m
+            for m in ms])
+        data = self.run_marks()
+        same = [m for m in self.project()["marks"]
+                if (m["mode"], m["start"], m["end"]) == ("C", 300.0, 330.0)]
+        self.assertEqual([m["id"] for m in same], ["old"])
+        self.assertEqual(data["ids"][0], "old")
+
     def test_validator_counts_every_answer_and_mute(self):
         data = self.run_marks()
         v = STEP["marks"].validate
@@ -354,6 +384,18 @@ class BlurStepTest(Base):
         self.assertTrue(any("13:20" in n for n in data["needs"]))
         self.assertEqual(self.calls(), ["scan", "track"])
 
+    def test_blur_patch_skipped_when_ed_moves_the_mark(self):
+        real = sd.auto_blur_argv
+
+        def argv_and_ed_edit(movie, hits, m, out, export):
+            projects.update_marks(self.root, self.slug, lambda ms: [
+                dict(x, end=106.0) if x["id"] == "b1" else x for x in ms])
+            return real(movie, hits, m, out, export)
+        with mock.patch.object(sd, "auto_blur_argv", argv_and_ed_edit):
+            sd.blur_impl(self.projdir, self.req)
+        b1 = {m["id"]: m for m in self.project()["marks"]}["b1"]
+        self.assertEqual((b1["end"], b1["pts"]), (106.0, []))
+
     def test_blur_resume_reuses_scratch(self):
         sd.blur_impl(self.projdir, self.req)
         sd.blur_impl(self.projdir, self.req)
@@ -412,7 +454,7 @@ FAKE_DRAFT = textwrap.dedent("""\
     n = draft.next_draft_number(names, plan["title"])
     name = draft.draft_name(plan["title"], n)
     open(os.path.join(out, name), "wb").write(b"v")
-    json.dump({"name": name, "n": n, "path": plan["out_dir"] + "/" + name},
+    json.dump({"name": name, "n": n, "path": plan["out_dir"] + "/" + name, "hash": plan["hash"]},
               open(os.environ["FAKE_RESULT"], "w"))
     with open(os.environ["FAKE_LOG"], "a") as f: f.write("draft\\n")
     """)
@@ -461,14 +503,32 @@ class DraftStepTest(Base):
         self.assertEqual(plan["movie"], "/videos/in/" + MOVIE)
         self.assertEqual(plan["out_dir"], "/videos/out/drafts")
         self.assertIn("(12.000-t)", plan["af"])
-        self.assertEqual(plan["overlays"], [{"t0": 60.0, "t1": 95.0, "label": "CUT 0:35"}])
-        self.assertEqual(plan["pans"], {})  # a pan without dots stays unpanned
+        self.assertEqual(plan["overlays"], [{"t0": 60.0, "t1": 95.0, "label": "CUT 0:35"},
+                                            {"t0": 500.0, "t1": 520.0, "label": "PAN: not set"}])
+        self.assertEqual(plan["pans"], {})  # a pan without dots stays unpanned, but covered
+        self.assertEqual(plan["src_width"], 1920)
         self.assertNotIn("drafts", {k for k, v in self.project().items() if v})
 
     def test_draft_resume_reuses_the_file(self):
         first = sd.draft_impl(self.projdir, self.req)
         again = sd.draft_impl(self.projdir, self.req)
         self.assertEqual((again["n"], again["name"]), (first["n"], first["name"]))
+        self.assertEqual(self.calls(), ["draft"])
+
+    def test_changed_marks_render_a_new_draft(self):
+        first = sd.draft_impl(self.projdir, self.req)
+        cl.record(self.projdir, STEP["draft"], first)
+        projects.update_marks(self.root, self.slug, lambda ms: [   # e.g. a widened mute
+            dict(m, end=12.6) if m["id"] == "m1" else m for m in ms])
+        again = sd.draft_impl(self.projdir, self.req)
+        self.assertEqual((first["n"], again["n"]), (1, 2))
+        self.assertEqual(self.calls(), ["draft", "draft"])
+
+    def test_note_only_change_reuses_the_draft(self):
+        sd.draft_impl(self.projdir, self.req)
+        projects.update_marks(self.root, self.slug, lambda ms: ms + [
+            {"mode": "N", "start": 3.0, "end": 3.0, "note": "hi", "by": "ed", "status": "open"}])
+        self.assertEqual(sd.draft_impl(self.projdir, self.req)["n"], 1)
         self.assertEqual(self.calls(), ["draft"])
 
     def test_next_draft_gets_next_number(self):
@@ -480,6 +540,102 @@ class DraftStepTest(Base):
         req = {"kind": "notes", "slug": self.slug, "root": self.root, "projdir": self.projdir,
                "request_id": "req1"}
         self.assertEqual(sd.draft_impl(self.projdir, req)["movie"], "/videos/in/" + MOVIE)
+
+
+class DraftScriptTest(unittest.TestCase):
+    """tools/draft.py parts that run without cv2/ffmpeg."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.out = os.path.join(self._tmp.name, "drafts")
+        os.makedirs(self.out)
+        self.result = os.path.join(self._tmp.name, "draft-result.json")
+        self.tmp = os.path.join(self.out, ".draft-req1.tmp.mp4")
+
+    def write(self, path, data=b"video"):
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def read(self):
+        with open(self.result) as f:
+            return json.load(f)
+
+    def test_publish_records_name(self):
+        self.write(self.tmp)
+        self.write(os.path.join(self.out, "Film - draft 1 (low-res).mp4"))
+        res = draft.publish(self.tmp, self.out, "Film", self.result, "h1")
+        self.assertEqual((res["n"], res["hash"]), (2, "h1"))
+        self.assertEqual(self.read(), res)
+        self.assertFalse(os.path.exists(self.tmp))
+
+    def test_pending_with_tmp_is_finished(self):
+        self.write(self.tmp)
+        final = os.path.join(self.out, "Film - draft 3 (low-res).mp4")
+        self.write(final, b"")  # reserved, not yet replaced
+        draft.write_json(self.result, {"name": os.path.basename(final), "n": 3, "path": final,
+                                       "hash": "h1", "pending": True, "tmp": self.tmp})
+        res = draft.finish_pending(self.result, "Film")
+        self.assertEqual((res["n"], self.read().get("pending")), (3, None))
+        with open(final, "rb") as f:
+            self.assertEqual(f.read(), b"video")
+
+    def test_pending_already_moved_is_recorded(self):
+        final = os.path.join(self.out, "Film - draft 3 (low-res).mp4")
+        self.write(final)
+        draft.write_json(self.result, {"name": os.path.basename(final), "n": 3, "path": final,
+                                       "hash": "h1", "pending": True, "tmp": self.tmp})
+        self.assertEqual(draft.finish_pending(self.result, "Film")["n"], 3)
+
+    def test_main_finishes_pending_without_rendering(self):
+        self.write(self.tmp)
+        final = os.path.join(self.out, "Film - draft 1 (low-res).mp4")
+        draft.write_json(self.result, {"name": os.path.basename(final), "n": 1, "path": final,
+                                       "hash": "h1", "pending": True, "tmp": self.tmp})
+        plan = os.path.join(self._tmp.name, "plan.json")
+        with open(plan, "w") as f:
+            json.dump({"out_dir": self.out, "result": self.result, "hash": "h1",
+                       "title": "Film", "tag": "req1"}, f)
+        with mock.patch.object(draft, "render", side_effect=AssertionError("rendered")), \
+                mock.patch.object(draft.signal, "signal"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(draft.main(["draft.py", plan]), 0)
+        self.assertEqual(self.read()["n"], 1)
+        self.assertTrue(os.path.isfile(final))
+
+    def test_cut_mid_frame_overlay_and_mute_line_up(self):
+        # cut 10.02-12.0 at 25 fps: frame 250 (10.00 s) is clear, 251 (10.04 s) covered,
+        # and the sound goes silent from 10.020 s (faded over the 25 ms before)
+        marks = [{"mode": "C", "start": 10.02, "end": 12.0}]
+        cover = draft.Cover(sd.cut_overlays(marks))
+        rate = draft.frame_rate("25/1")
+        seen = {fi: cover.at(sd.frame_time(fi, rate)) is not None for fi in range(248, 303)}
+        self.assertEqual([fi for fi, on in seen.items() if on], list(range(251, 301)))
+        self.assertIn("(10.020-t)/0.025", sd.mute_filter(sd.silent_ranges(marks)))
+
+    def test_video_start_offset_shifts_frames_not_marks(self):
+        src = {"dur": 100.0, "w": 1920, "h": 1080, "fps": "25/1", "sar": "1:1",
+               "start": 1.0, "vstart": 1.08}   # video stream starts 0.08 s after the file
+        proj = {"title": "Film", "rev": 1, "marks": [
+            {"mode": "B", "start": 2.0, "end": 2.0, "shape": "rect",
+             "pts": [{"t": 2.0, "id": 0, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1}]},
+            {"mode": "M", "start": 5.0, "end": 5.5}]}
+        plan = sd.build_plan(proj, "/videos/in/f.mkv", src, dict(sd.pan.FULL), "/x/r.json", "t")
+        self.assertAlmostEqual(plan["t0"], 0.08)
+        self.assertEqual(plan["start_time"], 1.0)
+        self.assertEqual(list(plan["blurs"]), ["48"])        # (2.0 - 0.08) * 25
+        self.assertIn("(5.000-t)", plan["af"])               # audio t is movie time already
+        self.assertAlmostEqual(sd.frame_time(48, 25.0, plan["t0"]), 2.0)
+
+    def test_probe_uses_avg_frame_rate_and_start(self):
+        out = json.dumps({"streams": [{"width": 1920, "height": 800, "avg_frame_rate": "24000/1001",
+                                       "r_frame_rate": "48/1", "start_time": "0.042"}],
+                          "format": {"duration": "5400.5", "start_time": "0.000"}})
+        with mock.patch.object(sd.subprocess, "run",
+                               return_value=mock.Mock(returncode=0, stdout=out, stderr="")):
+            p = sd.probe("/videos/in/none.mkv")
+        self.assertEqual((p["fps"], p["vstart"], p["start"], p["dur"]),
+                         ("24000/1001", 0.042, 0.0, 5400.5))
 
 
 if __name__ == "__main__":

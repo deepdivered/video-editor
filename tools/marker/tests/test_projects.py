@@ -144,6 +144,25 @@ class JobState(unittest.TestCase):
         self.assertEqual(ids[1], 'old1')
         self.assertEqual(ids, [m['id'] for m in self.marks()])
 
+    def test_merge_same_marks_again_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        new = [{'mode': 'C', 'start': 1, 'end': 2, 'reason': 'nudity'}]
+        r1 = P.merge_claude_marks(self.root, self.slug, new)
+        self.assertEqual(P.merge_claude_marks(self.root, self.slug, new), r1)
+        self.assertEqual(len(self.marks()), 1)
+
+    def test_merge_does_not_repeat_a_touched_claude_mark(self):
+        P.save_marks(self.root, self.slug, [{'id': 't1', 'by': 'claude', 'touched': True, 'mode': 'C',
+                                             'start': 1, 'end': 2, 'note': 'Ed: widen', 'status': 'open'}], 0)
+        ids = []
+        P.merge_claude_marks(self.root, self.slug, [{'mode': 'C', 'start': 1, 'end': 2},
+                                                    {'mode': 'C', 'start': 1, 'end': 2},
+                                                    {'mode': 'M', 'start': 3, 'end': 4}], ids)
+        m = self.marks()
+        self.assertEqual([x['mode'] for x in m], ['C', 'C', 'M'])
+        self.assertEqual(ids[0], 't1')
+        self.assertEqual(len(set(ids)), 3)
+
     def test_set_guide_found_keeps_rev_and_matches_text(self):
         P.save_marks(self.root, self.slug, [], 0)
         P.set_guide_items(self.root, self.slug, [{'text': 'Nudity, 40 min', 'found_mark_id': None},

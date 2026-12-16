@@ -248,7 +248,7 @@ class BatchTest(Base):
     def test_bad_times_and_conf_rejected(self):
         for bad in ({"start": 20.0, "end": 10.0}, {"start": -1.0}, {"end": "15"},
                     {"conf": 1.5}, {"reason": ""}, {"unsure": "yes"},
-                    {"story_note": 3}):
+                    {"story_note": 3}, {"category": "kissing"}, {"category": None}):
             self.set_plan({"answer_all": True, "answer": bad})
             with self.assertRaises(cl.Invalid, msg=str(bad)):
                 self.run_review(cands(1))

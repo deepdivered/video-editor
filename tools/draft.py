@@ -17,8 +17,13 @@ encodes libx264 -preset veryfast with the source audio through `af`.
 
 Output: <out_dir>/<Title> - draft N (low-res).mp4 with N one above the highest
 existing draft of that title, picked after the render (a reserved name, then
-an atomic replace), so an interrupted render never takes a number. Then the
-result {name, n, path} is written to plan["result"]. Only cv2/numpy work
+an atomic replace), so an interrupted render never takes a number. The result
+{name, n, path, hash} goes to plan["result"]; it is first written with
+pending: true (and the temp file) before the name is reserved, and a run that
+finds a pending result finishes that publish first (finish_pending), so no
+draft N is left unrecorded. Frame k shows movie time t0 + k / fps (plan t0:
+the video stream's start), and the encoder offsets the video by t0 to match
+the audio. Only cv2/numpy work
 needs the container; the naming functions are pure (tested on the host).
 """
 import json
@@ -58,12 +63,31 @@ def next_draft_number(names, title):
     return max(ns) + 1 if ns else 1
 
 
-def publish(tmp, out_dir, title):
-    """Move tmp to the next free draft name; returns (name, n)."""
+def write_json(path, obj):
+    with open(path + ".tmp", "w") as f:
+        json.dump(obj, f)
+    os.replace(path + ".tmp", path)
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def publish(tmp, out_dir, title, result, h):
+    """Move tmp to the next free draft name; returns the result {name, n, path, hash}.
+
+    The name is written to `result` as pending before it is reserved, so a stop at any
+    point leaves a record finish_pending() can complete: no draft N goes unrecorded."""
     n = next_draft_number(os.listdir(out_dir), title)
     while True:
         name = draft_name(title, n)
         final = os.path.join(out_dir, name)
+        res = {"name": name, "n": n, "path": out_dir + "/" + name, "hash": h}
+        write_json(result, dict(res, pending=True, tmp=tmp))
         try:
             fd = os.open(final, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o664)
         except FileExistsError:
@@ -72,7 +96,53 @@ def publish(tmp, out_dir, title):
         os.close(fd)
         os.replace(tmp, final)
         os.chmod(final, 0o664)
-        return name, n
+        write_json(result, res)
+        return res
+
+
+def finish_pending(result, title):
+    """Complete a publish that stopped after its pending record; returns the result or None.
+
+    tmp still there -> the render was whole (pending is written after it): move it to
+    the recorded name (or the next free one if that name holds another draft).
+    tmp gone and the name exists -> it was moved already."""
+    p = read_json(result)
+    if not (isinstance(p, dict) and p.get("pending")):
+        return None
+    final, tmp = p["path"], p.get("tmp")
+    if tmp and os.path.exists(tmp):
+        if os.path.exists(final) and os.path.getsize(final) > 0:
+            return publish(tmp, os.path.dirname(final), title, result, p["hash"])
+        os.replace(tmp, final)
+        os.chmod(final, 0o664)
+    elif not (os.path.exists(final) and os.path.getsize(final) > 0):
+        os.remove(result)  # never published: nothing to record
+        if os.path.exists(final):
+            os.remove(final)  # our empty reservation
+        return None
+    res = {k: p[k] for k in ("name", "n", "path", "hash")}
+    write_json(result, res)
+    return res
+
+
+class Cover:
+    """Overlay lookup for frames in time order (overlays sorted, not overlapping)."""
+
+    def __init__(self, overlays):
+        self.o = sorted(overlays, key=lambda o: o["t0"])
+        self.i = 0
+
+    def at(self, t):
+        while self.i < len(self.o) and self.o[self.i]["t1"] < t:
+            self.i += 1
+        if self.i < len(self.o) and self.o[self.i]["t0"] <= t:
+            return self.o[self.i]
+        return None
+
+
+def frame_rate(fps):
+    num, den = (str(fps).split("/") + ["1"])[:2]
+    return float(num) / float(den)
 
 
 # ---- frame work (container) ----
@@ -96,7 +166,7 @@ def load_look():
 
 
 def style_blur(cv2, np, r, look, k, shape=None, rot=None, own=None):
-    """auto_blur.py's style_blur with its pixel sizes scaled by k (draft width / 1920)."""
+    """auto_blur.py's style_blur with its pixel sizes scaled by k (draft width / source width)."""
     S = merge_style(look, own)
     h, w = r.shape[:2]
     eff = S["effect"]
@@ -200,18 +270,20 @@ def _read_exact(stream, n):
 def render(plan, tmp):
     cv2, np = _cv()
     W, H, fps = plan["width"], plan["height"], plan["fps"]
-    fnum = [float(x) for x in str(fps).split("/")] + [1.0]
-    rate = fnum[0] / fnum[1]
-    look, k = load_look(), W / 1920.0
+    rate, t0 = frame_rate(fps), float(plan.get("t0") or 0)
+    look, k = load_look(), W / float(plan.get("src_width") or 1920)
     blurs = {int(i): v for i, v in plan["blurs"].items()}
     pans = {int(i): v for i, v in plan["pans"].items()}
-    overlays = sorted(plan["overlays"], key=lambda o: o["t0"])
+    cover = Cover(plan["overlays"])
     area = plan["area"]
     dec = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-i", plan["movie"],
                             "-map", "0:v:0", "-vf", "scale=%d:%d,fps=%s" % (W, H, fps),
                             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
     enc_cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
-               "-s", "%dx%d" % (W, H), "-r", str(fps), "-i", "-", "-i", plan["movie"],
+               "-s", "%dx%d" % (W, H), "-r", str(fps)]
+    if t0:
+        enc_cmd += ["-itsoffset", "%.6f" % t0]  # frame 0 is the video stream's first frame
+    enc_cmd += ["-i", "-", "-i", plan["movie"],
                "-map", "0:v", "-map", "1:a:0?"]
     if plan.get("af"):
         enc_cmd += ["-af", plan["af"]]
@@ -219,16 +291,14 @@ def render(plan, tmp):
                 "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart",
                 "-f", "mp4", tmp]
     enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE)
-    size, fi, oi = W * H * 3, 0, 0
+    size, fi = W * H * 3, 0
     try:
         while True:
             raw = _read_exact(dec.stdout, size)
             if raw is None:
                 break
-            t = fi / rate
-            while oi < len(overlays) and overlays[oi]["t1"] < t:
-                oi += 1
-            cut = overlays[oi] if oi < len(overlays) and overlays[oi]["t0"] <= t else None
+            t = t0 + fi / rate
+            cut = cover.at(t)
             if fi in blurs or fi in pans or cut:
                 f = np.frombuffer(raw, np.uint8).reshape(H, W, 3).copy()
                 if fi in blurs:
@@ -263,19 +333,21 @@ def main(argv):
         plan = json.load(f)
     out_dir = plan["out_dir"]
     os.makedirs(out_dir, exist_ok=True)
+    result = plan["result"]
+    done = finish_pending(result, plan["title"])
+    if done and done["hash"] == plan["hash"]:
+        print("draft (finished publishing)", json.dumps(done), flush=True)
+        return 0
+    # an older pending draft is now published under its own N; render this plan anew
     tmp = os.path.join(out_dir, ".draft-%s.tmp.mp4" % re.sub(r"[^A-Za-z0-9_.-]", "_", plan["tag"]))
     try:
         if os.path.exists(tmp):
             os.unlink(tmp)  # left by an interrupted render of this same run
         render(plan, tmp)
-        name, n = publish(tmp, out_dir, plan["title"])
+        res = publish(tmp, out_dir, plan["title"], result, plan["hash"])
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-    res = {"name": name, "n": n, "path": out_dir + "/" + name}
-    with open(plan["result"] + ".tmp", "w") as f:
-        json.dump(res, f)
-    os.replace(plan["result"] + ".tmp", plan["result"])
     print("draft", json.dumps(res), flush=True)
     return 0
 

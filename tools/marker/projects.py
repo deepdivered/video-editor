@@ -142,36 +142,51 @@ def _new_id():
 def update_marks(root, slug, fn):
     """Under the project lock: give id-less marks an id, call fn(marks copy) -> new marks, write, bump rev once.
 
-    Returns the new rev."""
+    Returns the new rev. When the result equals the stored marks nothing is written (rev unchanged)."""
     with _lock(root, slug):
-        marks = copy.deepcopy(load(root, slug).get('marks') or [])
+        proj = load(root, slug)
+        before = proj.get('marks') or []
+        marks = copy.deepcopy(before)
         for m in marks:
             if isinstance(m, dict) and not m.get('id'):
                 m['id'] = _new_id()
-        return _update(root, slug, {'marks': fn(marks)})['rev']
+        after = fn(marks)
+        if after == before:
+            return proj.get('rev', 0)
+        return _update(root, slug, {'marks': after})['rev']
 
 
 def merge_claude_marks(root, slug, new_marks, ids=None):
     """Replace untouched open/missing claude marks with new_marks (forced by:"claude"); keep all else.
 
-    A new mark matching a replaced mark on (mode, start, end) keeps that mark's id. Bumps rev once.
-    If ids is a list, the id each new mark got is appended to it, in new_marks order."""
+    A new mark matching a replaced mark on (mode, start, end) keeps that mark's id. A new mark
+    matching a kept Claude mark (touched, or status ok/done) is not added again: that kept
+    mark stands for it (one new mark per kept mark). Bumps rev once, and not at all when
+    nothing changes. If ids is a list, it gets the id standing for each new mark, in order."""
     def fn(marks):
-        kept, old = [], {}
+        kept, old, held = [], {}, {}
         for m in marks:
+            key = (m.get('mode'), m.get('start'), m.get('end')) if isinstance(m, dict) else None
             if (isinstance(m, dict) and m.get('by') == 'claude' and not m.get('touched')
                     and m.get('status', 'open') in ('open', 'missing')):
-                old.setdefault((m.get('mode'), m.get('start'), m.get('end')), m['id'])
+                old.setdefault(key, m['id'])
             else:
                 kept.append(m)
-        out = []
+                if isinstance(m, dict) and m.get('by') == 'claude':
+                    held.setdefault(key, m['id'])
+        out, got = [], []
         for n in new_marks:
             n = dict(n, by='claude')
-            n['id'] = old.pop((n.get('mode'), n.get('start'), n.get('end')), None) or _new_id()
+            key = (n.get('mode'), n.get('start'), n.get('end'))
+            if key in held:
+                got.append(held.pop(key))
+                continue
+            n['id'] = old.pop(key, None) or _new_id()
             out.append(n)
+            got.append(n['id'])
         if ids is not None:
             del ids[:]
-            ids.extend(n['id'] for n in out)
+            ids.extend(got)
         return kept + out
     return update_marks(root, slug, fn)
 

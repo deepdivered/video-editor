@@ -317,6 +317,13 @@ def _text(v):
 
 
 REVIEW_ACTIONS = ("cut", "blur", "pan", "mute", "leave")
+FILTERS_JSON = os.path.join(HERE, "..", "marker", "filters.json")
+
+
+def scene_keys():
+    """The filter profile's scene keys (fixed: projects.validate_profile requires the defaults' keys)."""
+    with open(FILTERS_JSON, encoding="utf-8") as f:
+        return tuple(json.load(f)["scenes"])
 NOTE_CHANGE_KEYS = ("start", "end", "mode", "gain_db")
 
 
@@ -329,6 +336,9 @@ def _check_review(a):
         e.append("start and end must be numbers with 0 <= start < end")
     if not _text(a.get("reason")):
         e.append("reason must be a non-empty string")
+    keys = scene_keys()
+    if a.get("category") not in keys:
+        e.append("category must be one of %s" % "/".join(keys))
     if not (_num(a.get("conf")) and 0 <= a["conf"] <= 1):
         e.append("conf must be a number from 0 to 1")
     if "unsure" in a and not isinstance(a["unsure"], bool):

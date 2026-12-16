@@ -52,7 +52,7 @@ if act.get("answer_all"):
     drop = act.get("drop", [])
     ids = [it["id"] for it in items if it["id"] not in drop] + act.get("extra", [])
     base = {"action": "cut", "start": 10.0, "end": 15.5, "reason": "sex scene",
-            "conf": 0.9}
+            "category": "sex_seen", "conf": 0.9}
     if act.get("id_only"):
         base = {}
     base.update(act.get("answer", {}))

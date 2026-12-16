@@ -6,13 +6,14 @@ strings, per-frame plans, naming) are tested on the host; tools/draft.py runs
 in the video-editor container and only applies the plan.
 
 marks   Clean job: review answers + word mutes -> claude marks, written with
-        projects.merge_claude_marks (one rev bump; Ed's and touched marks
-        kept; a re-run keeps ids, no duplicates). Answer action -> mode:
-        cut C, blur B, pan P, mute M, leave no mark. The answer's reason names
-        the scene type (nudity, sex scene, heavy petting, sex sounds); when
-        the answer's action differs from Ed's choice for that type, the
-        answer's action is kept with unsure: true. Pan answers have no edge or
-        centre: P mark with no dots, unsure, note PAN_NOTE and a needs line.
+        projects.merge_claude_marks (one rev bump, none if nothing changed;
+        Ed's and touched marks kept and not repeated; a re-run keeps ids, no
+        duplicates). Answer action -> mode: cut C, blur B, pan P, mute M,
+        leave no mark. Each answer names its category (a filter scene key,
+        ruling R24): when Ed set that type to Leave there is no mark; when the
+        answer's action differs from his choice, the answer's action is kept
+        with unsure: true. Pan answers have no edge or centre: P mark with no
+        dots, unsure, note PAN_NOTE and a needs line.
         One M mark per word mute row (unchecked rows unsure). Every mark has
         by "claude", reason and conf, and no status (status "open" means a
         note for the notes job). guide_items[].found_mark_id is set from the
@@ -33,13 +34,20 @@ draft   (heavy) Render plan from the project's current marks (scratch/
         -preset veryfast; silent ranges (M and C marks) faded over 25 ms;
         blurs (B keyframes) and pans (P dots, cropped like the mark tool's pan
         preview inside the picture area) baked in; C ranges 85% black with a
-        red "CUT m:ss" label. Output /videos/out/drafts/<Title> - draft N
-        (low-res).mp4, N picked by draft.py. Valid if the file exists and its
-        duration is within 1 s of the source (ffprobe in the container). A
-        draft this run already made (scratch/draft-result.json) that still
-        validates is reused, so a restart makes no new N. Does not touch
-        project drafts[] or job state (report step).
+        red "CUT m:ss" label. A blur with no shape or a pan with no edge gets
+        the same dim cover ("BLUR: no shape" / "PAN: not set"), sound kept,
+        so the draft never shows what it was meant to hide. Frame times
+        follow the video stream's start (plan t0). Output /videos/out/drafts/
+        <Title> - draft N (low-res).mp4, N picked by draft.py. Valid if the
+        file exists and its duration is within 1 s of the source (ffprobe in
+        the container). scratch/draft-result.json holds the plan hash: a
+        draft this run made from the same plan (same marks, area, source)
+        that still validates is reused, so a restart makes no new N; changed
+        marks (e.g. verify_mutes widening a mute) render a new N. A result
+        left "pending" (draft.py stopped while publishing) is finished by
+        draft.py. Does not touch project drafts[] or job state (report step).
 """
+import hashlib
 import json
 import math
 import os
@@ -74,10 +82,8 @@ PROBE_TIMEOUT = 120
 
 MODES = {"cut": "C", "blur": "B", "pan": "P", "mute": "M"}
 PAN_NOTE = "Pan: set the edge and centre"
-# review.md's reason words -> filters.json scene keys
-CATEGORY_WORDS = (("sex sound", "sex_heard"), ("heard", "sex_heard"), ("moan", "sex_heard"),
-                  ("petting", "hot_heavy"), ("hot and heavy", "hot_heavy"),
-                  ("sex", "sex_seen"), ("nud", "nudity"), ("naked", "nudity"))
+NO_SHAPE = "BLUR: no shape"   # draft cover over a blur with no keyframes
+NO_PAN = "PAN: not set"       # draft cover over a pan with no edge/arrow
 WORD_CONF = {"whisper": 0.9, "subtitle-estimate": 0.5}
 
 
@@ -96,25 +102,23 @@ def mmss(t):
 
 # ---- marks: pure ----
 
-def category_of(reason):
-    """Scene key (filters.json) a review reason names, or None."""
-    r = (reason or "").lower()
-    for word, key in CATEGORY_WORDS:
-        if word in r:
-            return key
-    return None
+def makes_mark(a, actions):
+    """An answer becomes a mark unless its action is leave or Ed set its category to Leave."""
+    return a.get("action") in MODES and actions.get(a.get("category")) != "leave"
 
 
 def review_marks(answers, actions):
-    """(marks, guide items) for the non-leave answers, in answer order.
+    """(marks, guide items) for the answers that make a mark, in answer order.
 
+    The answer's category (a filter scene key) picks Ed's choice: Leave -> no mark;
+    a different action than his choice -> the answer's action, unsure.
     guide items[i] is the answer's guide_item text (or None) for marks[i]."""
     marks, guide = [], []
     for a in answers:
-        mode = MODES.get(a.get("action"))
-        if mode is None:
+        if not makes_mark(a, actions):
             continue
-        chosen = actions.get(category_of(a.get("reason")))
+        mode = MODES[a["action"]]
+        chosen = actions.get(a.get("category"))
         m = {"mode": mode, "start": float(a["start"]), "end": float(a["end"]),
              "by": "claude", "reason": a["reason"], "conf": a["conf"],
              "unsure": bool(a.get("unsure")) or (chosen is not None and chosen != a["action"])}
@@ -151,6 +155,16 @@ def pan_needs(marks):
 def _span(m):
     s, e = m.get("start"), m.get("end")
     return (float(s), float(e)) if _num(s) and _num(e) and s <= e else None
+
+
+def unset_cover(m):
+    """Draft cover label for a mark that cannot hide what it is for yet, else None."""
+    if m.get("mode") == "B" and not any(isinstance(q, dict) and q.get("w")
+                                        for q in m.get("pts") or []):
+        return NO_SHAPE
+    if m.get("mode") == "P" and pan.pan_size(m) is None:
+        return NO_PAN
+    return None
 
 
 def silent_ranges(marks, fade=FADE):
@@ -205,12 +219,20 @@ def cut_label(marks, t):
 
 
 def cut_overlays(marks):
-    """[{t0, t1, label}]: the stretches the draft covers, each with the label shown there."""
+    """[{t0, t1, label}]: the stretches the draft covers (dim + label), with the label shown there.
+
+    Cuts ("CUT m:ss"); also, so the draft never shows what they were meant to hide, blurs
+    with no shape (NO_SHAPE) and pans with no edge (NO_PAN). A cut's label wins."""
     cuts = _cuts(marks)
-    pts = sorted({float(v) for m in cuts for v in (m["start"], m["end"])})
+    covers = [(m, unset_cover(m)) for m in marks if isinstance(m, dict) and _span(m)
+              and m["end"] > m["start"] and unset_cover(m)]
+    pts = sorted({float(v) for m in cuts + [c for c, _ in covers] for v in (m["start"], m["end"])})
     out = []
     for a, b in zip(pts, pts[1:]):
-        label = cut_label(cuts, (a + b) / 2)
+        mid = (a + b) / 2
+        label = cut_label(cuts, mid) or next(
+            (lab for m, lab in covers if m["start"] <= mid <= m["end"] and lab == NO_SHAPE),
+            None) or next((lab for m, lab in covers if m["start"] <= mid <= m["end"]), None)
         if label is None:
             continue
         if out and out[-1]["t1"] == a and out[-1]["label"] == label:
@@ -220,11 +242,16 @@ def cut_overlays(marks):
     return out
 
 
-def _frames(start, end, fps):
-    return range(max(0, pan.js_round(start * fps)), pan.js_round(end * fps) + 1)
+def _frames(start, end, fps, t0=0.0):
+    return range(max(0, pan.js_round((start - t0) * fps)), pan.js_round((end - t0) * fps) + 1)
 
 
-def blur_frames(marks, fps):
+def frame_time(fi, fps, t0=0.0):
+    """Movie time of draft frame fi (t0: time of the first video frame)."""
+    return t0 + fi / fps
+
+
+def blur_frames(marks, fps, t0=0.0):
     """{frame: [[x, y, w, h, a, shape, style], ...]} from B keyframes (centre, fractions).
 
     Same glide as the mark tool and auto_blur.py: each id holds its first/last
@@ -236,8 +263,8 @@ def blur_frames(marks, fps):
         kf = [q for q in (m.get("pts") or []) if q.get("w")]
         for idv in sorted({q.get("id") or 0 for q in kf}):
             K = sorted((q for q in kf if (q.get("id") or 0) == idv), key=lambda q: q["t"])
-            for fi in _frames(m["start"], m["end"], fps):
-                t = fi / fps
+            for fi in _frames(m["start"], m["end"], fps, t0):
+                t = frame_time(fi, fps, t0)
                 if t <= K[0]["t"]:
                     q = K[0]
                 elif t >= K[-1]["t"]:
@@ -257,7 +284,7 @@ def has_pan(marks):
                and pan.pan_size(m) is not None for m in marks)
 
 
-def pan_frames(marks, fps, area):
+def pan_frames(marks, fps, area, t0=0.0):
     """{frame: [x, y, w, h]} crop window (frame fractions), like the mark tool's pan preview:
     first P mark covering the frame, one size per pan, scaled back into `area`."""
     out = {}
@@ -267,8 +294,9 @@ def pan_frames(marks, fps, area):
         s = pan.pan_size(m, area)
         if s is None:
             continue
-        for fi in range(max(0, math.ceil(m["start"] * fps)), math.floor(m["end"] * fps) + 1):
-            t = fi / fps
+        for fi in range(max(0, math.ceil((m["start"] - t0) * fps)),
+                        math.floor((m["end"] - t0) * fps) + 1):
+            t = frame_time(fi, fps, t0)
             if fi in out or not (m["start"] <= t <= m["end"]):
                 continue
             c = pan.pan_crop(pan.pan_edge(m, t), s, area)
@@ -291,6 +319,14 @@ def accumulate(frames, W, H):
                 if v > cols[x]:
                     cols[x] = v
     return rows, cols
+
+
+def _float(v, default=0.0):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
 
 
 def _ratio(s, default=1.0):
@@ -330,22 +366,30 @@ def _stat_key(path):
 
 
 def probe(path):
-    """{dur, w, h, fps, sar} of a container path (ffprobe in the container), cached by size/mtime."""
+    """{dur, w, h, fps, sar, start, vstart} of a container path (ffprobe in the container),
+    cached by size/mtime. fps is avg_frame_rate (r_frame_rate if that is unset); start is the
+    file's start_time and vstart the video stream's (seconds)."""
     key = _stat_key(path)
     if key and key in _PROBES:
         return _PROBES[key]
     r = subprocess.run(["docker", "exec", EDITOR, "ffprobe", "-v", "error", "-select_streams",
                         "v:0", "-show_entries",
-                        "stream=width,height,r_frame_rate,sample_aspect_ratio:format=duration",
+                        "stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,"
+                        "start_time:format=duration,start_time",
                         "-of", "json", path], capture_output=True, text=True,
                        timeout=PROBE_TIMEOUT)
     if r.returncode != 0:
         raise cl.Invalid(["ffprobe %s: %s" % (path, r.stderr.strip()[-300:])])
     j = json.loads(r.stdout or "{}")
     st = (j.get("streams") or [{}])[0]
-    out = {"dur": float((j.get("format") or {}).get("duration") or 0),
+    fmt = j.get("format") or {}
+    fps = st.get("avg_frame_rate")
+    if _ratio(fps, 0) <= 0:
+        fps = st.get("r_frame_rate") if _ratio(st.get("r_frame_rate"), 0) > 0 else "25/1"
+    out = {"dur": float(fmt.get("duration") or 0),
            "w": int(st.get("width") or 0), "h": int(st.get("height") or 0),
-           "fps": st.get("r_frame_rate") or "25/1", "sar": st.get("sample_aspect_ratio") or "1:1"}
+           "fps": fps, "sar": st.get("sample_aspect_ratio") or "1:1",
+           "start": _float(fmt.get("start_time")), "vstart": _float(st.get("start_time"))}
     if key:
         _PROBES[key] = out
     return out
@@ -548,19 +592,35 @@ def blur_impl(projdir, req):
                                                              len(no_hits))}
 
 
+RUN_KEYS = ("result", "tag", "rev", "hash")  # plan keys that do not change the picture or sound
+
+
+def plan_hash(plan):
+    """Hash of everything that makes the draft (marks that feed it, area, source, size)."""
+    body = {k: v for k, v in plan.items() if k not in RUN_KEYS}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
 def build_plan(proj, movie, src, area, result_file, tag):
+    """Render plan. Mark times are movie times; the first video frame is at t0 = the video
+    stream's start minus the file's (ffmpeg shifts both streams by the file start, so the
+    audio filter's t is movie time too), and draft frame k shows movie time t0 + k / fps."""
     marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
     fps = _ratio(src["fps"], 25.0)
+    t0 = max(0.0, src.get("vstart", 0.0) - src.get("start", 0.0))
     W, H = draft_size(src)
     title = proj.get("title") if _text(proj.get("title")) else projects.title_from_file(
         os.path.basename(movie))
-    return {"movie": movie, "title": title, "out_dir": DRAFT_DIR, "tag": tag,
+    plan = {"movie": movie, "title": title, "out_dir": DRAFT_DIR, "tag": tag,
             "result": claude_step.container_path(result_file),
-            "width": W, "height": H, "fps": src["fps"], "dim": DIM,
+            "width": W, "height": H, "src_width": src["w"], "fps": src["fps"],
+            "start_time": src.get("start", 0.0), "t0": t0, "dim": DIM,
             "af": mute_filter(silent_ranges(marks)), "overlays": cut_overlays(marks),
-            "blurs": {str(k): v for k, v in sorted(blur_frames(marks, fps).items())},
-            "pans": {str(k): v for k, v in sorted(pan_frames(marks, fps, area).items())},
+            "blurs": {str(k): v for k, v in sorted(blur_frames(marks, fps, t0).items())},
+            "pans": {str(k): v for k, v in sorted(pan_frames(marks, fps, area, t0).items())},
             "area": area, "rev": proj.get("rev", 0)}
+    plan["hash"] = plan_hash(plan)
+    return plan
 
 
 def _draft_output(res, movie, rev):
@@ -572,27 +632,28 @@ def draft_impl(projdir, req):
     proj = projects.load(req["root"], req["slug"])
     movie = _movie(req, proj)
     result_file = ss._scratch(projdir, "draft-result.json")
-    prev = ss._read_json(result_file)
-    if isinstance(prev, dict) and _text(prev.get("path")) and _text(prev.get("name")):
-        out = _draft_output(prev, movie, prev.get("rev", proj.get("rev", 0)))
-        if not validate_draft(out, projdir):
-            return out  # this run already made its draft: no new N
     src = probe(movie)
     if not (src["dur"] > 0 and src["w"] > 0 and src["h"] > 0):
         raise cl.Invalid(["ffprobe gave no duration/size for %s" % movie])
     marks = proj.get("marks") or []
     area = picture_area(projdir, movie, src) if has_pan(marks) else dict(pan.FULL)
     plan = build_plan(proj, movie, src, area, result_file, req.get("request_id") or "run")
+    prev = ss._read_json(result_file)
+    if isinstance(prev, dict) and not prev.get("pending"):
+        if (prev.get("hash") == plan["hash"] and _text(prev.get("path"))
+                and _text(prev.get("name"))):
+            out = _draft_output(prev, movie, prev.get("rev", plan["rev"]))
+            if not validate_draft(out, projdir):
+                return out  # this run already drafted these marks: no new N
+        os.unlink(result_file)  # an older draft (recorded before) or a bad file
+    # a pending result (draft.py stopped while publishing) is left for draft.py to finish
     plan_file = ss._scratch(projdir, "draft-plan.json")
     ss._write_json(plan_file, plan)
-    try:
-        os.unlink(result_file)
-    except FileNotFoundError:
-        pass
     rc, tail = ss._run("draft.py", draft_argv(plan_file), DRAFT_TIMEOUT,
                        ss._log(projdir, "draft"), on_kill=lambda: _pkill("draft.py", plan_file))
     res = ss._read_json(result_file)
-    if rc != 0 or not (isinstance(res, dict) and _text(res.get("path"))):
+    if rc != 0 or not (isinstance(res, dict) and _text(res.get("path"))
+                       and not res.get("pending") and res.get("hash") == plan["hash"]):
         raise cl.Invalid(["draft.py exit %s, no draft: %s" % (rc, tail)])
     res["rev"] = plan["rev"]
     ss._write_json(result_file, res)
@@ -631,7 +692,9 @@ def validate_marks(data, projdir):
             rows = ss._step_output(projdir, "words").get("mutes") or []
         except cl.Invalid as x:
             return e + x.errors
-        want = sum(1 for a in answers if a.get("action") in MODES) + len(rows)
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
+        actions = ss.scene_actions(dict(req, root=root))
+        want = sum(1 for a in answers if makes_mark(a, actions)) + len(rows)
         if len(ids) != want:
             e.append("%d marks written, %d expected (every answer and every mute)"
                      % (len(ids), want))
