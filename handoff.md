@@ -26,7 +26,7 @@ Start a new chat in the "Video editor" project with "continue" and read this fir
 - Known limits: delete projects/<slug>/rescan.json if VIT_THR, SAMPLE_EVERY or the detector change; render level 4.1 is wrong for 4K sources; the mark tool's approval ImportError fallback can hide a real import error.
 - Fixes found in the 2026-12-16 end-to-end test (all live): the runner guard ignored nothing → zombie ffmpeg in the container stalled the queue (guard now skips <defunct>); the mark tool (user claude-ops) could not open the runner's .lock (lock now opened read-only, and Ed had claude-ops added to group users: undo `sudo gpasswd -d claude-ops users`); /videos/out/drafts had no group write so old drafts could not be deleted (Ed: `chmod g+w`, undo `chmod g-w`). Backups: hal9000-ops/backups/approve-render-20261216/ (whole deploy, guard-zombie-fix/, lock-users-fix/).
 - Plan 3 tests passed: container smoke (length, h264 High 4.1 + aac 48k, mute silent, blur present, sync, Clean 2 never overwrites) and end to end on a 3-min Jerry Maguire clip (clean → Send notes → blocked by open note → render → runner restarted mid-render → one Clean file → fix re-render Clean 2, 0 failed checks). All test files deleted (Ed 2026-12-16).
-- Next: first full-length film (ask Ed which, by card), then Plan 4 music changer.
+- RUNNING (started 2026-12-16 07:38): first full-length clean job, Ed's pick Crystal Lake S01E06 (project crystal-lake-s01e06-kill-them-mommy-webdl-1080p). When ready: Ed reviews in the mark tool, Send notes, then Approve & render. Then Plan 4 music changer.
 - Later plans: 3 Approve & render (done), 4 music changer (optional, off by default), 5 Halloween migration. Then YouTube editor, then slideshow tool.
 
 ## Done: base container
