@@ -151,7 +151,7 @@ RENDER_STEPS = _build([
     ("check_file", "script", True),
     ("check_mutes", "script", True),
     ("check_joins", "batch", True),
-    ("check_picture", "script", True),
+    ("check_picture", "batch", True),
     ("render_report", "script", False),
 ])
 

@@ -45,6 +45,7 @@ batch_file and batch_ids. Per prompt the caller supplies:
     review: movie (container path), guide_file, scene_actions
     notes:  movie (container path)
     joins:  file (the rendered file, container path)
+    hits:   file (the rendered file, container path)
 
 Env: CLAUDE_BIN (else ~/.local/bin/claude if present, else `claude` on PATH),
 JOB_WORK (host work root, mounted at /work in the video-editor container),
@@ -420,6 +421,16 @@ def _check_join(a):
     return e
 
 
+HIT_ANSWERS = ("yes", "no", "unsure")
+
+
+def _check_hit(a):
+    """One picture-hit answer {id, nudity}: yes, no or unsure."""
+    if a.get("nudity") not in HIT_ANSWERS:
+        return ["nudity must be one of %s" % " / ".join(HIT_ANSWERS)]
+    return []
+
+
 LUCKY_DECISIONS = {"flag": ("ok", "cut"), "leave_cut": ("remove", "keep"),
                    "story_cut": ("keep", "split")}   # as lucky.DECISIONS
 LUCKY_NOTE_MAX = 120
@@ -448,7 +459,8 @@ def lucky_answer_errors(a, item):
 
 
 # prompt / step name -> per-answer check (list of problems)
-ANSWER_CHECKS = {"review": _check_review, "notes": _check_note, "joins": _check_join}
+ANSWER_CHECKS = {"review": _check_review, "notes": _check_note, "joins": _check_join,
+                 "hits": _check_hit}
 # the same for an already-recorded output (resume): old free-reason reviews stay valid
 LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True),
                  "notes": lambda a: _check_note(a, legacy=True)}

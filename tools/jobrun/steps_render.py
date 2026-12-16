@@ -60,6 +60,10 @@ check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_h
         Ed never sees nudity), and the report then says "Blur at m:ss missed; cut
         instead". A hit in a part Ed already decided (a Claude S/N flag he OK'd, or a
         left range whose N mark he deleted) is a line only, never a fix (ruling P29).
+        Every other hit range is shown to Claude first (prompts/hits.md, frames every 0.5 s
+        over the range +-0.5 s, at most HIT_FRAMES): "yes" or "unsure" is the problem and fix
+        above; "no" is no fix and a "Detector only at ...: Claude saw none" line in
+        detector_only (shown in the report's needs, not a failed check).
 render_report  Fixes from the checks of the first file -> fix-1.json (the snapshot with
         the fixes applied) and one Rerun("render", keys=["fix"]): the runner's reruns
         record caps it, so a request makes at most two files (Clean, then Clean 2; the
@@ -106,6 +110,11 @@ JOIN_BATCH = 3      # joins per Claude call (each has 22 frames)
 JOINS = "joins"      # scratch folder for join frames (deleted after the step)
 EXTEND = 0.5         # s a leaking cut is extended past its join
 HIT_PAD = 0.5        # s each side of a picture hit range that the fix cut covers
+HIT_EVERY = 0.5      # s between the frames Claude sees of a picture hit range
+HIT_W = 640          # px
+HIT_FRAMES = 12      # most frames of one hit range (a long range is spaced out evenly)
+HIT_BATCH = 6        # hit ranges per Claude call
+HITS = "hits"        # scratch folder for hit frames (deleted after the step)
 FIX_FILE = "fix-1.json"
 FIX_KEY = "fix"      # the runner's reruns budget: one fixed render per request
 FIXABLE_JOIN = ("leaked picture", "flash of cut shot")
@@ -665,7 +674,32 @@ def _check_joins(projdir, req):
                 summary="%d joins checked, %d problems" % (len(js), len(failed)))
 
 
+def hit_times(rg, length, pad=HIT_PAD, every=HIT_EVERY, cap=HIT_FRAMES):
+    """Frame times for a hit range: every 0.5 s over the range +- pad, inside the file, at
+    most `cap` of them (evenly spaced from the first to the last)."""
+    a, b = max(0.0, rg["start"] - pad), min(length, rg["end"] + pad)
+    n = max(1, int((b - a) / every + 1e-9)) + 1
+    ts = [round(a + k * every, 3) for k in range(n)]
+    if len(ts) > cap:
+        ts = [ts[int(round(k * (len(ts) - 1) / (cap - 1)))] for k in range(cap)]
+    return ts
+
+
+def _clear_hits(projdir, req):
+    folder = os.path.join(projdir, "scratch", HITS)
+    if os.path.exists(folder):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def check_picture_impl(projdir, req):
+    _clear_hits(projdir, req)  # left over from a stopped run
+    try:
+        return _check_picture(projdir, req)
+    finally:
+        _clear_hits(projdir, req)
+
+
+def _check_picture(projdir, req):
     r, ctx = _rendered(projdir, req)
     cuts, dur = ctx["cuts"], ctx["dur"]
     length = _length(projdir, r)
@@ -704,18 +738,40 @@ def check_picture_impl(projdir, req):
         a, b = approval.src_time(rg["start"], cuts), approval.src_time(rg["end"], cuts)
         fixes.append(dict({"kind": "cut", "start": round(max(0.0, a - HIT_PAD), 3),
                            "end": round(min(dur, b + HIT_PAD), 3)}, **extra))
-    # ruling P21: Ed never sees nudity, so a missed blur or pan is cut in the fixed render
-    for label, ts in groups:
-        for rg in V.hit_ranges(ts, length):
+    # ruling P21: Ed never sees nudity, so a missed blur or pan is cut in the fixed render.
+    # Claude confirms each range first: "no" is no fix (a detector_only line), "yes" and
+    # "unsure" are a problem and a fix (unsure = cut, Ed).
+    todo = [(label, rg) for label, ts in groups for rg in V.hit_ranges(ts, length)]
+    todo += [(None, rg) for rg in V.hit_ranges(left, length)]
+    folder = os.path.join(projdir, "scratch", HITS)
+    items = []
+    for k, (_, rg) in enumerate(todo, 1):
+        iid = "h%02d" % k
+        frames = grab_frames(r["file"], hit_times(rg, length), os.path.join(folder, iid),
+                             iid, HIT_W)
+        if frames:
+            items.append({"id": iid, "start": rg["start"], "end": rg["end"], "frames": frames})
+    asked = [it["id"] for it in items]
+    answers = (claude_step.run_batched("check_picture", items, "hits", {"file": r["file"]},
+                                       projdir, size=HIT_BATCH)["answers"] if items else [])
+    said = {a["id"]: a["nudity"] for a in answers}
+    detector_only = []
+    for k, (label, rg) in enumerate(todo, 1):
+        if said.get("h%02d" % k) == "no":
+            detector_only.append((rg["start"], "Detector only at %s: Claude saw none"
+                                  % where(rg, cuts)))
+        elif label:
             lines.append((rg["start"], "%s at %s" % (label, where(rg, cuts))))
             fix_cut(rg, missed=label.split()[0],
                     film=round(approval.src_time(rg["start"], cuts), 3))
-    for rg in V.hit_ranges(left, length):
-        lines.append((rg["start"], "Possible nudity left in at %s" % where(rg, cuts)))
-        fix_cut(rg)
+        else:
+            lines.append((rg["start"], "Possible nudity left in at %s" % where(rg, cuts)))
+            fix_cut(rg)
     failed = [line for _, line in sorted(lines, key=lambda x: x[0])]
     return {"ok": True, "file": r["name"], "step": step, "hits": len(times), "failed": failed,
-            "fixes": fixes,
+            "fixes": fixes, "asked": asked,
+            "answers": [{"id": a["id"], "nudity": a["nudity"]} for a in answers],
+            "detector_only": [line for _, line in sorted(detector_only, key=lambda x: x[0])],
             "summary": "%d picture hits, %d problems" % (len(times), len(failed))}
 
 
@@ -774,6 +830,7 @@ def render_report_impl(projdir, req):
     if first_line:
         needs.append(first_line)
     needs += missed
+    needs += [x for x in outs["picture"].get("detector_only") or [] if isinstance(x, str)]
     needs += [x for x in outs["file"].get("notes") or [] if isinstance(x, str)]
     needs.append(MUSIC_ON if proj.get("music_tools") else MUSIC_OFF)
     if proj.get("rev") != approved:
@@ -867,7 +924,11 @@ def validate_check_picture(data, projdir):
     if not all(f.get("kind") == "cut" and _num(f.get("start")) and _num(f.get("end"))
                and f["start"] < f["end"] for f in data["fixes"]):
         e.append("a picture fix is {kind: cut, start < end}")
-    return e
+    asked, answers, only = data.get("asked"), data.get("answers"), data.get("detector_only")
+    if not (isinstance(asked, list) and isinstance(answers, list) and isinstance(only, list)
+            and all(sd._text(x) for x in only)):
+        return e + ["asked, answers and detector_only must be lists"]
+    return e + claude_step.answer_errors(answers, asked, "hits")
 
 
 def validate_render_report(data, projdir):

@@ -13,7 +13,7 @@ CLEAN_IDS = ["guides", "subs", "scan", "scan2", "candidates", "review", "words",
 NOTES_IDS = ["notes", "marks", "blur", "draft", "verify_mutes", "verify_picture", "report"]
 RENDER_SPEC = [("render_check", "script", False), ("render", "script", True),
                ("check_file", "script", True), ("check_mutes", "script", True),
-               ("check_joins", "batch", True), ("check_picture", "script", True),
+               ("check_joins", "batch", True), ("check_picture", "batch", True),
                ("render_report", "script", False)]
 
 

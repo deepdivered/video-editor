@@ -31,7 +31,13 @@ STUB = os.path.join(HERE, "stub_claude.py")
 DUR = 600.0
 SRC = {"dur": DUR, "w": 1920, "h": 1080, "fps": "25/1", "sar": "1:1", "start": 0.0,
        "vstart": 0.0, "matrix": "bt709"}
-JOIN_OK = [{"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9}}]
+JOIN_OK = [{"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9,
+                                           "nudity": "yes"}}]   # nudity: the hits answers
+
+
+def hits_plan(word):
+    """Claude plan: the joins call is clean, the next call (the picture hits) answers `word`."""
+    return [JOIN_OK[0], {"answer_all": True, "answer": {"nudity": word}}]
 
 
 def C(i, a, b, **kw):
@@ -227,7 +233,7 @@ class BriefTests(Base):
         self.assertEqual([(s.id, s.kind, s.heavy) for s in cl.RENDER_STEPS], [
             ("render_check", "script", False), ("render", "script", True),
             ("check_file", "script", True), ("check_mutes", "script", True),
-            ("check_joins", "batch", True), ("check_picture", "script", True),
+            ("check_joins", "batch", True), ("check_picture", "batch", True),
             ("render_report", "script", False)])
         self.assertIs(runner.STEPS["render"], cl.RENDER_STEPS)
 
@@ -566,6 +572,60 @@ class CheckTest(Base):
         scans = [c for c in self.calls if c[0] in ("rescan", "vit")]
         self.assertEqual(scans[0][2], [[0.0, 590.0]])
 
+    def test_picture_hit_claude_no_is_not_a_problem(self):
+        self.claude(hits_plan("no"))
+        self.steps_to("check_joins")
+        self.rescan = [50.0, 50.5, 51.0]                  # file 50 s = film 60 s
+        data = self.step("check_picture")
+        self.assertEqual(data["failed"], [])
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["detector_only"],
+                         ["Detector only at file 0:50–0:51 (film 1:00–1:01): Claude saw none"])
+        self.assertEqual(data["asked"], ["h01"])
+        self.assertEqual(cl.VALIDATORS["check_picture"](data, self.projdir), [])
+        frames = [c for c in self.calls if c[0] == "frames" and c[2] == "h01"][0]
+        self.assertEqual(frames[3], [49.5, 50.0, 50.5, 51.0, 51.5, 52.0])   # 2 per s, range 50-51.5 +-0.5 s
+        self.assertEqual(frames[4], 640)
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "scratch", "hits")))
+        # the report shows the line but it is not a failed check
+        self.step("render_report")
+        job = self.project()["job"]
+        self.assertIn(data["detector_only"][0], job["needs"])
+        self.assertEqual(job["state"], "rendered")
+
+    def test_picture_hit_unsure_cuts(self):
+        self.claude(hits_plan("unsure"))
+        self.steps_to("check_joins")
+        self.rescan = [50.0, 50.5, 51.0]
+        data = self.step("check_picture")
+        self.assertEqual(data["failed"],
+                         ["Possible nudity left in at file 0:50–0:51 (film 1:00–1:01)"])
+        self.assertEqual(data["fixes"], [{"kind": "cut", "start": 59.5, "end": 62.0}])
+        self.assertEqual(data["detector_only"], [])
+
+    def test_picture_kept_part_not_asked(self):
+        self.claude(hits_plan("no"))
+        self.steps_to("check_joins")
+        before = self.claude_count()
+        self.write_project(marks=self.live_marks, rev=7,
+                           left_ranges=[{"start": 58.0, "end": 63.0}])
+        self.rescan = [50.0]
+        data = self.step("check_picture")
+        self.assertEqual(self.claude_count(), before)     # nothing to ask
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["failed"],
+                         ["Possible nudity left in at file 0:50 (film 1:00): you kept this part"])
+        self.assertEqual((data["asked"], data["detector_only"]), ([], []))
+
+    def test_picture_frames_capped_for_a_long_range(self):
+        self.claude(hits_plan("yes"))
+        self.steps_to("check_joins")
+        self.rescan = [float(t) for t in range(100, 130, 3)]   # one range, 30 s
+        self.step("check_picture")
+        frames = [c for c in self.calls if c[0] == "frames" and c[2] == "h01"][0]
+        self.assertEqual(len(frames[3]), R.HIT_FRAMES)
+        self.assertEqual((frames[3][0], frames[3][-1]), (99.5, 128.0))
+
     def test_picture_hit_in_a_blur_is_cut_instead(self):
         # ruling P21: Ed never sees nudity; a missed blur is cut in the fixed render
         self.req["marks"] = self.req["marks"] + [
@@ -641,7 +701,8 @@ class FinalWaveTest(Base):
             return real(projdir, path, ranges, step) if len(seen) == 1 else []
         self.claude([{"answer_all": True,
                       "answer": {"ok": False, "issue": "leaked picture", "conf": 0.8}},
-                     {"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9}}])
+                     {"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9,
+                                                    "nudity": "yes"}}])
         with mock.patch.object(R, "rescan_hits", rescan):
             self.assertEqual(self.run_job(), "done")
         needs = self.project()["job"]["needs"]
