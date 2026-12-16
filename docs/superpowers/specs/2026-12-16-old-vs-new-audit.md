@@ -89,7 +89,7 @@ Date: 2026-12-16. Read-only audit (nothing changed, nothing run).
 11. **Story read** (changed the same day): runs on EVERY film, in this order:
     1. **Hearing-impaired subtitles exist:** Claude reads the whole file (the sound notes plus the story) and lists the likely nudity and sex spots. Only those spots get frame checks.
     2. **Only normal subtitles exist:** Claude reads them and works out, from the story, where a nude or sex scene is likely.
-    3. **No subtitles at all:** Claude does the quick whole-film frame look (one frame every 10-15 s).
+    3. **No subtitles at all** (common with TV episodes): Claude reads the Whisper transcript the swear step already makes, AND does the quick whole-film frame look (one frame every 10-15 s), because the transcript has no sound notes.
 
     The detectors still run in every case.
 12. **Alerts:** YES. Email or text when a job is done or needs Ed, using the old mail settings with the password moved into the secrets folder.
