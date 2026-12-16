@@ -48,4 +48,9 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
 - Scene detector (Ed, 2026-12-16): PySceneDetect 0.7.4 is installed in the video-editor venv and nothing uses it yet.
   - Gallery scenes come from it. A gallery "scene" is a detected scene, and the cuts inside the same detected scene, or inside detected scenes that touch, are shown together. The 10 s gap rule is only a fallback for when detection is missing.
   - Shot changes are found once per project and cached.
-  - Later, its own design: process a movie scene by scene in batches, so jobs work through the film one detected scene at a time.
+  - Approved by Ed: one scene-detection pass per film in the clean job, cached. It is used to:
+    1. tell Claude the scene and shot boundaries around each cut (lucky edges, review);
+    2. snap cut edges to a nearby camera change;
+    3. group gallery scenes.
+    This is why the detector was installed: to find where nudity scenes really start and end.
+  - Dropped (Claude's advice, Ed agreed): processing the movie scene by scene in batches. The whole-file scans are faster as one pass.
