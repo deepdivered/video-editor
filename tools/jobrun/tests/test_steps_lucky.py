@@ -371,12 +371,32 @@ class AskEd(Base):
             with self.assertRaises(SystemExit):
                 runner.IMPLS["ask_ed"](self.projdir, self.req)
         after = self.marks()
-        with open(os.path.join(self.projdir, "scratch", "ask_ed.json")) as f:
-            self.assertTrue(json.load(f)["applying"])
+        self.assertIn(cm.exception.gallery_id,
+                      projects.load(self.root, self.slug)["applied_answers"])   # same write
         data = self.run_step("ask_ed")
         self.assertEqual(self.marks(), after)                      # not applied again
         self.assertFalse([l for l in data["lines"] if "you changed this mark" in l])
         self.assertEqual(data["asked"], 2)
+
+    def test_ask_ed_killed_before_apply_with_ed_save_still_applies(self):
+        self.review_with_unsure()
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.answer(cm.exception.gallery_id, lambda fr: "skip")
+
+        def killed(*a, **k):
+            raise SystemExit(143)            # stopped before the marks were written
+        with mock.patch.object(projects, "update_marks", killed):
+            with self.assertRaises(SystemExit):
+                runner.IMPLS["ask_ed"](self.projdir, self.req)
+        # Ed saves an unrelated mark meanwhile: the rev moves
+        ms = self.marks() + [{"id": "x", "mode": "N", "start": 300, "end": 301, "by": "ed"}]
+        projects.save_marks(self.root, self.slug, ms, None)
+        data = self.run_step("ask_ed")
+        self.assertNotIn("Gallery answer was applied before a restart", data["lines"])
+        ms = {m["id"]: m for m in self.marks()}
+        self.assertTrue(ms["l"].get("touched"))                    # Ed's Skip cells applied
+        self.assertTrue([m for m in ms.values() if m.get("by") == "ed" and m["mode"] == "C"])
 
     def test_ask_ed2_after_recheck(self):
         self.put_marks([flag("f1", 10, 12)])

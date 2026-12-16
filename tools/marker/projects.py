@@ -140,15 +140,27 @@ def _new_id():
     return 'm' + os.urandom(4).hex()
 
 
-def update_marks(root, slug, fn):
+APPLIED_MAX = 20
+
+
+def update_marks(root, slug, fn, token=None):
     """Under the project lock: give id-less marks an id, call fn(marks copy) -> new marks, write, bump rev once.
 
-    Returns the new rev. When the result equals the stored marks nothing is written (rev unchanged)."""
+    Returns the new rev. When the result equals the stored marks nothing is written (rev unchanged).
+    token: an apply token (a gallery id) added to applied_answers (the last APPLIED_MAX) in the
+    SAME write as the marks, even when the marks did not change (then rev stays): a resumed step
+    checks applied(token) to know its answer is already in the marks."""
     with _lock(root, slug):
-        return _update_marks(root, slug, fn)
+        return _update_marks(root, slug, fn, token)
 
 
-def _update_marks(root, slug, fn):
+def applied(proj, token):
+    """Did an update_marks(..., token=token) write its marks? (Never judged by rev: Ed's saves move it.)"""
+    done = proj.get('applied_answers') if isinstance(proj, dict) else None
+    return isinstance(done, list) and token in done
+
+
+def _update_marks(root, slug, fn, token=None):
     """update_marks for a caller that already holds the project lock."""
     proj = load(root, slug)
     before = proj.get('marks') or []
@@ -157,9 +169,17 @@ def _update_marks(root, slug, fn):
         if isinstance(m, dict) and not m.get('id'):
             m['id'] = _new_id()
     after = fn(marks)
+    fields = {}
+    if token is not None:
+        done = [t for t in proj.get('applied_answers') or [] if t != token] + [token]
+        fields['applied_answers'] = done[-APPLIED_MAX:]
     if after == before:
+        if fields:
+            proj.update(fields)
+            _write(root, slug, proj)
         return proj.get('rev', 0)
-    return _update(root, slug, {'marks': after})['rev']
+    fields['marks'] = after
+    return _update(root, slug, fields)['rev']
 
 
 NOTE_SNAPSHOT_KEYS = ('id', 'mode', 'start', 'end', 'status', 'note', 'gain_db', 'pts')

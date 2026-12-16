@@ -24,9 +24,9 @@ ask_ed / ask_ed2 (after lucky_review / lucky_recheck) ask Ed about the held-back
         a gallery folder that is gone is built again). With the answer: gallery.apply_ask and then
         lucky.apply_lucky on its unsure answers (the partly answered items: unsure = cut), in ONE
         projects.update_marks call. Every C mark Ed's cells changed or decided gets touched: true,
-        so a later lucky pass leaves it alone. Output {ok, asked, lines, needs}. A pending record
-        {applying, rev} is written before update_marks and the output after it, so a resume
-        (even one killed between the two) never applies the answer twice.
+        so a later lucky pass leaves it alone. Output {ok, asked, lines, needs}. update_marks writes
+        the gallery id into project.json applied_answers in the same write as the marks; a resume
+        that finds it (killed before the output was recorded) never applies the answer twice.
 Lines and notes may say plainly what is seen (Ed 2026-12-16); Ed is never shown unblurred nude frames.
 """
 import json
@@ -202,7 +202,7 @@ def _ask(step_id, projdir, req):
     shown = _read(os.path.join(gdir, "gallery.json")) or {}
     frames = [f for f in shown.get("frames") or [] if isinstance(f, dict)]
     proj = projects.load(root, slug)
-    if steps_gallery.applied_before(rec, proj):   # killed after the marks were written
+    if projects.applied(proj, gid):   # killed after the marks write (token, never rev)
         out = {"ok": True, "asked": len(items), "gallery": gid,
                "lines": [steps_gallery.RESTART_LINE], "needs": [],
                "summary": "%d asked, answer applied before a restart" % len(items)}
@@ -224,9 +224,8 @@ def _ask(step_id, projdir, req):
         got["needs"] = [l for l in lines if l.startswith(("Marks changed", "Gallery answer for"))
                         or "not fully answered" in l] + more
         return after
-    base = {k: v for k, v in rec.items() if k not in ("applying", "rev", "out")}
-    _write(path, dict(base, applying=True, rev=proj.get("rev", 0)))
-    projects.update_marks(root, slug, fn)
+    base = {k: v for k, v in rec.items() if k != "out"}
+    projects.update_marks(root, slug, fn, token=gid)   # the token is written with the marks
     out = {"ok": True, "asked": len(items), "gallery": gid, "lines": got["lines"],
            "needs": got["needs"], "summary": "%d asked, answer applied" % len(items)}
     return _done(root, slug, path, base, gid, out)
@@ -236,7 +235,7 @@ def _done(root, slug, path, rec, gid, out):
     """Keep the output in the record (a resume returns it), drop the Ready line, add the
     Needs and log lines."""
     from jobrun import steps_gallery
-    _write(path, dict({k: v for k, v in rec.items() if k not in ("applying", "rev")}, out=out))
+    _write(path, dict(rec, out=out))
     projects.remove_needs(root, slug, [steps_gallery.READY + steps_gallery.url_of(gid)])
     if out["needs"]:
         projects.add_needs(root, slug, out["needs"])

@@ -858,6 +858,44 @@ class WaitingTest(Base):
         runner.watch(self.root)
         self.assertEqual(self.applies(), [])
 
+    def apply_step(self):
+        from jobrun import steps_gallery
+        projdir = os.path.join(self.root, self.slug, "runs", "apply1")
+        req = {"kind": "apply", "slug": self.slug, "gallery": self.RID, "root": self.root,
+               "projdir": projdir, "request_id": "apply1"}
+        with mock.patch.object(steps_gallery, "film_length", lambda movie: 600.0):
+            return steps_gallery.gallery_apply_impl(projdir, req)
+
+    def test_apply_restart_uses_token_not_rev(self):
+        self.review(answer={"frames": [{"t": 99.5, "choice": "skip"}]})
+        # killed before the marks were written, Ed saves meanwhile: still applied
+        with mock.patch.object(projects, "update_marks", mock.Mock(side_effect=SystemExit(143))):
+            with self.assertRaises(SystemExit):
+                self.apply_step()
+        ms = projects.load(self.root, self.slug)["marks"] + [
+            {"id": "x", "mode": "N", "start": 300.0, "end": 301.0, "by": "ed"}]
+        projects.save_marks(self.root, self.slug, ms, None)
+        out = self.apply_step()
+        cut = [m for m in projects.load(self.root, self.slug)["marks"] if m["mode"] == "C"]
+        self.assertEqual([(m["start"], m["end"]) for m in cut], [(99.25, 104.0)])
+        self.assertNotIn("Gallery answer was applied before a restart", out["lines"])
+
+    def test_apply_restart_after_commit_not_reapplied(self):
+        self.review(answer={"frames": [{"t": 99.5, "choice": "skip"}]})
+        real = projects.update_marks
+
+        def killed(*a, **k):
+            real(*a, **k)
+            raise SystemExit(143)
+        with mock.patch.object(projects, "update_marks", killed):
+            with self.assertRaises(SystemExit):
+                self.apply_step()
+        after = projects.load(self.root, self.slug)["marks"]
+        self.assertIn(self.RID, projects.load(self.root, self.slug)["applied_answers"])
+        out = self.apply_step()
+        self.assertEqual(projects.load(self.root, self.slug)["marks"], after)
+        self.assertEqual(out["lines"], ["Gallery answer was applied before a restart"])
+
     def test_failed_apply_not_requeued(self):
         self.review(answer={"frames": []})
         runner.watch(self.root)

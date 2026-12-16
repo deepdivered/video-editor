@@ -440,20 +440,6 @@ def _finish_apply(root, slug, gid, out):
     return out
 
 
-def applying(path, extra):
-    """Write the pending record {.., applying: true, rev: <rev before>} before update_marks."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    _write_atomic(path, json.dumps(dict(extra, applying=True), ensure_ascii=False))
-
-
-def applied_before(rec, proj):
-    """A pending record whose rev is no longer the stored rev: the marks were written (the
-    answer is already in them) before a restart; never apply it again. Same rev: nothing was
-    written, so applying again is safe."""
-    return (isinstance(rec, dict) and rec.get("applying") is True
-            and isinstance(rec.get("rev"), int) and proj.get("rev", 0) != rec["rev"])
-
-
 RESTART_LINE = "Gallery answer was applied before a restart"
 
 
@@ -478,7 +464,8 @@ def gallery_apply_impl(projdir, req):
     render = (answer.get("render") is True and shown.get("render_button") is True
               and shown.get("kind") == KIND)
     proj = projects.load(root, slug)
-    if applied_before(rec, proj):
+    os.makedirs(os.path.dirname(recp), exist_ok=True)
+    if projects.applied(proj, gid):   # killed after the marks write: never apply again
         out = {"ok": True, "gallery": gid, "lines": [RESTART_LINE], "needs": [],
                "render": render, "summary": RESTART_LINE}
         _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
@@ -494,8 +481,7 @@ def gallery_apply_impl(projdir, req):
         after, lines = gallery.apply_answer(marks, frames, answer, length)
         got["lines"] = lines
         return gallery.touch_changed(marks, after)
-    applying(recp, {"gallery": gid, "rev": proj.get("rev", 0)})
-    projects.update_marks(root, slug, fn)
+    projects.update_marks(root, slug, fn, token=gid)   # the token is written with the marks
     lines = got["lines"]
     needs = [l for l in lines if l.startswith("Marks changed")]
     out = {"ok": True, "gallery": gid, "lines": lines, "needs": needs,
