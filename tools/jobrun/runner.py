@@ -1,0 +1,424 @@
+"""Job runner: takes queued requests one at a time and walks the fixed checklist.
+
+Queue: <root>/queue/<stamp>-<slug>-<kind>.json, written by the mark tool
+(projects.queue_request). <root> is $JOB_WORK/projects. Dotfiles are ignored.
+After a job the request moves to queue/done/ or queue/failed/; nothing in
+failed/ is run again on its own.
+
+Run folder (ruling R1): projdir = <root>/<slug>/runs/<request file stem>/.
+A copy of the request is kept there as request.json; step outputs go to
+projdir/steps/NN-<id>.json (checklist.out_path). After a restart the same
+request file is still in queue/, so the same folder is used and next_step()
+continues at the first step without a valid output.
+
+Step implementations (later tasks): `impl` maps step id -> callable(projdir, req)
+returning the step's output data (a dict). The runner validates and writes it
+with checklist.record; an impl never writes its own NN-<id>.json. `req` is the
+request body (kind, slug, made_at, and for clean: movie, filters) plus:
+    req['root']        projects root (for projects.load / job_update / update_marks)
+    req['slug']        project slug
+    req['projdir']     this run's folder (same as the projdir argument)
+    req['request_id']  the request file stem (the run folder's name)
+One impl serves both checklists; an impl that differs by job (e.g. `marks`,
+ruling R6) branches on req['kind']. Register impls in IMPLS with register_impl
+(main() imports the impl modules in _load_impls()).
+
+Per step: wait on the guard if the step is heavy, call the impl, record().
+An invalid result or an exception gets one more try; a second failure sets
+job.state 'needs you' with needs ['<id>: <errors>'] and stops. A step with no
+impl stops the same way. An impl may raise checklist.Rerun(from_step, reason):
+the runner applies reset_from and carries on, at most once per raising step
+per run (counted in projdir/steps/reruns.json); a second Rerun from the same
+step stops the job as 'needs you'. The runner sets 'running' and the current
+step; it never sets 'ready' (the report step does).
+
+Usage: python3 runner.py --once   (process at most one request, then exit)
+       python3 runner.py --loop   (service: poll the queue every 10 s)
+"""
+import argparse
+import json
+import os
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (os.path.dirname(HERE), os.path.join(os.path.dirname(HERE), "marker")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import guard  # noqa: E402
+import projects  # noqa: E402
+
+STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS}
+LOCK = ".running"
+BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
+GUARD_POLL = 60         # seconds between guard checks while waiting
+QUEUE_POLL = 10         # seconds between queue checks in --loop
+MAX_NEEDS_TEXT = 600
+
+IMPLS = {}
+
+
+def register_impl(step_id, fn):
+    IMPLS[step_id] = fn
+
+
+def _load_impls():
+    """Import the modules that call register_impl (added by later tasks)."""
+
+
+def _say(msg):
+    print(msg, flush=True)
+
+
+# ---- queue ----
+
+def _read_request(path):
+    """Parsed request dict, or None if empty/unparseable. Raises FileNotFoundError."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _mkdirs(path):
+    """makedirs with projects' umask-proof 2775 for every level we create."""
+    missing = []
+    while not os.path.isdir(path):
+        missing.append(path)
+        path = os.path.dirname(path)
+    for p in reversed(missing):
+        projects._mkdir(p)
+
+
+def _move(path, sub):
+    d = os.path.join(os.path.dirname(path), sub)
+    _mkdirs(d)
+    dest = os.path.join(d, os.path.basename(path))
+    os.replace(path, dest)
+    return dest
+
+
+def pick(queue_dir, sleep=time.sleep, clock=time.monotonic, wait=BAD_FILE_WAIT):
+    """Path of the oldest readable request, or None.
+
+    Dotfiles are skipped. An empty or unparseable file (a request still being
+    written) is re-read every second for up to `wait` seconds; if it is still
+    bad it moves to failed/ and the next file is tried.
+    """
+    try:
+        names = sorted(n for n in os.listdir(queue_dir)
+                       if n.endswith(".json") and not n.startswith("."))
+    except FileNotFoundError:
+        return None
+    for name in names:
+        path = os.path.join(queue_dir, name)
+        if not os.path.isfile(path):
+            continue
+        start = clock()
+        while True:
+            try:
+                if _read_request(path) is not None:
+                    return path
+            except FileNotFoundError:
+                break
+            if clock() - start >= wait:
+                try:
+                    _move(path, "failed")
+                    _say("request %s still empty or not JSON after %d s: moved to failed/"
+                         % (name, wait))
+                except FileNotFoundError:
+                    pass
+                break
+            sleep(1)
+    return None
+
+
+# ---- lock ----
+
+def _runner_alive(pid):
+    """True if pid is a live process that looks like a runner (pids get reused)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return b"runner.py" in f.read()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def acquire_lock(queue_dir):
+    """Create queue/.running (O_EXCL) holding our pid. Takes over a stale lock."""
+    path = os.path.join(queue_dir, LOCK)
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o664)
+        except FileExistsError:
+            try:
+                with open(path) as f:
+                    held = f.read().strip()
+                age = time.time() - os.path.getmtime(path)
+            except FileNotFoundError:
+                continue
+            if held.isdigit():
+                if _runner_alive(int(held)):
+                    return False
+            elif age < 10:  # just created, pid not written yet
+                return False
+            _say("taking over stale lock (pid %s)" % (held or "?"))
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write("%d\n" % os.getpid())
+        return True
+    return False
+
+
+def release_lock(queue_dir):
+    path = os.path.join(queue_dir, LOCK)
+    try:
+        with open(path) as f:
+            if f.read().strip() != str(os.getpid()):
+                return
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+# ---- one job ----
+
+def _write_json(path, obj):
+    d = os.path.dirname(path)
+    _mkdirs(d)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _reruns_path(projdir):
+    return os.path.join(projdir, "steps", "reruns.json")
+
+
+def _load_reruns(projdir):
+    try:
+        with open(_reruns_path(projdir), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _summary(data):
+    if isinstance(data, dict):
+        s = data.get("summary")
+        if isinstance(s, str) and s.strip():
+            return s.strip()
+        counts = ["%s=%d" % (k, len(v)) for k, v in data.items()
+                  if isinstance(v, list) and k != "ok"]
+        if counts:
+            return ", ".join(counts)
+    return "ok"
+
+
+def _wait_guard(log, busy, ram_ok, sleep, poll):
+    """Block until no heavy job runs and RAM is free. Logs once per reason."""
+    said = None
+    while True:
+        what = busy()
+        if what:
+            reason = "waiting: %s is running" % what
+        elif not ram_ok():
+            reason = "waiting: less than 3 GB RAM available"
+        else:
+            return
+        if reason != said:
+            log(reason)
+            said = reason
+        sleep(poll)
+
+
+def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
+            sleep=time.sleep, poll=GUARD_POLL):
+    """Walk `steps` for one request. Returns 'done' or 'needs you'."""
+    root, slug, projdir = req["root"], req["slug"], req["projdir"]
+    total = len(steps)
+
+    def log(line):
+        _say("[%s] %s" % (slug, line))
+        projects.job_update(root, slug, log=line)
+
+    def stop(step, errors):
+        text = "; ".join(str(e) for e in errors) or "failed"
+        if len(text) > MAX_NEEDS_TEXT:
+            text = text[:MAX_NEEDS_TEXT] + "..."
+        line = "%s: %s" % (step.id, text)
+        _say("[%s] needs you: %s" % (slug, line))
+        projects.job_update(root, slug, state="needs you", step=step.id,
+                            needs=[line], log="%d/%d %s: needs you: %s"
+                            % (step.n, total, step.id, text))
+        return "needs you"
+
+    projects.job_update(root, slug, state="running", needs=[])
+    while True:
+        step = cl.next_step(projdir, steps)
+        if step is None:
+            return "done"
+        projects.job_update(root, slug, state="running", step=step.id)
+        fn = impl.get(step.id)
+        if fn is None:
+            return stop(step, ["no implementation for %s" % step.id])
+        errors = None
+        rerun = None
+        for attempt in (1, 2):
+            if step.heavy:
+                _wait_guard(log, busy, ram_ok, sleep, poll)
+            try:
+                data = fn(projdir, req)
+                cl.record(projdir, step, data)
+                errors = None
+                break
+            except cl.Rerun as r:
+                rerun = r
+                break
+            except cl.Invalid as e:
+                errors = e.errors or ["invalid output"]
+            except Exception as e:  # a crashing impl counts as an invalid attempt
+                errors = ["%s: %s" % (type(e).__name__, e)]
+            if attempt == 1:
+                log("%d/%d %s: try 1 failed, running once more: %s"
+                    % (step.n, total, step.id, "; ".join(map(str, errors))[:MAX_NEEDS_TEXT]))
+        if rerun is not None:
+            reruns = _load_reruns(projdir)
+            if reruns.get(step.id, 0) >= 1:
+                return stop(step, ["asked for a second rerun from %s: %s"
+                                   % (rerun.from_step, rerun.reason)])
+            try:
+                cl.reset_from(projdir, steps, rerun.from_step)
+            except KeyError:
+                return stop(step, ["asked to rerun from unknown step %r: %s"
+                                   % (rerun.from_step, rerun.reason)])
+            reruns[step.id] = reruns.get(step.id, 0) + 1
+            _write_json(_reruns_path(projdir), reruns)
+            log("%d/%d %s: rerun from %s: %s"
+                % (step.n, total, step.id, rerun.from_step, rerun.reason))
+            continue
+        if errors:
+            return stop(step, errors)
+        log("%d/%d %s: %s" % (step.n, total, step.id, _summary(data)))
+
+
+def _project_exists(root, slug):
+    try:
+        return os.path.isfile(projects._path(root, slug))
+    except ValueError:
+        return False
+
+
+def run_once(root, impl=None, **opts):
+    """Process at most one request.
+
+    Returns None (queue empty), 'locked' (another runner holds the lock),
+    'done', 'needs you' or 'failed' (bad request or runner error).
+    """
+    impl = IMPLS if impl is None else impl
+    qd = os.path.join(root, "queue")
+    if not os.path.isdir(qd):
+        return None
+    if not acquire_lock(qd):
+        return "locked"
+    try:
+        path = pick(qd)
+        if path is None:
+            return None
+        try:
+            body = _read_request(path)
+        except FileNotFoundError:
+            return None
+        name = os.path.basename(path)
+        slug = body.get("slug") if body else None
+        kind = body.get("kind") if body else None
+        if kind not in STEPS or not _project_exists(root, slug):
+            _say("request %s: bad kind %r or no project %r: moved to failed/"
+                 % (name, kind, slug))
+            _move(path, "failed")
+            return "failed"
+        stem = name[:-len(".json")]
+        projdir = os.path.join(root, slug, "runs", stem)
+        _write_json(os.path.join(projdir, "request.json"), body)
+        req = dict(body, root=root, slug=slug, projdir=projdir, request_id=stem)
+        _say("[%s] start %s job (%s)" % (slug, kind, stem))
+        try:
+            result = run_job(req, STEPS[kind], impl, **opts)
+        except Exception as e:
+            _say(traceback.format_exc())
+            try:
+                projects.job_update(root, slug, state="needs you",
+                                    needs=["runner error: %s: %s" % (type(e).__name__, e)])
+            except Exception:
+                pass
+            result = "failed"
+        _move(path, "done" if result == "done" else "failed")
+        _say("[%s] %s" % (slug, result))
+        return result
+    finally:
+        release_lock(qd)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--once", action="store_true", help="process at most one request and exit")
+    g.add_argument("--loop", action="store_true", help="poll the queue every 10 s")
+    ap.add_argument("--root", help="projects root (default $JOB_WORK/projects)")
+    a = ap.parse_args(argv)
+    root = a.root
+    if not root:
+        work = os.environ.get("JOB_WORK")
+        if not work:
+            ap.error("set JOB_WORK or pass --root")
+        root = os.path.join(work, "projects")
+    _load_impls()
+    if a.once:
+        r = run_once(root)
+        _say("result: %s" % (r or "queue empty"))
+        return 0
+    while True:
+        try:
+            r = run_once(root)
+        except Exception:
+            _say(traceback.format_exc())
+            r = None
+        if r in (None, "locked"):
+            time.sleep(QUEUE_POLL)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

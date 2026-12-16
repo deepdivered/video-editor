@@ -1,0 +1,20 @@
+[Unit]
+Description=Movie job runner (mark tool queue -> fixed checklist, one job at a time)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=claude-code
+Group=users
+UMask=0002
+Nice=19
+WorkingDirectory=/srv/mergerfs/storage/storage/videos/library/editor/work/tools/jobrun
+Environment=JOB_WORK=/srv/mergerfs/storage/storage/videos/library/editor/work
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 runner.py --loop
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
