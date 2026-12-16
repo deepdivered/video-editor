@@ -544,7 +544,7 @@ var RVUI = (function () {
   function openJob() {
     var b = jobPanel(), sp = $id('setp');
     close(); if (sp) sp.hidden = true;
-    J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false; J.lucky = false; J.auto = false;
+    J.drawnStep = 0; J.step = 1; J.movie = null; J.data = null; J.prof = null; J.open = {}; J.busy = false; J.lucky = false; J.auto = false;
     b.hidden = false;
     document.body.classList.add('rvj-on');
     drawJob();
@@ -573,6 +573,9 @@ var RVUI = (function () {
   }
   function drawJob() {
     var b = J.box, body = b.querySelector('.rvj-body'), next = b.querySelector('.rvj-next'), back = b.querySelector('.rvj-back');
+    // Redrawing on the same step (a tick, a choice) keeps where Ed had scrolled to; a new step starts at the top.
+    var keep = J.drawnStep === J.step ? body.scrollTop : 0;
+    J.drawnStep = J.step;
     jobErr('');
     body.textContent = '';
     b.querySelector('.rvj-t').textContent = 'Start job · ' + ['', '1 Movie', '2 What to do', '3 Go'][J.step];
@@ -583,6 +586,7 @@ var RVUI = (function () {
     if (J.step === 1) drawMovies(body);
     else if (J.step === 2) drawFilters(body);
     else drawGo(body);
+    body.scrollTop = keep;
   }
   function drawMovies(body) {
     var M = J.data.movies || [];
@@ -672,6 +676,9 @@ var RVUI = (function () {
       ms.appendChild(fl);
       if (J.missing && P.music.folder !== J.missing) ms.appendChild(el('div', 'rvj-warn', 'Your saved folder "' + J.missing + '" is gone, so this uses "' + P.music.folder + '". Pick one and Save as default to keep it.'));
     }
+    var hs = sec(body, 'Hands-off');
+    hs.appendChild(tick("I'm feeling lucky", J.lucky, function (on) { J.lucky = on; if (!on) J.auto = false; drawJob(); }).label);
+    if (J.lucky) hs.appendChild(tick('Auto render', J.auto, function (on) { J.auto = on; }).label);
     var bb = el('div', 'rvj-row');
     var rs = el('button', null, "Reset to Ed's rule");
     rs.onclick = function () { J.prof = JSON.parse(JSON.stringify(J.data.defaults)); fixFolder(); drawJob(); };
@@ -686,9 +693,6 @@ var RVUI = (function () {
     };
     bb.appendChild(rs); bb.appendChild(sv);
     body.appendChild(bb);
-    var hs = sec(body, 'Hands-off');
-    hs.appendChild(tick("I'm feeling lucky", J.lucky, function (on) { J.lucky = on; if (!on) J.auto = false; drawJob(); }).label);
-    if (J.lucky) hs.appendChild(tick('Auto render', J.auto, function (on) { J.auto = on; }).label);
   }
   function summary(P) {
     var on = [];
