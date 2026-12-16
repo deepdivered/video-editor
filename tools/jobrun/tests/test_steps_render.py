@@ -1,0 +1,535 @@
+"""Render job (Plan 3, Task 6): approved snapshot -> final file -> checks -> one fix re-render.
+
+No ffmpeg, docker or real /videos path: the container layer (probe, render_final.py,
+ffprobe of the output, Whisper, loudness, frames, rescans) is stubbed; Claude is the stub CLI."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "marker"))
+
+from jobrun import approval  # noqa: E402
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import runner  # noqa: E402
+from jobrun import steps_draft as sd  # noqa: E402
+from jobrun import steps_render as R  # noqa: E402
+import projects  # noqa: E402
+import render_final  # noqa: E402
+
+STEP = {s.id: s for s in cl.RENDER_STEPS}
+MOVIE = "Film (2001).mkv"
+TITLE = "Film (2001)"
+STUB = os.path.join(HERE, "stub_claude.py")
+DUR = 600.0
+SRC = {"dur": DUR, "w": 1920, "h": 1080, "fps": "25/1", "sar": "1:1", "start": 0.0,
+       "vstart": 0.0, "matrix": "bt709"}
+JOIN_OK = [{"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9}}]
+
+
+def C(i, a, b, **kw):
+    return dict({"id": i, "mode": "C", "start": a, "end": b, "by": "ed"}, **kw)
+
+
+def M(i, a, b, **kw):
+    return dict({"id": i, "mode": "M", "start": a, "end": b, "by": "claude",
+                 "reason": "Swear word: detector hit", "conf": 0.9}, **kw)
+
+
+class Base(unittest.TestCase):
+    snapshot = [C("c1", 10.0, 20.0), M("m1", 30.0, 31.0)]
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = os.path.join(self._tmp.name, "work")
+        self.videos = os.path.join(self._tmp.name, "videos")
+        self.root = os.path.join(self.work, "projects")
+        self.slug = "film-2001"
+        os.makedirs(os.path.join(self.root, self.slug))
+        self.projdir = os.path.join(self.root, self.slug, "runs", "req1")
+        os.makedirs(self.projdir)
+        self.out_dir = os.path.join(self.videos, "out")
+        os.makedirs(self.out_dir)
+        for target, value in ((os.environ, {"JOB_WORK": self.work, "JOB_VIDEOS": self.videos}),):
+            p = mock.patch.dict(target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(sd, "VIDEOS_HOST", self.videos)  # never the real /videos
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(cl.restore, cl.snapshot())
+        saved = dict(runner.IMPLS)
+        self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved)))
+        runner._load_impls()
+        # the live project: Ed moved on after approving (rev 7, another cut)
+        self.live_marks = [C("c1", 10.0, 20.0), C("c9", 100.0, 200.0), M("m1", 30.0, 31.0)]
+        self.write_project(marks=self.live_marks, rev=7)
+        self.req = {"kind": "render", "slug": self.slug, "approved_rev": 5,
+                    "marks": [dict(m) for m in self.snapshot], "words": [], "title": TITLE,
+                    "movie": MOVIE, "made_at": "2026-12-16T10:00:00Z",
+                    "root": self.root, "projdir": self.projdir, "request_id": "req1"}
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({k: v for k, v in self.req.items()
+                       if k not in ("root", "projdir", "request_id")}, f)
+        # container layer
+        self.plans, self.calls = [], []
+        self.info = None          # file_info override
+        self.dbs = {}             # (round(a,2), round(b,2)) -> dB; default silent
+        self.words = []
+        self.rescan, self.vit = [], []
+        self.render_rc = 0
+        stubs = (("run_render", self.fake_render), ("file_info", self.fake_info),
+                 ("loudness", self.fake_loudness), ("heard_words", self.fake_words),
+                 ("grab_frames", self.fake_frames), ("rescan_hits", self.fake_rescan),
+                 ("vit_scores", self.fake_vit))
+        for name, fn in stubs:
+            p = mock.patch.object(R, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(sd, "probe", lambda path: dict(SRC))
+        p.start()
+        self.addCleanup(p.stop)
+        self.claude_plan = os.path.join(self._tmp.name, "claude-plan.json")
+        self.claude_calls = os.path.join(self._tmp.name, "claude-calls.json")
+        self.claude(JOIN_OK)
+        p = mock.patch.dict(os.environ, {"CLAUDE_BIN": STUB, "STUB_PLAN": self.claude_plan,
+                                         "STUB_CALLS": self.claude_calls})
+        p.start()
+        self.addCleanup(p.stop)
+
+    # ---- helpers ----
+
+    def write_project(self, **fields):
+        proj = {"title": TITLE, "slug": self.slug, "rev": 4, "marks": [],
+                "source": {"file": "/videos/in/" + MOVIE}, "filters": projects.defaults(),
+                "guide_items": [], "drafts": [], "music_tools": False,
+                "job": {"state": "queued", "step": "", "log": [], "needs": []}}
+        proj.update(fields)
+        with open(os.path.join(self.root, self.slug, "project.json"), "w") as f:
+            json.dump(proj, f)
+
+    def project(self):
+        return projects.load(self.root, self.slug)
+
+    def claude(self, plan):
+        with open(self.claude_plan, "w") as f:
+            json.dump(plan, f)
+
+    def claude_count(self):
+        if not os.path.exists(self.claude_calls):
+            return 0
+        with open(self.claude_calls) as f:
+            return len(json.load(f))
+
+    def host(self, cpath):
+        if cpath.startswith("/work/"):
+            return os.path.join(self.work, cpath[len("/work/"):])
+        return sd.host_path(cpath)
+
+    def fake_render(self, projdir, plan_file):
+        """render_final.py: publish a new Clean N under the plan's out_dir, write the result."""
+        with open(plan_file) as f:
+            plan = json.load(f)
+        self.plans.append(plan)
+        if self.render_rc:
+            return self.render_rc, "ffmpeg failed"
+        out = self.host(plan["out_dir"])
+        n = render_final.next_render_number(os.listdir(out), plan["title"])
+        name = render_final.render_name(plan["title"], n)
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(b"x")
+        length = DUR - sum(b - a for a, b in plan["cuts"])
+        with open(self.host(plan["result"]), "w") as f:
+            json.dump({"name": name, "n": n, "path": plan["out_dir"] + "/" + name,
+                       "hash": plan["hash"], "length": length}, f)
+        return 0, "render ok"
+
+    def expected(self):
+        plan = self.plans[-1]
+        return DUR - sum(b - a for a, b in plan["cuts"])
+
+    def fake_info(self, path):
+        self.calls.append(("info", path))
+        if self.info:
+            return dict(self.info)
+        L = self.expected()
+        return {"video": "h264", "audio": "aac", "vdur": L, "adur": L, "dur": L}
+
+    def fake_loudness(self, projdir, path, ranges):
+        self.calls.append(("rms", path, [list(r) for r in ranges]))
+        return [self.dbs.get((round(a, 2), round(b, 2))) for a, b in ranges], False
+
+    def fake_words(self, projdir, path, windows, name):
+        self.calls.append(("whisper", path, [list(w) for w in windows], name))
+        return list(self.words)
+
+    def fake_frames(self, movie, times, folder, prefix, width):
+        self.calls.append(("frames", movie, prefix, list(times), width))
+        os.makedirs(folder, exist_ok=True)
+        out = []
+        for t in times:
+            p = os.path.join(folder, "%s-%09.3f.jpg" % (prefix, t))
+            open(p, "wb").close()
+            out.append({"t": t, "file": p})
+        return out
+
+    def fake_rescan(self, projdir, path, ranges, step):
+        self.calls.append(("rescan", path, ranges, step))
+        return list(self.rescan)
+
+    def fake_vit(self, projdir, path, ranges=None):
+        self.calls.append(("vit", path, ranges))
+        return list(self.vit)
+
+    def run_job(self):
+        with mock.patch.object(runner, "_say"):
+            return runner.run_job(dict(self.req), cl.RENDER_STEPS, runner.IMPLS,
+                                  busy=lambda: None, ram_ok=lambda: True,
+                                  sleep=lambda s: None)
+
+    def step(self, sid):
+        """Run one step's impl and record it (as the runner does)."""
+        data = runner.IMPLS[sid](self.projdir, dict(self.req))
+        cl.record(self.projdir, STEP[sid], data)
+        return data
+
+    def steps_to(self, last):
+        for s in cl.RENDER_STEPS:
+            data = self.step(s.id)
+            if s.id == last:
+                return data
+
+    def clean_files(self):
+        return sorted(n for n in os.listdir(self.out_dir) if " - Clean" in n)
+
+
+# ---- the brief's tests ----
+
+class BriefTests(Base):
+    def test_render_steps_order(self):
+        self.assertEqual([(s.id, s.kind, s.heavy) for s in cl.RENDER_STEPS], [
+            ("render_check", "script", False), ("render", "script", True),
+            ("check_file", "script", True), ("check_mutes", "script", True),
+            ("check_joins", "batch", True), ("check_picture", "script", True),
+            ("render_report", "script", False)])
+        self.assertIs(runner.STEPS["render"], cl.RENDER_STEPS)
+
+    def test_render_check_stops_on_blockers(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0),
+                             dict(M("s1", 70.0, 71.0), mode="S", by="ed", status="open"),
+                             {"id": "b1", "mode": "B", "start": 90.0, "end": 95.0, "pts": []}]
+        self.assertEqual(self.run_job(), "needs you")
+        job = self.project()["job"]
+        self.assertEqual(job["state"], "needs you")
+        self.assertEqual(job["step"], "render_check")
+        self.assertIn("Open note at 1:10", job["needs"][0])
+        self.assertIn("Blur has no shape at 1:30", job["needs"][0])
+        self.assertEqual(self.plans, [])                 # the render never started
+        self.assertEqual(self.clean_files(), [])
+
+    def test_render_uses_snapshot_not_live_marks(self):
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(len(self.plans), 1)
+        self.assertEqual(self.plans[0]["cuts"], [[10.0, 20.0]])   # not the live 100-200 cut
+        self.assertEqual(self.plans[0]["rev"], 5)
+        job = self.project()["job"]
+        self.assertEqual(job["state"], "rendered")
+        self.assertEqual(job["needs"][-1], "Marks changed after you approved (rev 5 → 7); "
+                                           "this file is the approved version")
+        self.assertEqual(self.project()["marks"], self.live_marks)
+
+    def test_render_resume_no_second_number(self):
+        self.step("render_check")
+        first = self.step("render")
+        # killed after render_final published but before the step was recorded
+        os.unlink(cl.out_path(self.projdir, STEP["render"]))
+        again = self.step("render")
+        self.assertEqual(again["name"], first["name"])
+        self.assertEqual(len(self.plans), 1)              # render_final not run again
+        self.assertEqual(self.clean_files(), ["Film (2001) - Clean.mp4"])
+
+    def test_check_file_sync_gap_fails(self):
+        self.steps_to("render")
+        L = self.expected()
+        self.info = {"video": "h264", "audio": "aac", "vdur": L, "adur": L + 0.3, "dur": L + 0.3}
+        data = self.step("check_file")
+        self.assertEqual(data["failed"], ["sound out of sync by 0.30 s"])
+        self.assertEqual(data["fixes"], [])               # reported only, never auto-fixed
+
+    def test_check_mutes_skips_mutes_in_cuts_and_maps_times(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0), M("m0", 12.0, 13.0), M("m1", 30.0, 31.0),
+                             M("m2", 19.0, 22.0)]
+        self.steps_to("check_file")
+        self.dbs = {(20.0, 21.0): -20.0}                  # m1 at film 30 s = file 20 s, loud
+        data = self.step("check_mutes")
+        rms = [c for c in self.calls if c[0] == "rms"][-1]
+        self.assertEqual(rms[2], [[20.0, 21.0], [10.0, 12.0]])   # m1, m2 (cut part dropped)
+        self.assertEqual(data["skipped"], ["m0"])
+        self.assertEqual([r["id"] for r in data["results"]], ["m1", "m2"])
+        self.assertEqual(data["failed"], ["Mute at 0:30 (file 0:20): still heard"])
+        self.assertEqual(data["fixes"], [{"kind": "widen", "id": "m1"}])
+        self.assertEqual(self.project()["marks"], self.live_marks)   # nothing written live
+
+    def test_check_joins_requires_every_join(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0), C("c2", 40.0, 50.0)]
+        self.steps_to("check_mutes")
+        self.claude([{"answer_all": True, "drop": ["j2"],
+                      "answer": {"ok": True, "issue": "none", "conf": 0.9}}])
+        with self.assertRaises(cl.Invalid) as e:
+            self.step("check_joins")
+        self.assertIn("missing ids j2", str(e.exception))
+        self.claude(JOIN_OK)
+        data = self.step("check_joins")
+        self.assertEqual([a["id"] for a in data["answers"]], ["j1", "j2"])
+        self.assertEqual([(j["src"], j["out"]) for j in data["joins"]],
+                         [(20.0, 10.0), (50.0, 30.0)])
+        bad = dict(data, answers=data["answers"][:1])
+        self.assertTrue(cl.VALIDATORS["check_joins"](bad, self.projdir))
+
+    def test_join_frames_deleted(self):
+        self.steps_to("check_mutes")
+        data = self.step("check_joins")
+        frames = [c for c in self.calls if c[0] == "frames"]
+        self.assertEqual(frames[0][3][:3], [10.0, 10.25, 10.5])
+        self.assertEqual(frames[0][3][-1], 15.0)
+        self.assertEqual(frames[0][4], 960)
+        self.assertTrue(data["ok"])
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "scratch", "joins")))
+        # also when the Claude answer is bad (the good answer is not there to reuse)
+        os.unlink(os.path.join(self.projdir, "scratch", "check_joins-b01.json"))
+        self.claude([{"write": "not json"}])
+        with self.assertRaises(cl.Invalid):
+            runner.IMPLS["check_joins"](self.projdir, dict(self.req))
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "scratch", "joins")))
+
+    def test_report_rendered_vs_needs_you(self):
+        self.assertEqual(self.run_job(), "done")
+        proj = self.project()
+        self.assertEqual(proj["job"]["state"], "rendered")
+        self.assertEqual(len(proj["renders"]), 1)
+        r = proj["renders"][0]
+        self.assertEqual((r["n"], r["file"], r["approved_rev"]),
+                         (1, "/videos/out/Film (2001) - Clean.mp4", 5))
+        self.assertAlmostEqual(r["length"], 590.0)
+        self.assertEqual(r["checks"], {"file": [], "mutes": [], "joins": [], "picture": []})
+        self.assertEqual(proj["job"]["needs"][0], "File: Film (2001) - Clean.mp4, 9:50")
+        self.assertIn("Not checked: music level (Music tools off)", proj["job"]["needs"])
+        self.assertEqual(proj["rev"], 7)                  # add_render never bumps rev
+        # an unfixable failure: needs you, no second file
+        self.setUp_again()
+        self.info = {"video": "h264", "audio": "aac", "vdur": 590.0, "adur": 590.5, "dur": 590.5}
+        self.assertEqual(self.run_job(), "done")
+        proj = self.project()
+        self.assertEqual(proj["job"]["state"], "needs you")
+        self.assertIn("sound out of sync by 0.50 s", proj["job"]["needs"])
+        self.assertEqual(len(self.plans), 1)
+
+    def setUp_again(self):
+        """A fresh run folder and an empty out folder in the same test."""
+        import shutil
+        shutil.rmtree(self.projdir)
+        os.makedirs(self.projdir)
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({"kind": "render", "slug": self.slug}, f)
+        for n in os.listdir(self.out_dir):
+            os.unlink(os.path.join(self.out_dir, n))
+        self.write_project(marks=self.live_marks, rev=7)
+        self.plans = []
+
+    def test_failed_check_fixes_and_rerenders_once(self):
+        self.dbs = {(20.0, 21.0): -20.0, (19.85, 21.15): -20.0}   # m1 still heard, both times
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(self.clean_files(),
+                         ["Film (2001) - Clean 2.mp4", "Film (2001) - Clean.mp4"])
+        self.assertEqual(len(self.plans), 2)
+        with open(os.path.join(self.projdir, "fix-1.json")) as f:
+            fix = json.load(f)
+        m1 = next(m for m in fix["marks"] if m["id"] == "m1")
+        self.assertEqual((m1["start"], m1["end"]), (29.85, 31.15))
+        self.assertIn("(29.850-t)", self.plans[1]["af"])  # the widened mute is in the render
+        with open(os.path.join(self.projdir, "steps", "reruns.json")) as f:
+            self.assertEqual(json.load(f), {"fix": 1})
+        proj = self.project()
+        self.assertEqual(proj["job"]["state"], "needs you")
+        self.assertEqual([r["n"] for r in proj["renders"]], [1, 2])
+        self.assertEqual(proj["job"]["needs"][0], "File: Film (2001) - Clean 2.mp4, 9:50")
+        # the widened mute (29.85-31.15) is still heard in Clean 2: reported, no third file
+        self.assertIn("Mute at 0:29 (file 0:19): still heard", proj["job"]["needs"])
+        self.assertIn("First file Film (2001) - Clean.mp4 had 1 problem; fixed and made again "
+                      "as Film (2001) - Clean 2.mp4", proj["job"]["needs"])
+        # the second failure is reported; a resume makes no Clean 3
+        for s in cl.RENDER_STEPS:
+            os.unlink(cl.out_path(self.projdir, s))
+        self.req["request_id"] = "req1"
+        self.assertEqual(self.run_job(), "done")
+        self.assertNotIn("Film (2001) - Clean 3.mp4", self.clean_files())
+
+    def test_killed_after_fix_written_asks_for_the_same_rerun(self):
+        self.dbs = {(20.0, 21.0): -20.0}
+        self.steps_to("check_picture")
+        with self.assertRaises(cl.Rerun) as e:
+            runner.IMPLS["render_report"](self.projdir, dict(self.req))
+        self.assertEqual((e.exception.from_step, e.exception.keys), ("render", ["fix"]))
+        with open(os.path.join(self.projdir, "fix-1.json")) as f:
+            first = json.load(f)
+        # the runner was killed before it applied the rerun: the report asks again
+        with self.assertRaises(cl.Rerun):
+            runner.IMPLS["render_report"](self.projdir, dict(self.req))
+        with open(os.path.join(self.projdir, "fix-1.json")) as f:
+            self.assertEqual(json.load(f), first)
+        self.assertEqual(first["first"]["name"], "Film (2001) - Clean.mp4")
+        self.assertEqual(first["fixes"], [{"kind": "widen", "id": "m1"}])
+
+    def test_fix_never_touches_live_marks(self):
+        self.dbs = {(20.0, 21.0): -20.0}
+        before = self.project()
+        self.run_job()
+        after = self.project()
+        self.assertEqual(after["marks"], before["marks"])
+        self.assertEqual(after["rev"], before["rev"])
+
+
+# ---- more ----
+
+class RenderPlanTest(Base):
+    snapshot = [C("c1", 10.013, 20.0), M("m1", 30.0, 31.0),
+                {"id": "b1", "mode": "B", "start": 40.0, "end": 40.2, "by": "ed",
+                 "pts": [{"t": 40.0, "id": 0, "x": .5, "y": .5, "w": .2, "h": .2, "a": 0}]}]
+
+    def test_plan_is_full_size_with_snapped_cuts(self):
+        self.steps_to("render")
+        plan = self.plans[0]
+        self.assertTrue(plan["full"])
+        self.assertEqual((plan["width"], plan["height"], plan["src_width"], plan["src_height"]),
+                         (1920, 1080, 1920, 1080))
+        self.assertEqual(plan["out_dir"], "/videos/out")
+        self.assertEqual(plan["matrix"], "bt709")
+        self.assertEqual(plan["cuts"], approval.merged_cuts(self.snapshot, "25/1", 0.0))
+        self.assertEqual(plan["cuts"], [[10.0, 20.0]])
+        self.assertEqual(sorted(plan["blurs"]), ["1000", "1001", "1002", "1003", "1004", "1005"])
+        self.assertIn("(30.000-t)", plan["af"])
+        self.assertEqual(plan["hash"], sd.plan_hash(plan))
+        self.assertEqual(plan["movie"], "/videos/in/" + MOVIE)
+
+    def test_render_argv_is_niced_docker_exec(self):
+        argv = R.render_argv(os.path.join(self.projdir, "scratch", "render-plan-1.json"))
+        self.assertEqual(argv[:7], ["docker", "exec", "video-editor", "nice", "-n", "19",
+                                    "python3"])
+        self.assertTrue(argv[7].endswith("render_final.py"))
+        self.assertEqual(argv[8], "/work/projects/film-2001/runs/req1/scratch/render-plan-1.json")
+
+    def test_render_failure_is_invalid(self):
+        self.step("render_check")
+        self.render_rc = 1
+        with self.assertRaises(cl.Invalid):
+            self.step("render")
+
+    def test_render_check_records_hash_and_source(self):
+        data = self.step("render_check")
+        self.assertEqual(data["hash"], R.snapshot_hash(self.req["marks"], []))
+        self.assertEqual(data["source"]["fps"], "25/1")
+        self.assertAlmostEqual(data["expected"], 590.0)
+
+
+class CheckTest(Base):
+    def test_check_file_codecs_and_length(self):
+        self.steps_to("render")
+        self.info = {"video": "hevc", "audio": None, "vdur": 580.0, "adur": None, "dur": 580.0}
+        data = self.step("check_file")
+        self.assertEqual(data["failed"], ["File check: picture is hevc, not h264",
+                                          "File check: no sound",
+                                          "File check: length 9:40, 9:50 expected"])
+
+    def test_join_leak_extends_cut(self):
+        self.steps_to("check_mutes")
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "leaked picture", "conf": 0.8}}])
+        data = self.step("check_joins")
+        self.assertEqual(data["failed"], ["Join at file 0:10 (film 0:20): leaked picture"])
+        self.assertEqual(data["fixes"], [{"kind": "extend", "src": 20.0}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        self.assertEqual(approval.merged_cuts(fixed, "25/1", 0.0), [[10.0, 20.52]])  # on the grid
+
+    def test_join_jump_is_reported_not_fixed(self):
+        self.steps_to("check_mutes")
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "jump in look or size", "conf": 0.8}}])
+        data = self.step("check_joins")
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["failed"], ["Join at file 0:10 (film 0:20): jump in look or size"])
+
+    def test_join_whisper_two_seconds_each_side(self):
+        self.steps_to("check_mutes")
+        self.words = [{"w": "shit", "t0": 10.5, "t1": 10.8, "p": 0.9}]
+        data = self.step("check_joins")
+        w = [c for c in self.calls if c[0] == "whisper" and c[3] == "render-joins-words"]
+        self.assertEqual(w[0][2], [[8.0, 12.0]])
+        self.assertIn("Join at file 0:10 (film 0:20): swear heard", data["failed"])
+
+    def test_picture_hit_outside_cuts_becomes_fix_cut(self):
+        self.steps_to("check_joins")
+        self.rescan = [50.0, 50.5, 51.0]                  # file 50 s = film 60 s
+        data = self.step("check_picture")
+        self.assertEqual(data["failed"],
+                         ["Possible nudity left in at file 0:50–0:51 (film 1:00–1:01)"])
+        self.assertEqual(data["fixes"], [{"kind": "cut", "start": 59.5, "end": 62.0}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        added = fixed[-1]
+        self.assertEqual((added["mode"], added["by"], added["unsure"], added["reason"]),
+                         ("C", "claude", True, "Nudity: possible nudity left in"))
+        scans = [c for c in self.calls if c[0] in ("rescan", "vit")]
+        self.assertEqual(scans[0][2], [[0.0, 590.0]])
+
+    def test_picture_hit_in_a_blur_is_reported_only(self):
+        self.req["marks"] = self.req["marks"] + [
+            {"id": "b1", "mode": "B", "start": 60.0, "end": 70.0, "by": "ed",
+             "pts": [{"t": 60.0, "id": 0, "x": .5, "y": .5, "w": .2, "h": .2, "a": 0}]}]
+        self.steps_to("check_joins")
+        self.vit = [[52.0, 0.9], [53.0, 0.1]]            # file 52 = film 62, in the blur
+        data = self.step("check_picture")
+        self.assertEqual(data["failed"], ["Blur may miss at file 0:52 (film 1:02)"])
+        self.assertEqual(data["fixes"], [])
+
+    def test_outputs_have_times_only(self):
+        self.dbs = {(20.0, 21.0): -20.0}
+        self.rescan = [50.0]
+        self.run_job()
+        allowed = ("File: ", "Mute at ", "Join at ", "Possible nudity left in at ",
+                   "Blur may miss at ", "Not checked: ", "Marks changed after you approved",
+                   "sound out of sync", "File check: ", "First file ")
+        for line in self.project()["job"]["needs"]:
+            self.assertTrue(line.startswith(allowed), line)
+
+
+class TimeMapTest(unittest.TestCase):
+    def test_src_time_inverts_out_time(self):
+        cuts = [[0.0, 5.0], [10.0, 20.0]]
+        for t in (5.0, 7.5, 9.99, 20.0, 33.0):
+            self.assertAlmostEqual(approval.src_time(approval.out_time(t, cuts), cuts), t)
+        self.assertEqual(approval.src_time(5.0, cuts), 20.0)   # the join shows the kept side
+
+    def test_out_span(self):
+        cuts = [[10.0, 20.0]]
+        self.assertEqual(R.out_span(12.0, 13.0, cuts), None)
+        self.assertEqual(R.out_span(19.0, 22.0, cuts), (10.0, 12.0))
+        self.assertEqual(R.out_span(5.0, 25.0, cuts), (5.0, 15.0))
+
+    def test_approval_list_t0_defaults_like_build_plan(self):
+        marks = [{"mode": "C", "start": 10.01, "end": 20.03}]
+        # no file start: t0 = vstart - 0.0 = 0.5, as build_plan; the cut snaps to 10.02-20.02
+        got = approval.approval_list({"marks": marks, "source": {"fps": "25/1", "vstart": 0.5,
+                                                                 "duration": 100.0}})
+        self.assertAlmostEqual(got["length"], 90.0)
+        self.assertEqual(approval.source_t0({"vstart": 0.5}), 0.5)
+        self.assertEqual(approval.source_t0({"vstart": 0.5, "start": 0.2}), 0.3)
+        self.assertEqual(approval.source_t0({}), 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

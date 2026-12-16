@@ -104,6 +104,26 @@ def out_time(t, cuts):
     return t - removed
 
 
+def src_time(o, cuts):
+    """Source time of output time o (the inverse of out_time): each cut that starts at or
+    before the time reached so far adds its length. A join shows the kept side, b."""
+    t = o
+    for a, b in cuts:
+        if t < a:
+            break
+        t += b - a
+    return t
+
+
+def source_t0(src):
+    """Time of the first video frame: the video stream's start minus the file's, a missing
+    one counted as 0.0 (exactly as steps_draft.build_plan)."""
+    src = src if isinstance(src, dict) else {}
+    vs = src["vstart"] if _num(src.get("vstart")) else 0.0
+    st = src["start"] if _num(src.get("start")) else 0.0
+    return max(0.0, vs - st)
+
+
 def joins(cuts, dur):
     """One join per cut end that is not the film's end: [{"src": b, "out": out_time(b)}].
     With no duration (None) every cut end counts."""
@@ -240,8 +260,7 @@ def approval_list(proj):
     proj = proj or {}
     marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
     src = proj.get("source") if isinstance(proj.get("source"), dict) else {}
-    t0 = max(0.0, src["vstart"] - src["start"]) if _num(src.get("vstart")) and _num(
-        src.get("start")) else 0.0
+    t0 = source_t0(src)
     cuts = merged_cuts(marks, src.get("fps"), t0)
     items, counts = [], {"cut": 0, "mute": 0, "blur": 0, "pan": 0}
     for m in marks:

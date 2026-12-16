@@ -44,6 +44,7 @@ batch_file and batch_ids. Per prompt the caller supplies:
     guides: title, movie_file
     review: movie (container path), guide_file, scene_actions
     notes:  movie (container path)
+    joins:  file (the rendered file, container path)
 
 Env: CLAUDE_BIN (else ~/.local/bin/claude if present, else `claude` on PATH),
 JOB_WORK (host work root, mounted at /work in the video-editor container),
@@ -402,8 +403,25 @@ def _check_review_item(a, item):
     return []
 
 
+JOIN_ISSUES = ("none", "leaked picture", "flash of cut shot", "jump in look or size")
+
+
+def _check_join(a):
+    """One render join answer {id, ok, issue, conf}: ok true exactly when issue is "none"."""
+    e = []
+    if not isinstance(a.get("ok"), bool):
+        e.append("ok must be true or false")
+    if a.get("issue") not in JOIN_ISSUES:
+        e.append("issue must be one of %s" % " / ".join(JOIN_ISSUES))
+    elif isinstance(a.get("ok"), bool) and a["ok"] != (a["issue"] == "none"):
+        e.append('ok must be true exactly when issue is "none"')
+    if not (_num(a.get("conf")) and 0 <= a["conf"] <= 1):
+        e.append("conf must be a number from 0 to 1")
+    return e
+
+
 # prompt / step name -> per-answer check (list of problems)
-ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
+ANSWER_CHECKS = {"review": _check_review, "notes": _check_note, "joins": _check_join}
 # the same for an already-recorded output (resume): old free-reason reviews stay valid
 LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True),
                  "notes": lambda a: _check_note(a, legacy=True)}

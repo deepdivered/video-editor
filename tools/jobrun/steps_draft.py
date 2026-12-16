@@ -450,6 +450,7 @@ def host_path(container_path):
 
 
 _PROBES = {}
+MATRIX = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601"}  # ffprobe color_space
 
 
 def _stat_key(path):
@@ -462,16 +463,17 @@ def _stat_key(path):
 
 
 def probe(path):
-    """{dur, w, h, fps, sar, start, vstart} of a container path (ffprobe in the container),
-    cached by size/mtime. fps is avg_frame_rate (r_frame_rate if that is unset); start is the
-    file's start_time and vstart the video stream's (seconds)."""
+    """{dur, w, h, fps, sar, start, vstart, matrix} of a container path (ffprobe in the
+    container), cached by size/mtime. fps is avg_frame_rate (r_frame_rate if that is unset);
+    start is the file's start_time and vstart the video stream's (seconds); matrix is the
+    video's colour matrix ("bt709" or "bt601") when the file tags one, else None."""
     key = _stat_key(path)
     if key and key in _PROBES:
         return _PROBES[key]
     r = subprocess.run(["docker", "exec", EDITOR, "ffprobe", "-v", "error", "-select_streams",
                         "v:0", "-show_entries",
                         "stream=width,height,avg_frame_rate,r_frame_rate,sample_aspect_ratio,"
-                        "start_time:format=duration,start_time",
+                        "start_time,color_space:format=duration,start_time",
                         "-of", "json", path], capture_output=True, text=True,
                        timeout=PROBE_TIMEOUT)
     if r.returncode != 0:
@@ -485,7 +487,8 @@ def probe(path):
     out = {"dur": float(fmt.get("duration") or 0),
            "w": int(st.get("width") or 0), "h": int(st.get("height") or 0),
            "fps": fps, "sar": st.get("sample_aspect_ratio") or "1:1",
-           "start": _float(fmt.get("start_time")), "vstart": _float(st.get("start_time"))}
+           "start": _float(fmt.get("start_time")), "vstart": _float(st.get("start_time")),
+           "matrix": MATRIX.get(st.get("color_space"))}
     if key:
         _PROBES[key] = out
     return out

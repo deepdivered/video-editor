@@ -130,6 +130,16 @@ NOTES_STEPS = _build([
     ("report", "script", False),
 ])
 
+RENDER_STEPS = _build([
+    ("render_check", "script", False),
+    ("render", "script", True),
+    ("check_file", "script", True),
+    ("check_mutes", "script", True),
+    ("check_joins", "batch", True),
+    ("check_picture", "script", True),
+    ("render_report", "script", False),
+])
+
 
 def out_path(projdir, step):
     return os.path.join(projdir, "steps", "%02d-%s.json" % (step.n, step.id))

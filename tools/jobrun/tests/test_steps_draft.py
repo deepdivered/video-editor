@@ -778,6 +778,17 @@ class DraftScriptTest(unittest.TestCase):
             p = sd.probe("/videos/in/none.mkv")
         self.assertEqual((p["fps"], p["vstart"], p["start"], p["dur"]),
                          ("24000/1001", 0.042, 0.0, 5400.5))
+        self.assertIsNone(p["matrix"])                      # untagged
+
+    def test_probe_reads_the_colour_matrix(self):
+        for cs, want in (("bt709", "bt709"), ("smpte170m", "bt601"), ("bt470bg", "bt601"),
+                         ("bt2020nc", None)):
+            out = json.dumps({"streams": [{"width": 1920, "height": 1080, "avg_frame_rate": "25/1",
+                                           "color_space": cs}], "format": {"duration": "10"}})
+            sd._PROBES.clear()
+            with mock.patch.object(sd.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0, stdout=out, stderr="")):
+                self.assertEqual(sd.probe("/videos/in/none-%s.mkv" % cs)["matrix"], want)
 
 
 if __name__ == "__main__":

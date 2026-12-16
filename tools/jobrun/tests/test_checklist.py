@@ -11,6 +11,10 @@ from jobrun import checklist as cl  # noqa: E402
 CLEAN_IDS = ["guides", "subs", "scan", "scan2", "candidates", "review", "words",
              "marks", "blur", "draft", "verify_mutes", "verify_picture", "report"]
 NOTES_IDS = ["notes", "marks", "blur", "draft", "verify_mutes", "verify_picture", "report"]
+RENDER_SPEC = [("render_check", "script", False), ("render", "script", True),
+               ("check_file", "script", True), ("check_mutes", "script", True),
+               ("check_joins", "batch", True), ("check_picture", "script", True),
+               ("render_report", "script", False)]
 
 
 class ChecklistTest(unittest.TestCase):
@@ -31,6 +35,10 @@ class ChecklistTest(unittest.TestCase):
         self.assertEqual([s.id for s in cl.NOTES_STEPS], NOTES_IDS)
         self.assertEqual([s.n for s in cl.CLEAN_STEPS], list(range(1, 14)))
         self.assertEqual([s.n for s in cl.NOTES_STEPS], list(range(1, 8)))
+
+    def test_render_steps_order(self):
+        self.assertEqual([(s.id, s.kind, s.heavy) for s in cl.RENDER_STEPS], RENDER_SPEC)
+        self.assertEqual([s.n for s in cl.RENDER_STEPS], list(range(1, 8)))
 
     def test_out_path(self):
         s = cl.CLEAN_STEPS[2]

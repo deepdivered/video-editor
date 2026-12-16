@@ -316,6 +316,21 @@ def add_draft(root, slug, entry):
         return True
 
 
+def add_render(root, slug, entry):
+    """Append entry {n, file, made_at, approved_rev, length, checks} to renders[] under the
+    project lock unless that file with that made_at is there. Never changes rev. Returns
+    True when it was added."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        renders = list(proj.get('renders') or [])
+        if any(isinstance(r, dict) and r.get('file') == entry.get('file')
+               and r.get('made_at') == entry.get('made_at') for r in renders):
+            return False
+        proj['renders'] = renders + [dict(entry)]
+        _write(root, slug, proj)
+        return True
+
+
 def mark_drafts_deleted(root, slug, names):
     """Set deleted: true on the drafts[] entries with these names, under the project lock.
 
@@ -508,7 +523,7 @@ def retry_request(root, slug):
 
 def queue_request(root, kind, slug, extra):
     """Write root/queue/<UTC stamp>-<slug>-<kind>.json (mode 0664, appears complete or not at all)."""
-    if kind not in ('clean', 'notes'):
+    if kind not in ('clean', 'notes', 'render'):
         raise ValueError('bad kind')
     _path(root, slug)
     qd = os.path.join(root, 'queue')

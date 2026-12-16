@@ -33,7 +33,9 @@ keys, ruling R29), counted in projdir/steps/reruns.json; a rerun that needs
 a key already used stops the job as 'needs you'. The count and reset go
 through steps/rerun-pending.json, so a runner killed between them finishes
 the reset at its next start instead of stopping. The runner sets 'running' and the current
-step; it never sets 'ready' (the report step does).
+step; it never sets 'ready' or 'rendered' (the report steps do: report for clean and notes
+jobs, render_report for a render job, ruling P4). A render request carries the marks Ed
+approved (steps_render); no render step reads the live marks.
 
 The try count is not kept across restarts: if the runner is killed during
 a step's second try, that step gets two fresh tries after the restart.
@@ -65,7 +67,7 @@ from jobrun import checklist as cl  # noqa: E402
 from jobrun import guard  # noqa: E402
 import projects  # noqa: E402
 
-STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS}
+STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS, "render": cl.RENDER_STEPS}
 LOCK = ".running"
 BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting
@@ -83,12 +85,13 @@ def register_impl(step_id, fn):
 
 def _load_impls():
     """Import the step modules and install their impls and validators."""
-    from jobrun import claude_step, steps_draft, steps_scene, steps_words, verify
+    from jobrun import claude_step, steps_draft, steps_render, steps_scene, steps_words, verify
     claude_step.register_validators()  # review/notes batch validators (ruling R9)
     steps_scene.register(register_impl)
     steps_words.register(register_impl)
     steps_draft.register(register_impl)
     verify.register(register_impl)
+    steps_render.register(register_impl)
 
 
 def _say(msg):

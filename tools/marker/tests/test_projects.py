@@ -23,6 +23,42 @@ class T(unittest.TestCase):
                 P.new_project(self.root, 'Movie.mp4', {})
         self.assertFalse(os.path.exists(os.path.join(self.root, 'movie')))
 
+    def test_queue_kind_render_accepted(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        snap = {'approved_rev': 3, 'marks': [{'id': 'c1', 'mode': 'C', 'start': 1, 'end': 2}],
+                'words': [], 'title': 'A', 'movie': 'A.mp4'}
+        path = P.queue_request(self.root, 'render', p['slug'], snap)
+        self.assertTrue(os.path.basename(path).endswith('-%s-render.json' % p['slug']))
+        with open(path) as f:
+            body = json.load(f)
+        self.assertEqual((body['kind'], body['marks'], body['approved_rev']),
+                         ('render', snap['marks'], 3))
+        with self.assertRaises(ValueError):
+            P.queue_request(self.root, 'nope', p['slug'], {})
+
+    def test_failed_render_request_is_retried_like_the_others(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        path = P.queue_request(self.root, 'render', p['slug'], {'marks': []})
+        failed = os.path.join(self.root, 'queue', 'failed')
+        os.makedirs(failed)
+        os.replace(path, os.path.join(failed, os.path.basename(path)))
+        P.job_update(self.root, p['slug'], state='needs you')
+        self.assertEqual(P.retry_request(self.root, p['slug']), os.path.basename(path))
+        self.assertTrue(os.path.exists(path))
+
+    def test_add_render_appends_once_without_rev_bump(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        slug = p['slug']
+        rev = P.load(self.root, slug)['rev']
+        e = {'n': 1, 'file': '/videos/out/A - Clean.mp4', 'made_at': '2026-12-16T10:00:00Z',
+             'approved_rev': 3, 'length': 90.0, 'checks': {'file': []}}
+        self.assertTrue(P.add_render(self.root, slug, e))
+        self.assertFalse(P.add_render(self.root, slug, dict(e)))
+        self.assertTrue(P.add_render(self.root, slug, dict(e, n=2, file='/videos/out/A - Clean 2.mp4')))
+        proj = P.load(self.root, slug)
+        self.assertEqual([r['n'] for r in proj['renders']], [1, 2])
+        self.assertEqual(proj['rev'], rev)
+
     def test_slugify_brackets(self):
         self.assertEqual(P.slugify('Halloween (2007) [Bluray-1080p]'), 'halloween-2007-bluray-1080p')
         self.assertEqual(P.slugify('../x'), 'x')
