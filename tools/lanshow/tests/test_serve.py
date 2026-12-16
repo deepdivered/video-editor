@@ -3,10 +3,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import serve
 
 
-def post(port, path, body, ctype='application/json', raw=False):
+LOGIN = 'ed@example.com'   # Tailscale serve adds Tailscale-User-Login for tailnet users
+
+
+def post(port, path, body, ctype='application/json', raw=False, login=LOGIN):
     data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    headers = {'Content-Type': ctype}
+    if login is not None:
+        headers['Tailscale-User-Login'] = login
     req = urllib.request.Request('http://127.0.0.1:%d%s' % (port, path), data=data, method='POST',
-                                 headers={'Content-Type': ctype})
+                                 headers=headers)
     try:
         with urllib.request.urlopen(req) as r:
             return (r.status, json.load(r)) if raw else r.status
@@ -33,6 +39,12 @@ class ServeTest(unittest.TestCase):
 
     def test_lan_port_refuses_post(self):
         self.assertEqual(post(self.lp, '/g1/answer', {'a': 1}), 405)
+        self.assertEqual(self.files(), [])
+
+    def test_local_post_without_tailscale_login_403(self):
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}, login=None), 403)
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}, login=''), 403)
+        self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}, login='   '), 403)
         self.assertEqual(self.files(), [])
 
     def test_local_post_writes_answer(self):
@@ -79,7 +91,7 @@ class ServeTest(unittest.TestCase):
     def test_bad_content_length_400(self):
         import socket
         s = socket.create_connection(('127.0.0.1', self.xp))
-        s.sendall(b'POST /g1/answer HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: abc\r\n\r\n')
+        s.sendall(b'POST /g1/answer HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTailscale-User-Login: ed@example.com\r\nContent-Length: abc\r\n\r\n')
         self.assertIn(b' 400 ', s.recv(200)); s.close()
         self.assertEqual(self.files(), [])
 

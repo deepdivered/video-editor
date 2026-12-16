@@ -2,7 +2,9 @@
 
 Two listeners over the same folder:
   lan   192.168.1.111:8798  GET only (Ed's server browser); POST -> 405
-  local 127.0.0.1:8796      GET and POST /<gallery>/answer (Tailscale serve https:8798 proxies here)
+  local 127.0.0.1:8796      GET and POST /<gallery>/answer (Tailscale serve https:8798 proxies here);
+                            a POST without a Tailscale-User-Login header (Tailscale serve adds
+                            it for tailnet users) -> 403
 POST saves <root>/<gallery>/answer.json if none exists yet, else answer-late-<stamp>.json.
 Usage: serve.py <root>
 """
@@ -23,6 +25,8 @@ def _handler(root, allow_post):
         def do_POST(self):
             if not allow_post:
                 return self.send_error(405)
+            if not (self.headers.get('Tailscale-User-Login') or '').strip():
+                return self.send_error(403)   # only through Tailscale serve (it adds the header)
             parts = self.path.strip('/').split('/')
             if len(parts) != 2 or parts[1] != 'answer' or parts[0] in ('', '.', '..') or '\\' in parts[0]:
                 return self.send_error(404)
