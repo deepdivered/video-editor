@@ -443,7 +443,9 @@ def apply_ask(marks, items, frames, answer, length):
                 marks, more = _rebuild(marks, [], skip)
                 lines += more
             answers.append({"id": it["id"], "decision": UNSURE[kind], "unsure": True})
-            lines.append("Gallery: %s not fully answered; Claude's unsure rule cut it" % ts(s))
+            lines.append("Gallery: %s not fully answered; %s" % (
+                ts(s), "Claude's unsure rule cut it" if kind == "flag"
+                else "the cut stays (Claude unsure)"))
             continue
         keep = [cells[t] for t in mine if chosen[t] == "keep"]
         skip = [cells[t] for t in mine if chosen[t] == "skip"]

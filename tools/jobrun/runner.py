@@ -47,11 +47,15 @@ run folder, sets "waiting for you" with the Needs line "Gallery ready: <url>", a
 released. Before picking, every run checks (watch):
   queue/waiting/  answer.json in the gallery folder -> back to queue/ (resumes at the paused
                   step, which applies it); gallery or run folder gone -> failed/, "needs you",
-                  "Gallery gone: start the job again" (once: the request has left waiting/).
+                  "Gallery gone: press Retry to ask again" (once: the request has left waiting/;
+                  the line goes when the job's next run starts).
   review galleries  job.gallery kind "review", not applied, answer.json there and no apply request
-                  for it in queue/, waiting/ or failed/ -> an "apply" request {gallery, prev_state}.
+                  for it in queue/, waiting/ or failed/, and no other request of the film queued,
+                  running or waiting -> an "apply" request {gallery, prev_state}.
                   APPLY_STEPS end in report ("ready"); render: true in the answer (Ed's Render
-                  click) then queues the render like the lucky auto render, extra {gallery: id}.
+                  click on a gallery with the button) then queues the render like the lucky auto render,
+                  extra {gallery: id}. answer.json stays after the apply (job.gallery.applied
+                  is the guard), so a later send is a late file.
   late answers    answer-late-*.json not yet in the gallery's .late-seen -> one Needs line.
 
 The try count is not kept across restarts: if the runner is killed during
@@ -69,6 +73,7 @@ Usage: python3 runner.py --once   (process at most one request, then exit)
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -95,7 +100,7 @@ MAX_NEEDS_TEXT = 600
 CLAUDE_RETRY_WAIT = 180  # seconds before a Claude step's second try (a busy/limited API)
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 WAITING = "waiting for you"
-GONE = "Gallery gone: start the job again"
+GONE = "Gallery gone: press Retry to ask again"
 LATE_SEEN = ".late-seen"
 
 IMPLS = {}
@@ -429,6 +434,7 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
     rid = req.get("request_id")
     if rid and not gal:
         projects.job_update(root, slug, request=rid + ".json")
+        projects.remove_needs(root, slug, [GONE])   # Retry: the ask is made again
     if finish_pending(projdir, steps):
         log("finished a rerun reset that was cut short")
     started = False
@@ -606,10 +612,13 @@ def _project_slugs(root):
             and os.path.isfile(os.path.join(root, n, "project.json"))]
 
 
+APPLY_NAME = re.compile(r"-apply(-\d+)?\.json$")   # queue_request adds -N on a same-second clash
+
+
 def _apply_requested(qd, slug, gid):
     for folder in (qd, os.path.join(qd, "waiting"), os.path.join(qd, "failed")):
         for n in projects._requests_for(folder, slug):
-            if not n.endswith("-apply.json"):
+            if not APPLY_NAME.search(n):
                 continue
             try:
                 body = _read_request(os.path.join(folder, n))
@@ -630,6 +639,8 @@ def check_review(root, slug):
     if not gdir or not os.path.isfile(os.path.join(gdir, "answer.json")):
         return
     qd = os.path.join(root, "queue")
+    if projects._active_requests(root, slug):   # the film is busy: a later loop queues it
+        return
     if _apply_requested(qd, slug, g["id"]):
         return
     projects.queue_request(root, "apply", slug, {"gallery": g["id"], "prev_state": job.get("state")})

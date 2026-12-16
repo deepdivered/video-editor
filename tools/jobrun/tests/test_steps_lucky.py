@@ -357,6 +357,27 @@ class AskEd(Base):
         self.assertIn("Gallery answer for 0:50.0 not applied: you changed this mark", data["needs"])
         self.assertEqual({m["id"]: m for m in self.marks()}["l"]["start"], 49.0)
 
+    def test_ask_ed_killed_after_apply_not_applied_twice(self):
+        self.review_with_unsure()
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.answer(cm.exception.gallery_id, lambda fr: "skip")
+        real = projects.update_marks
+
+        def killed(*a, **k):
+            real(*a, **k)
+            raise SystemExit(143)            # the runner is stopped right after the write
+        with mock.patch.object(projects, "update_marks", killed):
+            with self.assertRaises(SystemExit):
+                runner.IMPLS["ask_ed"](self.projdir, self.req)
+        after = self.marks()
+        with open(os.path.join(self.projdir, "scratch", "ask_ed.json")) as f:
+            self.assertTrue(json.load(f)["applying"])
+        data = self.run_step("ask_ed")
+        self.assertEqual(self.marks(), after)                      # not applied again
+        self.assertFalse([l for l in data["lines"] if "you changed this mark" in l])
+        self.assertEqual(data["asked"], 2)
+
     def test_ask_ed2_after_recheck(self):
         self.put_marks([flag("f1", 10, 12)])
         self.run_step("lucky_review")

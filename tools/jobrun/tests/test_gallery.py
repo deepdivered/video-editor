@@ -363,7 +363,7 @@ class ApplyAsk(unittest.TestCase):
                          [m for m in self.marks if m["id"] != "l2"])
         self.assertIn("Gallery: cut 1:10.0–1:11.0 now 1:09.75–1:11.75", lines)
         self.assertIn("Gallery: 0:10.0 not fully answered; Claude's unsure rule cut it", lines)
-        self.assertIn("Gallery: 1:10.0 not fully answered; Claude's unsure rule cut it", lines)
+        self.assertIn("Gallery: 1:10.0 not fully answered; the cut stays (Claude unsure)", lines)
         # the caller's lucky step then cuts them the unsure way
         after, _ = lucky.apply_lucky(marks, self.items, answers, dur=200.0)
         ids = {m["id"]: m for m in after}

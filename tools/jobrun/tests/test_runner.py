@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -436,6 +437,8 @@ class LuckyStepsTest(unittest.TestCase):
                          ["gallery_apply", "marks", "blur", "draft", "verify_mutes",
                           "verify_picture", "report"])
         self.assertIs(runner.STEPS["apply"], cl.APPLY_STEPS)
+        ask = {s.id: s for s in cl.LUCKY_STEPS}
+        self.assertEqual((ask["ask_ed"].heavy, ask["ask_ed2"].heavy), (True, True))   # ruling
         self.assertIs(runner.STEPS["lucky"], cl.LUCKY_STEPS)
         by = {s.id: s for s in cl.LUCKY_STEPS}
         self.assertEqual((by["lucky_review"].kind, by["lucky_recheck"].kind), ("batch", "batch"))
@@ -587,12 +590,13 @@ class WaitingTest(Base):
 
     GID = "test-movie-ask-20261216T120000Z"
 
-    def gallery(self, gid=None, kind="ask", frames=()):
+    def gallery(self, gid=None, kind="ask", frames=(), render_button=False):
         gid = gid or self.GID
         d = os.path.join(self.show, gid)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "gallery.json"), "w") as f:
-            json.dump({"id": gid, "kind": kind, "slug": self.slug, "frames": list(frames)}, f)
+            json.dump({"id": gid, "kind": kind, "slug": self.slug, "frames": list(frames),
+                       "render_button": render_button}, f)
         return d
 
     def answer(self, gid=None, name="answer.json", **body):
@@ -666,12 +670,18 @@ class WaitingTest(Base):
         self.assertTrue(os.path.exists(os.path.join(self.qd, "failed", name)))
         job = self.job()
         self.assertEqual(job["state"], "needs you")
-        self.assertEqual(job["needs"].count("Gallery gone: start the job again"), 1)
+        self.assertEqual(job["needs"].count("Gallery gone: press Retry to ask again"), 1)
         log = list(job["log"])
         runner.watch(self.root)
         runner.watch(self.root)
         self.assertEqual(self.job()["log"], log)
-        self.assertEqual(self.job()["needs"].count("Gallery gone: start the job again"), 1)
+        self.assertEqual(self.job()["needs"].count("Gallery gone: press Retry to ask again"), 1)
+        # Retry: the line goes when the job's next run starts
+        self.assertEqual(projects.retry_request(self.root, self.slug), name)
+        runner.run_once(self.root, self.pausing_impl([]), **self.opts())
+        self.assertNotIn("Gallery gone: press Retry to ask again", self.job()["needs"])
+        self.assertEqual(self.waiting(), [name])                 # asked again
+        os.unlink(os.path.join(self.qd, "waiting", name))
         # the run folder gone does the same
         path2, _ = self.pause()
         shutil.rmtree(self.projdir(path2))
@@ -707,7 +717,7 @@ class WaitingTest(Base):
 
     RID = "test-movie-review-20261216T130000Z"
 
-    def review(self, answer=None, late=False, rid=None):
+    def review(self, answer=None, late=False, rid=None, render_button=False):
         rid = rid or self.RID
         path = projects._path(self.root, self.slug)
         with open(path) as f:
@@ -721,7 +731,7 @@ class WaitingTest(Base):
                    "side": "start" if t < 102 else "end", "edge": 100.0 if t < 102 else 104.0,
                    "file": "x.jpg", "hidden": None}
                   for t in (99.0, 99.5, 100.0, 100.5, 103.5, 104.0, 104.5, 105.0)]
-        self.gallery(rid, kind="review", frames=frames)
+        self.gallery(rid, kind="review", frames=frames, render_button=render_button)
         from jobrun import steps_gallery
         url = steps_gallery.url_of(rid)
         projects.job_update(self.root, self.slug, state="ready", needs=["Gallery ready: " + url],
@@ -746,7 +756,7 @@ class WaitingTest(Base):
         return impl
 
     def applies(self):
-        return [n for n in self.in_queue() if n.endswith("-apply.json")]
+        return [n for n in self.in_queue() if re.search(r"-apply(-\d+)?\.json$", n)]
 
     def renders(self):
         return [n for n in self.in_queue() if n.endswith("-render.json")]
@@ -782,7 +792,7 @@ class WaitingTest(Base):
         self.assertEqual(job["state"], "ready")
         self.assertFalse([n for n in job["needs"] if n.startswith("Gallery ready: ")])
         names = os.listdir(os.path.join(self.show, self.RID))
-        self.assertNotIn("answer.json", names)
+        self.assertIn("answer.json", names)            # kept: a later POST becomes a late file
         self.assertTrue([n for n in names if n.startswith("answer-applied-")])
         self.assertEqual(self.renders(), [])                    # render false: no render
         runner.watch(self.root)
@@ -790,7 +800,8 @@ class WaitingTest(Base):
 
         # the Render click (a new gallery): the same chain, then the render is queued with its id
         rid2 = "test-movie-review-20261216T140000Z"
-        self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]}, rid=rid2)
+        self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]}, rid=rid2,
+                    render_button=True)
         import shutil   # both applies are stamped in the same second here: same run folder name
         shutil.rmtree(os.path.join(self.root, self.slug, "runs"))
         runner.watch(self.root)
@@ -801,6 +812,51 @@ class WaitingTest(Base):
             body = json.load(f)
         self.assertEqual(body["gallery"], rid2)
         self.assertEqual(self.job()["state"], "render queued")
+
+    def test_forged_render_without_button_does_not_render(self):
+        self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]})
+        runner.watch(self.root)
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(self.renders(), [])
+        self.assertEqual(self.job()["state"], "ready")
+
+    def test_late_post_after_apply_reported_not_applied(self):
+        self.review(answer={"frames": [{"t": 99.5, "choice": "skip"}]})
+        runner.watch(self.root)
+        self.run_apply()
+        after = projects.load(self.root, self.slug)["marks"]
+        # Ed sends again from an old tab: lanshow's first-wins makes it a late file
+        from lanshow import serve  # noqa: F401  (the same first-wins rule, by os.link)
+        gdir = os.path.join(self.show, self.RID)
+        self.assertTrue(os.path.exists(os.path.join(gdir, "answer.json")))
+        self.answer(self.RID, name="answer-late-20261216T1400.json",
+                    frames=[{"t": 105.0, "choice": "skip"}])
+        runner.watch(self.root)
+        runner.watch(self.root)
+        line = "A later gallery answer was saved but not used"
+        self.assertEqual(self.job()["needs"].count(line), 1)
+        self.assertEqual(self.applies(), [])                   # applied: never again
+        self.assertEqual(projects.load(self.root, self.slug)["marks"], after)
+
+    def test_apply_waits_while_film_busy(self):
+        self.review(answer={"frames": []})
+        projects.queue_request(self.root, "notes", self.slug, {})
+        runner.watch(self.root)
+        self.assertEqual(self.applies(), [])
+        for n in self.in_queue():
+            os.unlink(os.path.join(self.qd, n))
+        runner.watch(self.root)
+        self.assertEqual(len(self.applies()), 1)
+
+    def test_apply_dedupe_sees_numbered_names(self):
+        self.review(answer={"frames": []})
+        os.makedirs(os.path.join(self.qd, "failed"))
+        with open(os.path.join(self.qd, "failed", "20260101T000000-%s-apply-2.json" % self.slug),
+                  "w") as f:
+            json.dump({"kind": "apply", "slug": self.slug, "gallery": self.RID}, f)
+        runner.watch(self.root)
+        self.assertEqual(self.applies(), [])
 
     def test_failed_apply_not_requeued(self):
         self.review(answer={"frames": []})

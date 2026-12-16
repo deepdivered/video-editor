@@ -19,8 +19,10 @@ gallery_publish copies the shown frames to SHOW_ROOT/<id>/, writes gallery.json 
 build_gallery(projdir, req, frames, question, render_button) does grab, blur and publish of the
 files in one call (no project change) for callers outside the gallery job.
 gallery_apply   (the apply job, ruling R3) applies Ed's answer.json to a review gallery with
-        gallery.apply_answer in one update_marks, sets job.gallery.applied, keeps the answer as
-        answer-applied-<stamp>.json and drops the Ready line. render: the answer's Render click.
+        gallery.apply_answer in one update_marks, sets job.gallery.applied, keeps a copy of the
+        answer as answer-applied-<stamp>.json (answer.json stays: later sends become late files)
+        and drops the Ready line. render: Ed's Render click on a review gallery with the button
+        (gallery.json render_button and kind), never a forged render: true.
 Ed never sees an unblurred breast, butt, penis or vagina; only claude -p reads raw frames.
 """
 import datetime
@@ -294,7 +296,8 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
                       "file": name, "hidden": None if name else f.get("hidden")})
     _write_atomic(os.path.join(d, "gallery.json"), json.dumps(
         {"id": gid, "kind": kind, "slug": slug, "rev": rev, "frames": shown,
-         "made_at": made_at}, ensure_ascii=False, indent=1))
+         "render_button": render_button is True, "made_at": made_at},
+        ensure_ascii=False, indent=1))
     _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button))
     n = sum(1 for f in shown if f["file"])
     return {"id": gid, "url": url_of(gid), "dir": d, "shown": n, "hidden": len(shown) - n,
@@ -418,17 +421,40 @@ def _read_dict(path):
 
 
 def _finish_apply(root, slug, gid, out):
-    """job.gallery applied, answer.json kept as answer-applied-<stamp>.json, Ready line gone.
-    Safe to run again (a resume after a restart)."""
+    """job.gallery applied (the guard against applying again), a copy of answer.json kept as
+    answer-applied-<stamp>.json, Ready line gone. answer.json itself stays, so lanshow's
+    first-wins rule turns a later send into a late file (one Needs line). Safe to run again."""
     g = (projects.load(root, slug).get("job") or {}).get("gallery")
     if isinstance(g, dict) and g.get("id") == gid and g.get("applied") is not True:
         projects.job_update(root, slug, gallery=dict(g, applied=True))
-    ans = os.path.join(SHOW_ROOT, gid, "answer.json")
-    if os.path.exists(ans):
+    d = os.path.join(SHOW_ROOT, gid)
+    ans = os.path.join(d, "answer.json")
+    try:
+        copied = any(n.startswith("answer-applied-") for n in os.listdir(d))
+    except OSError:
+        copied = True
+    if not copied and os.path.exists(ans):
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        os.replace(ans, os.path.join(SHOW_ROOT, gid, "answer-applied-%s.json" % stamp))
+        shutil.copyfile(ans, os.path.join(d, "answer-applied-%s.json" % stamp))
     projects.remove_needs(root, slug, [READY + url_of(gid)])
     return out
+
+
+def applying(path, extra):
+    """Write the pending record {.., applying: true, rev: <rev before>} before update_marks."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write_atomic(path, json.dumps(dict(extra, applying=True), ensure_ascii=False))
+
+
+def applied_before(rec, proj):
+    """A pending record whose rev is no longer the stored rev: the marks were written (the
+    answer is already in them) before a restart; never apply it again. Same rev: nothing was
+    written, so applying again is safe."""
+    return (isinstance(rec, dict) and rec.get("applying") is True
+            and isinstance(rec.get("rev"), int) and proj.get("rev", 0) != rec["rev"])
+
+
+RESTART_LINE = "Gallery answer was applied before a restart"
 
 
 def gallery_apply_impl(projdir, req):
@@ -448,7 +474,16 @@ def gallery_apply_impl(projdir, req):
     answer = _read_dict(os.path.join(gdir, "answer.json"))
     if shown is None or answer is None:
         raise cl.Stop(["gallery %s or its answer is gone" % gid])
-    movie = _movie(projects.load(root, slug))
+    # only Ed's Render click on a review gallery that has the button renders (no forged render)
+    render = (answer.get("render") is True and shown.get("render_button") is True
+              and shown.get("kind") == KIND)
+    proj = projects.load(root, slug)
+    if applied_before(rec, proj):
+        out = {"ok": True, "gallery": gid, "lines": [RESTART_LINE], "needs": [],
+               "render": render, "summary": RESTART_LINE}
+        _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
+        return _finish_apply(root, slug, gid, out)
+    movie = _movie(proj)
     length = film_length(movie)
     if not length:
         raise cl.Invalid(["could not read the film's length: %s" % movie])
@@ -459,13 +494,13 @@ def gallery_apply_impl(projdir, req):
         after, lines = gallery.apply_answer(marks, frames, answer, length)
         got["lines"] = lines
         return gallery.touch_changed(marks, after)
+    applying(recp, {"gallery": gid, "rev": proj.get("rev", 0)})
     projects.update_marks(root, slug, fn)
     lines = got["lines"]
     needs = [l for l in lines if l.startswith("Marks changed")]
     out = {"ok": True, "gallery": gid, "lines": lines, "needs": needs,
-           "render": answer.get("render") is True,
+           "render": render,
            "summary": "%d change%s from the gallery" % (len(lines), "" if len(lines) == 1 else "s")}
-    os.makedirs(os.path.dirname(recp), exist_ok=True)
     _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
     if needs:
         projects.add_needs(root, slug, needs)

@@ -161,14 +161,14 @@ NOTES_STEPS = _build([
 
 LUCKY_STEPS = _build([
     ("lucky_review", "batch", False),
-    ("ask_ed", "script", False),
+    ("ask_ed", "script", True),
     ("marks", "script", False),
     ("blur", "script", True),
     ("draft", "script", True),
     ("verify_mutes", "script", True),
     ("verify_picture", "script", True),
     ("lucky_recheck", "batch", False),
-    ("ask_ed2", "script", False),
+    ("ask_ed2", "script", True),
     ("report", "script", False),
 ])
 

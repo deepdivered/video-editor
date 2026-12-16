@@ -274,6 +274,7 @@ class Publish(Base):
         with open(os.path.join(d, "gallery.json")) as f:
             g = json.load(f)
         self.assertEqual((g["id"], g["kind"], g["slug"], g["rev"]), (gid, "review", self.slug, 7))
+        self.assertIs(g["render_button"], False)
         self.assertTrue(g["made_at"])
         # -3..+3 s around 100 and 104, 0.5 s apart; the windows overlap at 101..103
         ts = [f["t"] for f in g["frames"]]
