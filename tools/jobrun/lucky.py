@@ -4,7 +4,8 @@ lucky_items(marks): the marks Claude may review, one item each, in time order.
 apply_lucky(marks, items, answers, recheck=False): applies Claude's answers to the marks
 as they are now (the caller holds the lock) and returns (new_marks, lines).
 
-A lucky job never changes a mark that is not by "claude" or whose status is ok/done.
+A lucky job never changes a mark that is not by "claude", that Ed touched, or whose status is
+ok/done/open.
 Unsure = cut: unsure forces flag -> cut, leave_cut -> keep, story_cut -> keep.
 Times only: lines name m:ss spans; a Claude note goes through reasons.clean_story.
 """
@@ -12,6 +13,7 @@ Times only: lines name m:ss spans; a Claude note goes through reasons.clean_stor
 import copy
 
 import projects
+from jobrun import approval
 from jobrun import reasons
 from jobrun import verify
 from jobrun.steps_draft import mmss
@@ -25,8 +27,10 @@ DECISIONS = {"flag": ("ok", "cut"), "leave_cut": ("remove", "keep"),
 
 
 def _touchable(m):
+    # a fresh Claude mark has no status; Ed noting it sets touched and status "open"
     return (isinstance(m, dict) and m.get("by") == "claude"
-            and m.get("status") not in ("ok", "done"))
+            and not m.get("touched")
+            and m.get("status") not in ("ok", "done", "open"))
 
 
 def _kind(m):
@@ -38,7 +42,7 @@ def _kind(m):
     if m.get("mode") == "C":
         if reason.endswith(LEAVE_SUFFIX):
             return "leave_cut"
-        if isinstance(m.get("note"), str) and m["note"].strip():
+        if approval._story(m):   # system notes ("story note left out") set aside
             return "story_cut"
     return None
 

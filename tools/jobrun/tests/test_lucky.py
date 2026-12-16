@@ -53,6 +53,18 @@ class Items(unittest.TestCase):
                  story("e", 10, 20, status="ok"), flag("g", 30, 31)]
         self.assertEqual([i["id"] for i in lucky.lucky_items(marks)], ["g"])
 
+    def test_items_exclude_touched_and_open(self):
+        marks = [flag("a", 1, 2, touched=True), leave("b", 7, 9, status="open"),
+                 story("c", 10, 20, touched=True), leave("d", 30, 40)]
+        self.assertEqual([i["id"] for i in lucky.lucky_items(marks)], ["d"])
+
+    def test_system_note_only_is_not_a_story_cut(self):
+        from jobrun import reasons
+        marks = [story("s", 10, 20, note=reasons.STORY_LEFT_OUT),
+                 story("t", 30, 40, note=reasons.STORY_LEFT_OUT + " · she tells him")]
+        items = lucky.lucky_items(marks)
+        self.assertEqual([(i["id"], i["kind"]) for i in items], [("t", "story_cut")])
+
 
 class Apply(unittest.TestCase):
     def one(self, marks, **ans):

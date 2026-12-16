@@ -4,7 +4,7 @@ lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would 
         and story cuts; a story cut also carries its story text, the mark's note). They go to
         claude_step.run_batched("lucky_review", ..., "lucky", {movie, recheck: "no"}). The
         answers are applied in ONE projects.update_marks call on the marks read inside it:
-        an item whose live mark no longer has the same (id, kind) (Ed changed marks while the
+        an item whose live mark no longer has the same (id, kind, start, end) (Ed changed marks while the
         job was queued) is dropped before lucky.apply_lucky. No items: nothing is asked and
         nothing changes. Output {ok, items, ids, lines, needs, summary}; lines are every
         "Lucky: ..." line, needs those of the unsure decisions (also added to job.needs).
@@ -17,6 +17,7 @@ Times only: no line or note describes what is seen.
 import json
 import os
 
+from jobrun import approval
 from jobrun import checklist as cl
 from jobrun import claude_step
 from jobrun import lucky
@@ -31,7 +32,7 @@ def _text(v):
 
 def _items(marks):
     """lucky_items plus each story cut's story (the mark's note)."""
-    notes = {m.get("id"): m.get("note") for m in marks if isinstance(m, dict)}
+    notes = {m.get("id"): approval._story(m) for m in marks if isinstance(m, dict)}
     out = []
     for it in lucky.lucky_items(marks):
         if it["kind"] == "story_cut":
@@ -52,6 +53,11 @@ def _reviewed_ids(projdir):
     return set(data["ids"])
 
 
+def _key(i):
+    """(id, kind, start, end): an edge Ed dragged while Claude looked makes it a new question."""
+    return (i["id"], i["kind"], round(float(i["start"]), 3), round(float(i["end"]), 3))
+
+
 def _apply(root, slug, items, answers, recheck):
     """Apply every answer in one locked update_marks; (lines, needs, changed)."""
     res = {"lines": [], "needs": [], "changed": 0}
@@ -59,8 +65,8 @@ def _apply(root, slug, items, answers, recheck):
     def fn(marks):
         for k in ("lines", "needs"):
             del res[k][:]
-        live = {(i["id"], i["kind"]) for i in lucky.lucky_items(marks)}
-        asked = [i for i in items if (i["id"], i["kind"]) in live]
+        live = {_key(i) for i in lucky.lucky_items(marks)}
+        asked = [i for i in items if _key(i) in live]
         before = {m.get("id"): m for m in marks if isinstance(m, dict)}
         for a in answers:   # one at a time, so an unsure answer's own lines are known
             marks, ln = lucky.apply_lucky(marks, asked, [a], recheck=recheck)

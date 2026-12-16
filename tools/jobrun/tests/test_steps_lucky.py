@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "marker"))
 from jobrun import checklist as cl  # noqa: E402
 from jobrun import claude_step as cs  # noqa: E402
 from jobrun import runner  # noqa: E402
+from jobrun import steps_lucky  # noqa: E402
 from jobrun import verify  # noqa: E402
 import projects  # noqa: E402
 
@@ -133,6 +134,29 @@ class StepsTest(Base):
         # a restart: the recorded output is valid, so the runner never runs the step again
         self.assertEqual(cl.next_step(self.projdir, cl.LUCKY_STEPS).id, "marks")
         self.assertEqual((self.marks(), len(self.asked)), (after, n))
+
+    def test_cut_whose_edge_moved_while_queued_is_skipped(self):
+        self.put_marks([leave("l", 50, 60)])
+        self.replies = {"l": {"decision": "remove"}}
+        real = cs.run_batched
+
+        def batched(*a, **k):
+            out = real(*a, **k)
+            ms = self.marks()
+            ms[0]["start"] = 48.0      # Ed dragged the edge while Claude looked
+            self.put_marks(ms)
+            return out
+        with mock.patch.object(cs, "run_batched", batched):
+            data = self.run_step("lucky_review")
+        self.assertEqual(data["lines"], [])
+        self.assertEqual([(m["id"], m["start"]) for m in self.marks()], [("l", 48.0)])
+
+    def test_story_item_carries_story_text_not_system_note(self):
+        from jobrun import reasons
+        self.put_marks([story("s", 100, 130, note=reasons.STORY_LEFT_OUT + " · she tells him")])
+        self.run_step("lucky_review")
+        items = steps_lucky._items(self.marks())
+        self.assertEqual(items[0]["story"], "she tells him")
 
     def test_item_whose_mark_changed_while_queued_is_dropped(self):
         self.put_marks([flag("f", 10, 12), leave("l", 50, 60)])

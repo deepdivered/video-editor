@@ -7,7 +7,7 @@ First read these skill files and follow their rules (they are the method; do not
 Movie (path inside the video-editor container): {movie}
 Recheck: {recheck}
 Input file: {batch_file}
-It holds {"items": [{"id": ..., "kind": ..., "start": seconds, "end": seconds, "category": "..."}]}. A "split" item also has "story" (the story moment the cut was kept for). The ids in this batch are: {batch_ids}
+It holds {"items": [{"id": ..., "kind": ..., "start": seconds, "end": seconds, "category": "..."}]}. A "story_cut" item also has "story" (the story moment the cut was kept for). The ids in this batch are: {batch_ids}
 
 Ed's rules (the same as the review step):
 - The default is cut. Sex scenes are always cut. A nude scene in a horror film is not story-critical by itself; only a kill or big plot moment that happens during it is.
