@@ -559,16 +559,26 @@ def _flag_mutes(root, slug, marks):
 
 def _add_mutes(root, slug, added):
     """Add each recorded loose-swear mute unless its id or an M mark at its span is there
-    (idempotent)."""
+    (idempotent). Returns the ids of the recorded mutes that are now marks (appended now or
+    before); one skipped for another M mark at its span is left out."""
+    got = []
+
     def fn(marks):
+        del got[:]
         have = {x.get("id") for x in marks if isinstance(x, dict)}
         spans = {(x.get("start"), x.get("end")) for x in marks
                  if isinstance(x, dict) and x.get("mode") == "M"}
         for a in added:
-            if a["id"] not in have and (a["start"], a["end"]) not in spans:
+            if a["id"] in have:
+                got.append(a["id"])
+            elif (a["start"], a["end"]) not in spans:
                 marks.append(dict(a))
+                spans.add((a["start"], a["end"]))
+                got.append(a["id"])
         return marks
-    projects.update_marks(root, slug, fn)
+    if added:
+        projects.update_marks(root, slug, fn)
+    return got
 
 
 def _estimate_rows(projdir, kind):
@@ -627,9 +637,12 @@ def verify_mutes_impl(projdir, req):
     if (widened or added) and not used:
         # changed before a stop, the rerun not done yet: make sure the change is in, ask again
         _widen_marks(root, slug, widened)
-        _add_mutes(root, slug, added)
-        return dict(base, rerun=True, checked=0, passed=0, failed=[], unsure=[], results=[],
-                    needs=[], summary="mutes widened or added, draft to be made again")
+        got = _add_mutes(root, slug, added)
+        if widened or got:
+            return dict(base, added=got, rerun=True, checked=0, passed=0, failed=[],
+                        unsure=[], results=[], needs=[],
+                        summary="mutes widened or added, draft to be made again")
+        added, base["added"] = [], []  # nothing was added: check as a first pass
     dbs, silent = (loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
                    if marks else ([], False))
     ticked = sw.W.ticked_words(sw._profile(req))
@@ -665,7 +678,9 @@ def verify_mutes_impl(projdir, req):
         spans = {i: {"start": by_id[i]["start"], "end": by_id[i]["end"]} for i in to_widen}
         ss._write_json(state_path, {"widened": spans, "added": to_add, "draft": d["name"]})
         _widen_marks(root, slug, spans)
-        _add_mutes(root, slug, to_add)
+        got = _add_mutes(root, slug, to_add)
+        to_add = [a for a in to_add if a["id"] in got]
+    if to_widen or to_add:
         # verify_picture asks for the one rerun that covers both (ruling R29)
         why = []
         if to_widen:
@@ -674,7 +689,7 @@ def verify_mutes_impl(projdir, req):
         if to_add:
             why.append("%d swears heard outside any mute, muted at %s"
                        % (len(to_add), ", ".join(sd.mmss(a["start"]) for a in to_add)))
-        return dict(out, widened=sorted(spans), added=[a["id"] for a in to_add], rerun=True,
+        return dict(out, widened=sorted(spans), added=got, rerun=True,
                     summary="; ".join(why))
     return dict(out, summary="%d mutes checked, %d failed%s" % (
         len(results), len(failed),

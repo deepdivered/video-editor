@@ -584,6 +584,24 @@ class LooseSwearTest(Base):
         self.assertTrue(V.validate_verify_mutes(dict(data, added=["mnothere1"]),
                                                 self.projdir))
 
+    def test_added_skipped_for_a_mark_at_its_span_is_not_reported(self):
+        # resumed: the state recorded an added mute, but an M mark already sits at its span
+        self.write_project(marks=[M("e", 562.88, 564.68), M("z", 550.22, 550.72)])
+        os.makedirs(os.path.join(self.projdir, "scratch"), exist_ok=True)
+        with open(os.path.join(self.projdir, "scratch", V.STATE), "w") as f:
+            json.dump({"widened": {}, "draft": self.draft["name"],
+                       "added": [dict(V.loose_mute({"t0": 550.3, "t1": 550.6, "form": "Shit"}),
+                                      id="mx")]}, f)
+        self.assertEqual(V._add_mutes(self.root, self.slug,
+                                      [{"id": "mx", "mode": "M", "start": 550.22,
+                                        "end": 550.72}]), [])
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertNotIn("mx", data["added"])
+        self.assertNotIn("mx", self.marks())
+        self.assertEqual(V.validate_verify_mutes(data, self.projdir), [])
+        self.assertEqual(data["widened"], ["z"])  # the mark there is still heard: widened
+
     def test_inside_a_cut_is_not_loose(self):
         self.write_project(marks=[M("e", 562.88, 564.68),
                                   {"id": "c", "mode": "C", "start": 549.0, "end": 552.0,

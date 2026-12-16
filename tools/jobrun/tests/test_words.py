@@ -463,6 +463,21 @@ class OffsetTest(unittest.TestCase):
                 w["t0"] += 2.0  # the last piece is 2 s off (10 of 40 votes)
         self.assertIsNone(W.subtitle_offset(lines, words))
 
+    def test_cut_seen_only_by_later_words_is_none(self):
+        # 10 first words agree (piece 0); the tail piece has no first-word vote but 3
+        # later-word votes 3 s off (a cut): the first-words line must fail on all votes
+        lines, words = synthetic(10, shift=1.0)
+        for k in range(3):
+            t0 = 700.0 + k * 70
+            lines.append({"i": 50 + k, "t0": t0, "t1": t0 + 2.0,
+                          "text": "ok zappa%s" % chr(97 + k)})
+            e = t0 + 2.0 * 3 / 9
+            words.append(ww("zappa%s" % chr(97 + k), e + 1.0 + 3.0, e + 4.4))
+        self.assertEqual(sum(1 for v in W.offset_votes(lines, words) if v[2] > 1), 10)
+        self.assertEqual(W._fit([v for v in W.offset_votes(lines, words) if v[2] > 1],
+                                8, 0.6)[:3], (1.0, 0.0, 10))
+        self.assertIsNone(W.subtitle_offset(lines, words))
+
     def test_first_words_alone_when_enough(self):
         # 8 one-word cues (first words, exact) and long cues whose later words are noisy
         lines, words = synthetic(8, shift=4.0)
@@ -470,8 +485,9 @@ class OffsetTest(unittest.TestCase):
             t0 = 2000.0 + k * 70
             lines.append({"i": 100 + k, "t0": t0, "t1": t0 + 6.0,
                           "text": "ok then wordy%s more" % chr(97 + k)})
-            words.append(ww("wordy%s" % chr(97 + k), t0 + 4.0 + (0.5 if k % 2 else -0.5),
-                            t0 + 4.4))
+            e = t0 + 6.0 * 8 / 19  # character-position estimate of "wordyX"
+            words.append(ww("wordy%s" % chr(97 + k), e + 4.0 + (0.25 if k % 2 else -0.25),
+                            e + 4.9))
         shift, drift, n, spread = W.subtitle_offset(lines, words)
         self.assertEqual((shift, n, spread), (4.0, 8, 0.0))
 
@@ -598,6 +614,14 @@ class SelfAlignStepTest(WordsStepBase):
         self.assertEqual((data["align"]["align_source"], data["needs_cleared"]), ("whisper", []))
         self.assertEqual(data["needs"][0],
                          "Subtitle timing: editor and Whisper disagree by 1.5 s; Whisper used")
+        # the editor's own cached match is never overwritten
+        self.assertFalse(os.path.exists(os.path.join(self.finds, SW.ss.finds_slug(MOVIE))))
+
+    def test_output_recorded_before_off_still_validates(self):
+        data = SW.words_impl(self.projdir, self.req)
+        a = dict(data["align"])
+        del a["off"]
+        self.assertEqual(STEP["words"].validate(dict(data, align=a), self.projdir), [])
 
     def test_validator_rechecks_the_time_match(self):
         data = SW.words_impl(self.projdir, self.req)

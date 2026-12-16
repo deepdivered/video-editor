@@ -13,9 +13,10 @@ words   Always runs (All Leave does not skip it). Ticked words come from the
         times the subs step's .srt against those words; choose_align uses it
         when the editor's align failed, or when it disagrees with the editor's
         by more than 1 s over the subtitle (both logged to job.log, once, and
-        the need DISAGREE_NEED); else the editor's shift/drift. A used
-        self-alignment is written to scenefind's align.json cache (ruling
-        R35) so later scans use it. When it replaces a failed align, the subs
+        the need DISAGREE_NEED); else the editor's shift/drift. A
+        self-alignment that replaced a FAILED align is written to scenefind's
+        align.json cache (ruling R35) so later scans use it (an editor cache
+        is never overwritten). When it replaces a failed align, the subs
         step's ALIGN_NEED is removed from job.needs (projects.remove_needs,
         no rev bump) and listed in needs_cleared (the report step leaves it
         out); if the scan step's sound-scan read the subtitle (not skipped,
@@ -237,7 +238,8 @@ def words_impl(projdir, req):
         line = align_log(align)
         if line not in ((projects.load(root, slug).get("job") or {}).get("log") or []):
             projects.job_update(root, slug, log=line)  # once, also when the step resumes
-        cache_align(req["movie"], srt, align)
+        if align["editor"]["failed"]:  # never overwrite the editor's own cached match
+            cache_align(req["movie"], srt, align)
         if cleared:
             projects.remove_needs(root, slug, cleared)
         ss.add_needs(root, slug, align_need)
@@ -333,6 +335,8 @@ def _align_errors(data, subs, ticked, projdir):
         return ["cannot re-check the time match: %s" % x]
     e = []
     for k in ("align_source", "shift", "drift", "n_pairs", "off"):
+        if k == "off" and k not in a:
+            continue  # recorded before 73afbf9 (a resumed in-flight job)
         if a.get(k) != want[k]:
             e.append("align %s %r, expected %r" % (k, a.get(k), want[k]))
     if (data.get("shift"), data.get("drift")) != (want["shift"], want["drift"]):

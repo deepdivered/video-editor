@@ -38,7 +38,8 @@ Offset     subtitle_offset (rulings R34, R35) times the subtitle against the
            offset = Whisper start - estimated subtitle start. A cue's first
            word starts at the cue's start and weighs 3, the rest 1 (their
            start is a character-position estimate); the first words alone are
-           fitted first when there are >= 8. The heaviest dense votes
+           fitted first when there are >= 8 (that line must also keep 80 %
+           of all votes and pass the piece check). The heaviest dense votes
            give a constant offset, weighted MAD rejects outliers; with
            clusters in >= 2 time pieces far apart a line (drift) is fitted and
            kept when it explains more votes or fits them tighter. Accepted
@@ -485,8 +486,16 @@ def subtitle_offset(lines, whisper_words, min_pairs=MIN_PAIRS, max_spread=MAX_SP
     if len(votes) < min_pairs:
         votes = offset_votes(lines, whisper_words, 4)
     first = [v for v in votes if v[2] > 1]
-    return ((_fit(first, min_pairs, max_spread) if len(first) >= min_pairs else None)
-            or _fit(votes, min_pairs, max_spread))
+    fit = _fit(first, min_pairs, max_spread) if len(first) >= min_pairs else None
+    if fit is None:
+        return _fit(votes, min_pairs, max_spread)
+    # the first words' line must hold for all the votes too (a cut the first words miss);
+    # all votes weigh the same here, so their own noise sets the outlier cut
+    flat = [(t, o, 1.0) for t, o, _ in votes]
+    if (len(_kept(flat, fit[0], fit[1])) < MIN_KEPT * len(votes)
+            or not _pieces_agree(votes, fit[0], fit[1])):
+        return None
+    return fit
 
 
 # ---- profile ----
