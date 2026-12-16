@@ -128,6 +128,13 @@ class T(unittest.TestCase):
         self.assertEqual(P.load(self.root, p['slug'])['marks'][0]['mode'], 'C')
         self.assertEqual(P.save_marks(self.root, p['slug'], [], None), 2)
 
+    def test_save_marks_with_lock_file_not_writable(self):
+        # the runner (another user) makes .lock first; the mark tool can only read it
+        p = P.new_project(self.root, 'A.mp4', {})
+        lk = os.path.join(self.root, p['slug'], '.lock')
+        open(lk, 'a').close(); os.chmod(lk, 0o444)
+        self.assertEqual(P.save_marks(self.root, p['slug'], [], 0), 1)
+
     def test_save_marks_stale_rev_raises(self):
         p = P.new_project(self.root, 'A.mp4', {})
         P.save_marks(self.root, p['slug'], [], 0)

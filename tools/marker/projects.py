@@ -50,7 +50,8 @@ def _write(root, slug, proj):
 @contextlib.contextmanager
 def _lock(root, slug):
     _path(root, slug)
-    fd = os.open(os.path.join(root, slug, '.lock'), os.O_CREAT | os.O_RDWR, 0o664)
+    # read-only: flock needs no write access, and the runner and the mark tool are different users
+    fd = os.open(os.path.join(root, slug, '.lock'), os.O_CREAT | os.O_RDONLY, 0o664)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
