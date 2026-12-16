@@ -125,6 +125,7 @@ SCAN2_FPS = 1.0
 SCAN2_THR = 0.6
 SCAN2_GAP = 5.0           # hits this close (s) form one range
 MERGE_WITHIN = 10.0       # candidates this close (s) are merged
+MAX_CANDIDATE = 120.0     # a merged chain longer than this (s) is split at its widest gaps
 GUIDE_PAD = 60.0          # guide times are rough: look this far (s) each side
 WHY_ORDER = ("picture", "sound", "vit", "guide")
 EVIDENCE_BODY = 0.6       # PICTURE body score that counts as real evidence (ruling R37)
@@ -369,10 +370,27 @@ def vit_ranges(scores, thr=SCAN2_THR, gap=SCAN2_GAP, step=1.0 / SCAN2_FPS):
              "max": round(r["max"], 4), "n": r["n"]} for r in out]
 
 
+def split_chain(parts, cap=MAX_CANDIDATE):
+    """Split a merged chain of (t0, t1, ...) parts (sorted by t0) that spans more than
+    `cap` s at its widest internal gap, again for each half, until every piece is at most
+    `cap` s or is a single part (ruling I4: run 4's c001 grew to 137 s)."""
+    if len(parts) < 2 or max(p[1] for p in parts) - parts[0][0] <= cap:
+        return [parts]
+    best, end = None, parts[0][1]
+    for k in range(1, len(parts)):
+        gap = parts[k][0] - end
+        if best is None or gap > best[0]:
+            best = (gap, k)
+        end = max(end, parts[k][1])
+    k = best[1]
+    return split_chain(parts[:k], cap) + split_chain(parts[k:], cap)
+
+
 def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD):
     """Union of scenefind candidates, ViT ranges and timed guide items.
 
-    Spans no more than `within` s apart are merged. Each result gets id
+    Spans no more than `within` s apart are merged; a merged chain over MAX_CANDIDATE s
+    is split at its widest gaps (split_chain). Each result gets id
     c001.., why (subset of picture/sound/vit/guide, fixed order), notes and
     evidence (ruling R37: some part is STRONG, PICTURE with body >= EVIDENCE_BODY,
     or a ViT range of at least 2 frames)."""
@@ -392,18 +410,20 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
         t1 = float(g["t1"]) if _num(g.get("t1")) and g["t1"] >= t0 else t0
         raw.append((max(0.0, t0 - pad), t1 + pad, ("guide",), ["guide: " + g["text"]], False))
     raw.sort(key=lambda x: (x[0], x[1]))
-    merged = []
-    for t0, t1, why, notes, ev in raw:
-        t0 = max(0.0, t0)
-        if merged and t0 - merged[-1]["t1"] <= within:
-            m = merged[-1]
-            m["t1"] = max(m["t1"], t1)
-            m["why"].update(why)
-            m["notes"] += [n for n in notes if n not in m["notes"]]
-            m["evidence"] = m["evidence"] or ev
+    chains = []
+    for part in raw:
+        part = (max(0.0, part[0]),) + part[1:]
+        if chains and part[0] - max(p[1] for p in chains[-1]) <= within:
+            chains[-1].append(part)
         else:
-            merged.append({"t0": t0, "t1": t1, "why": set(why), "notes": list(notes),
-                           "evidence": ev})
+            chains.append([part])
+    merged = []
+    for chain in chains:
+        for piece in split_chain(chain):
+            merged.append({"t0": piece[0][0], "t1": max(p[1] for p in piece),
+                           "why": {w for p in piece for w in p[2]},
+                           "notes": list(dict.fromkeys(n for p in piece for n in p[3])),
+                           "evidence": any(p[4] for p in piece)})
     out = []
     for i, m in enumerate(merged, 1):
         t0 = round(m["t0"], 1)

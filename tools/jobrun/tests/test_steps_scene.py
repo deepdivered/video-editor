@@ -106,6 +106,34 @@ class CandidatesTest(Base):
         # the untimed guide item made no candidate
         self.assertFalse(any("wedding" in n for c in out for n in c["notes"]))
 
+    def test_long_chain_split_at_largest_gaps(self):
+        """I4: a merged chain over 120 s is split at its largest internal gap(s); each piece
+        keeps its own why, notes and evidence (R37)."""
+        # run 4's c001: hits every few seconds over 137 s, the widest gap (9 s) at 60..69
+        scan = [{"kind": "SOUND", "start": 0.0, "end": 5.0, "body": 0, "n": 0,
+                 "notes": ["[moans]"]},
+                {"kind": "SOUND", "start": 12.0, "end": 20.0, "body": 0, "n": 0},
+                {"kind": "SOUND", "start": 25.0, "end": 60.0, "body": 0, "n": 0},
+                {"kind": "STRONG", "start": 69.0, "end": 100.0, "body": 0.8, "n": 4},
+                {"kind": "PICTURE", "start": 106.0, "end": 137.0, "body": 0.3, "n": 2}]
+        out = ss.merge_candidates(scan, [], [])
+        self.assertEqual([(c["id"], c["t0"], c["t1"]) for c in out],
+                         [("c001", 0.0, 60.0), ("c002", 69.0, 137.0)])
+        self.assertEqual([c["evidence"] for c in out], [False, True])
+        self.assertEqual([c["why"] for c in out], [["sound"], ["picture", "sound"]])
+        self.assertEqual(out[0]["notes"], ["[moans]"])
+        self.assertNotIn("notes", out[1])
+        # a 400 s chain of 8 s hits 2..9 s apart: every piece <= 120 s, nothing lost
+        t, scan = 0.0, []
+        for k in range(40):
+            scan.append({"kind": "PICTURE", "start": t, "end": t + 8.0, "body": 0.7, "n": 2})
+            t += 8.0 + 2 + (k * 7) % 8
+        out = ss.merge_candidates(scan, [], [])
+        self.assertGreater(len(out), 3)
+        self.assertTrue(all(c["t1"] - c["t0"] <= ss.MAX_CANDIDATE for c in out))
+        self.assertEqual((out[0]["t0"], out[-1]["t1"]), (0.0, round(scan[-1]["end"], 1)))
+        self.assertEqual([c["id"] for c in out], ["c%03d" % i for i in range(1, len(out) + 1)])
+
     def test_vit_only_hit_becomes_candidate(self):
         self.record("scan", {"ok": True, "candidates": []})
         self.record("scan2", {"ok": True, "fps": 1.0, "thr": 0.6, "frames": 7200,
