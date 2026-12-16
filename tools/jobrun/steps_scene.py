@@ -646,8 +646,9 @@ NOTE_MARK_MODES = {"cut": "C", "mute": "M", "blur": "B", "pan": "P"}
 MODE_WORDS = {"C": "cut", "M": "mute", "B": "blur", "P": "pan", "S": "sound note",
               "N": "note", "D": "delete blur"}
 CHANGED_NEED = "Mark changed since notes were sent: %s"
-NOTE_NEED = "Note at %s: %s"
-BAD_CHANGE_NEED = "Note at %s: change not applied (%s): %s"
+NOTE_NEED = "Note at %s: answered"   # ruling P7: no Claude text in a Needs line
+BAD_CHANGE_NEED = "Note at %s: change not applied (%s)"
+REPLY_LEFT_OUT = "reply left out"
 PAN_NEED = "pan at %s: set the edge and centre in the mark tool"  # as steps_draft.pan_needs
 BLUR_NEED = "blur at %s: draw the blur in the mark tool"
 
@@ -762,11 +763,11 @@ def answered(snap, a, words=(), dur=None):
 
     outcome: "changed", "done" or "open". With the film's length `dur` known, a changed
     end past it is clamped to it and a changed start at or past it is not applied."""
-    m = dict(snap, reply=a["reply"].strip())
+    m = dict(snap, reply=reasons.clean_story(a["reply"]) or REPLY_LEFT_OUT)
     at = mmss(snap.get("start"))
     if a.get("needs_ed"):
         m["status"] = "open"
-        return m, "open", NOTE_NEED % (at, m["reply"])
+        return m, "open", NOTE_NEED % at
     ch = a.get("change") or {}
     if not ch:
         m["status"] = "done"
@@ -789,7 +790,7 @@ def answered(snap, a, words=(), dur=None):
     if not why and "gain_db" in ch:
         why = gain_errors(new, snap, words)
     if why:
-        need = BAD_CHANGE_NEED % (at, why, m["reply"])
+        need = BAD_CHANGE_NEED % (at, why)
         m["status"] = "open"
         m["reply"] = "Not changed: %s. %s" % (why, m["reply"])
         return m, "open", need
@@ -840,7 +841,7 @@ def apply_notes(root, slug, full, sent, answers, log, words=(), dur=None):
                 outcome = "done"
                 marks[i] = dict(cur, reply=want["reply"])
                 if a.get("needs_ed"):
-                    outcome, need = "open", NOTE_NEED % (mmss(cur.get("start")), want["reply"])
+                    outcome, need = "open", NOTE_NEED % mmss(cur.get("start"))
                     marks[i]["status"] = "open"
                 elif cur.get("note") != at_send.get("note"):
                     outcome, need = "open", None   # his newer note still waits for an answer

@@ -164,11 +164,11 @@ class TestNotes(Base):
                   ed_note("e2", 200.0, "start this cut 2 s earlier")]
         self.write_proj(before)
         self.set_plan({"write": {"answers": [
-            ans("e1", "Yes, kissing only, so it stays."),
+            ans("e1", "Yes, it stays in."),
             ans("e2", "Moved the start to 3:18.", {"start": 198.0})]}})
         self.run_notes()
         got = self.marks()
-        e1 = dict(before[0], status="done", reply="Yes, kissing only, so it stays.")
+        e1 = dict(before[0], status="done", reply="Yes, it stays in.")
         self.assertEqual(got["e1"], e1)           # only status and reply changed
         self.assertEqual(got["e2"]["start"], 198.0)  # his note asked for it
         self.assertEqual(got["e2"]["by"], "ed")
@@ -327,8 +327,20 @@ class TestNotes(Base):
         self.assertEqual(m["status"], "open")
         self.assertEqual(m["reply"], "I can't judge music level from here; please check it.")
         self.assertEqual(data["open"], ["e1"])
-        self.assertEqual(data["needs"], ["Note at 1:01: I can't judge music level from here; "
-                                         "please check it."])
+        self.assertEqual(data["needs"], ["Note at 1:01: answered"])   # ruling P7: no reply text
+
+    def test_describing_reply_is_refused_and_needs_line_has_no_reply(self):
+        self.write_proj([ed_note("e1", 61.0, "what is here?"), ed_note("e2", 200.0, "end sooner")])
+        self.set_plan({"write": {"answers": [
+            ans("e1", "She undresses here.", needs_ed=True),
+            ans("e2", "A shower scene, ends at 3:00.", {"end": 90.0})]}})
+        data = self.run_notes()
+        got = self.marks()
+        self.assertEqual(got["e1"]["reply"], "reply left out")
+        self.assertTrue(got["e2"]["reply"].endswith("reply left out"))
+        for n in data["needs"]:
+            self.assertNotIn("undress", n)
+            self.assertNotIn("shower", n)
 
     def test_bad_change_is_not_applied(self):
         self.write_proj([ed_note("e1", 100.0, "end it sooner")])
@@ -338,6 +350,7 @@ class TestNotes(Base):
         self.assertEqual((m["end"], m["status"]), (105.0, "open"))
         self.assertEqual(len(data["needs"]), 1)
         self.assertTrue(data["needs"][0].startswith("Note at 1:40: change not applied"))
+        self.assertNotIn("Ends at 1:30", data["needs"][0])
 
     def test_deleted_mark_answer_dropped_with_log(self):
         self.write_proj([ed_note("e1", 100.0, "why?"), ed_note("e2", 200.0, "why?")])
