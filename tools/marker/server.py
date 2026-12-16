@@ -50,7 +50,7 @@ EDITOR_API=os.environ.get('EDITOR_API','http://192.168.1.111:8766')
 def _vinfo(name):
     # the editor container's ffprobe of /videos/in/<name> (this server runs as claude-ops: no docker, no ffprobe)
     import urllib.request
-    with urllib.request.urlopen(EDITOR_API+'/api/vinfo?file='+urllib.parse.quote(name),timeout=15) as r: return json.loads(r.read())
+    with urllib.request.urlopen(EDITOR_API+'/api/vinfo?file='+urllib.parse.quote(name),timeout=4) as r: return json.loads(r.read())
 _PROBES={}
 def probe_movie(path):
     # host path of a movie in /videos/in -> {fps, vstart, start, duration} for approval_list (rulings P11/P18), cached
@@ -80,12 +80,24 @@ def guide_lines(items):
 def last_render(P):
     rs=[r for r in P.get('renders') or [] if isinstance(r,dict) and isinstance(r.get('file'),str)]
     return os.path.basename(rs[-1]['file']) if rs else None
+def stored_probe(src,f):
+    # ruling P24: the draft step's probe (source.probe), used while the movie's size and mtime still match
+    pr=src.get('probe')
+    if not (f and isinstance(pr,dict)): return None
+    try: st=os.stat(f)
+    except OSError: return None
+    if pr.get('size')!=st.st_size or pr.get('mtime')!=st.st_mtime: return None
+    return {k:pr.get(k) for k in ('fps','vstart','start','duration')}
+def public_project(P):
+    # the project for the page: guide items as Needs lines only (no guide text to any address)
+    o=dict(P); o['guide_items']=guide_lines(P.get('guide_items')); return o
 def approval_view(P):
     # approval_list of the project with the probed movie as its source (P18)
     src=dict(P.get('source') or {}) if isinstance(P.get('source'),dict) else {}
     f=map_vid(src.get('file'))
-    pr=probe_movie(f) if f else None
-    if pr: src.update(pr)
+    pr=stored_probe(src,f) or (probe_movie(f) if f else None)
+    for k,v in (pr or {}).items():  # merged: a value vinfo lacks never clobbers one the source has
+        if v is not None: src[k]=v
     a=approval.approval_list(dict(P,source=src))
     a['rev']=P.get('rev',0) if type(P.get('rev')) is int else 0
     return a
@@ -164,7 +176,7 @@ class H(BaseHTTPRequestHandler):
         if p=='/api/filters':
             return self.send(200,json.dumps({'profile':projects.load_profile(PROJ),'defaults':projects.defaults(),'music_folders':projects.music_folders(LIB),'movies':movies()}).encode())
         if p=='/api/project':
-            try: return self.send(200,json.dumps(projects.load(PROJ,q.get('slug',[''])[0])).encode())
+            try: return self.send(200,json.dumps(public_project(projects.load(PROJ,q.get('slug',[''])[0]))).encode())
             except (ValueError,OSError): return self.send(404,b'no')
         if p=='/api/approval':
             try: P=projects.load(PROJ,q.get('slug',[''])[0])
@@ -270,7 +282,9 @@ def _job_post(self,path,q):
             try: name=projects.retry_request(PROJ,slug)
             except projects.RetryRefused as e: return self.send(e.code,json.dumps({'error':str(e)}).encode())
             return self.send(200,json.dumps({'ok':True,'slug':slug,'request':name}).encode())
-        if (projects.load(PROJ,slug).get('job') or {}).get('state')=='running': return self.send(409,b'{"error":"a job is running"}')
+        st=(projects.load(PROJ,slug).get('job') or {}).get('state')
+        if st=='running': return self.send(409,b'{"error":"a job is running"}')
+        if st in projects.BUSY_STATES: return self.send(409,b'{"error":"a job for this film is already queued or running"}')
         snap=projects.notes_snapshot(PROJ,slug)
         projects.queue_request(PROJ,'notes',slug,{'snapshot':snap['snapshot']}); projects.set_job_state(PROJ,slug,'notes queued')
         # rev, ids and marks: when its marks equal these (ids aside) the mark tool takes the ids and rev

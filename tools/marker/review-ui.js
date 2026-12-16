@@ -657,7 +657,7 @@ var RVUI = (function () {
 
   // Approve & render: full screen. The server's plain-words list (categories, actions, fixed notes and times only),
   // the blockers (tap = go to that time) and the Not checked lines. Approve posts the rev the list was made from.
-  var A = {box: null, list: null, busy: false, file: null};
+  var A = {box: null, list: null, busy: false, file: null, note: ''};
   function approvalPanel() {
     if (A.box) return A.box;
     var b = el('div', 'rvj');
@@ -683,9 +683,11 @@ var RVUI = (function () {
     var b = approvalPanel(), sp = $id('setp'), f = PROJ.file;
     close(); closeJob(); if (sp) sp.hidden = true;
     A.list = null; A.file = f;
+    A.note = '';
     b.hidden = false;
     document.body.classList.add('rvj-on');
     drawApproval();
+    b.querySelector('.rvj-x').focus();  // keys go to the panel, not to the mark shortcuts behind it
     loadApproval(f);
   }
   // Saves are flushed first, so the list is made from the marks on screen.
@@ -712,6 +714,7 @@ var RVUI = (function () {
     go.disabled = A.busy || !L || blk.length > 0;
     go.textContent = A.busy ? 'Queueing…' : 'Approve and render';
     if (!L) { body.appendChild(el('div', 'rvj-note', 'Loading…')); return; }
+    if (A.note) body.appendChild(el('div', 'rva-note', A.note));
     body.appendChild(el('div', 'rva-head', window.RV.approvalHead(L)));
     var c = L.counts || {};
     body.appendChild(el('div', 'rvj-note', (c.cut || 0) + ' cuts, ' + (c.mute || 0) + ' mutes, ' + (c.blur || 0) + ' blurs, ' + (c.pan || 0) + ' pans'));
@@ -740,6 +743,14 @@ var RVUI = (function () {
       un.forEach(function (t) { us.appendChild(el('div', 'rv-needs-i', t)); });
     }
   }
+  // Fetch job / words / guide items again (the job line after a refused render).
+  function refreshJob(f) {
+    return fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (x) { return x.json(); }).then(function (d) {
+      if (!isProj() || PROJ.file !== f) return;
+      PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items; PROJ.last_render = d.last_render;
+      renderReview();
+    }).catch(function () {});
+  }
   function approve() {
     if (!isProj() || A.busy || !A.list || (A.list.blockers || []).length) return;
     var f = A.file;
@@ -750,7 +761,10 @@ var RVUI = (function () {
       if (!r.ok) {
         if (r.j && Array.isArray(r.j.blockers)) A.list.blockers = r.j.blockers;
         drawApproval(); aprErr(errText(r)); say(errText(r));
-        if (r.status === 409 && r.j && typeof r.j.rev === 'number') loadApproval(f);  // marks changed: show the new list
+        if (r.status === 409 && r.j && typeof r.j.rev === 'number') {  // marks changed: show the new list
+          A.list = null; drawApproval();
+          loadApproval(f).then(function () { if (A.file === f && A.list) { A.note = 'Marks changed: here is the new list'; drawApproval(); } });
+        } else if (r.status === 409 && !(r.j && r.j.blockers)) refreshJob(f);  // a job is busy: show its state
         return;
       }
       closeApproval();

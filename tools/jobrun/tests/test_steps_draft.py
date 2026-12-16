@@ -651,6 +651,18 @@ class DraftStepTest(Base):
         self.assertEqual(plan["src_width"], 1920)
         self.assertNotIn("drafts", {k for k, v in self.project().items() if v})
 
+    def test_draft_step_keeps_its_probe_in_the_project(self):
+        # ruling P24: the mark tool server cannot probe; it reads this when size+mtime still match
+        before = self.project()
+        sd.draft_impl(self.projdir, self.req)
+        st = os.stat(os.path.join(self.videos, "in", MOVIE))
+        P = self.project()
+        self.assertEqual(P["source"]["probe"], {"fps": "24000/1001", "vstart": None, "start": None,
+                                                "duration": 5400.0, "size": st.st_size,
+                                                "mtime": st.st_mtime})
+        self.assertEqual(P["source"]["file"], "/videos/in/" + MOVIE)
+        self.assertEqual(P["rev"], before["rev"])  # never a rev bump
+
     def test_draft_resume_reuses_the_file(self):
         first = sd.draft_impl(self.projdir, self.req)
         again = sd.draft_impl(self.projdir, self.req)

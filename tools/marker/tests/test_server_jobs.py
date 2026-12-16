@@ -1,4 +1,5 @@
 import os, json, copy, errno, tempfile, unittest
+from unittest import mock
 from helpers import start, req
 
 TS = {'Tailscale-User-Login': 'ed@example.com', 'Host': 'testhost'}
@@ -113,6 +114,7 @@ class Jobs(unittest.TestCase):
 
     def test_notes_job_queues(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='ready')
         s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
         self.assertEqual(json.loads(b)['ok'], True)
         q = [x for x in self.queue() if x.endswith('-notes.json')]; self.assertEqual(len(q), 1)
@@ -132,6 +134,7 @@ class Jobs(unittest.TestCase):
                   'reply': 'ok'},
                  {'mode': 'C', 'start': 9.0, 'end': 10.0, 'by': 'claude'}]
         self.projects.save_marks(self.PROJ, slug, marks, 0)          # rev 1
+        self.projects.job_update(self.PROJ, slug, state='ready')
         s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
         q = [x for x in self.queue() if x.endswith('-notes.json')]
         snap = self.rj(os.path.join(self.PROJ, 'queue', q[0]))['snapshot']
@@ -148,6 +151,7 @@ class Jobs(unittest.TestCase):
         # the mark tool took ids and rev: its next save is accepted
         mine = [dict(m, id=i) for m, i in zip(marks, ids)]; mine[1]['note'] = 'cut here'
         self.assertEqual(self.projects.save_marks(self.PROJ, slug, mine, 2), 3)
+        self.projects.job_update(self.PROJ, slug, state='ready')
         s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
         self.assertEqual(self.projects.load(self.PROJ, slug)['rev'], 3)   # all have ids: no write
         self.assertEqual(json.loads(b)['rev'], 3)
@@ -159,6 +163,11 @@ class Jobs(unittest.TestCase):
         self.assertEqual(s, 409); self.assertEqual(json.loads(b), {'error': 'a job is running'})
         self.assertEqual([x for x in self.queue() if x.endswith('-notes.json')], [])
         self.assertEqual(self.projects.load(self.PROJ, slug)['job']['state'], 'running')
+        for st in ('queued', 'notes queued', 'render queued'):  # fix round: every busy state
+            self.projects.job_update(self.PROJ, slug, state=st)
+            s, _, b = self.post('/api/notes-job?slug=' + slug, {})
+            self.assertEqual(s, 409, st); self.assertIn('queued or running', json.loads(b)['error'])
+        self.assertEqual([x for x in self.queue() if x.endswith('-notes.json')], [])
 
     # ---- I5: Retry a job that needs you ----
     def failed_req(self, slug, kind='clean', stamp='20261215T100000'):
@@ -309,10 +318,12 @@ class Render(unittest.TestCase):
         self.base, self.srv = start(self.root)
         import projects, server
         self.projects, self.server = projects, server
+        self.real_probe = server.probe_movie
         self.PROJ = os.path.join(self.root, 'work', 'projects')
         with open(os.path.join(self.root, 'videos', 'in', 'b.MP4'), 'wb') as f: f.write(b'x')
         self.probes = []
-        server.probe_movie = lambda path: (self.probes.append(path), dict(SRC))[1]
+        p = mock.patch.object(server, 'probe_movie', lambda path: (self.probes.append(path), dict(SRC))[1])
+        p.start(); self.addCleanup(p.stop)
         self.slug = projects.new_project(self.PROJ, 'b.MP4', {'words': {'w': {'words': {'shit': True}}}})['slug']
         self.marks = [
             {'id': 'a', 'mode': 'C', 'start': 10.0, 'end': 20.0, 'by': 'claude', 'status': 'ok',
@@ -423,19 +434,77 @@ class Render(unittest.TestCase):
         self.assertEqual(self.probes, [os.path.join(self.root, 'videos', 'in', 'b.MP4')])
         self.assertEqual(req(self.base + '/api/approval?slug=nope')[0], 404)
 
-    def test_approval_length_unknown_when_probe_fails(self):
-        self.server.probe_movie = lambda path: None
+    def stored_probe(self, **over):
+        st = os.stat(os.path.join(self.root, 'videos', 'in', 'b.MP4'))
+        pr = dict({'fps': '24000/1001', 'vstart': 0.5, 'start': 0.0, 'duration': 600.0,
+                   'size': st.st_size, 'mtime': st.st_mtime}, **over)
+        with self.projects._lock(self.PROJ, self.slug):
+            P = self.projects.load(self.PROJ, self.slug); P['source']['probe'] = pr
+            self.projects._write(self.PROJ, self.slug, P)
+        return pr
+
+    def test_approval_uses_the_draft_probe_when_the_movie_is_unchanged(self):
+        # ruling P24: exact fps and t0 from the draft step's probe -> the cuts snapped as the render snaps them
+        self.stored_probe()
         a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
+        self.assertEqual(self.probes, [])  # no vinfo call
+        cuts = self.server.approval.merged_cuts(self.marks, '24000/1001', 0.5)
+        self.assertEqual(a['length'], self.server.approval.expected_length(600.0, cuts))
+        self.assertNotEqual(a['length'], 600.0 - 25.0)  # snapped to the exact grid, not the raw marks
+
+    def test_approval_falls_back_to_vinfo_when_the_movie_changed(self):
+        self.stored_probe(size=999999, duration=1.0)
+        a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
+        self.assertEqual(len(self.probes), 1)
+        self.assertEqual(a['length'], 600.0 - 25.0)
+
+    def test_approval_length_unknown_when_vinfo_down(self):
+        self.stored_probe(mtime=1.0)
+        p = mock.patch.object(self.server, 'probe_movie', self.real_probe); p.start(); self.addCleanup(p.stop)
+        def down(name): raise OSError('refused')
+        p = mock.patch.object(self.server, '_vinfo', down); p.start(); self.addCleanup(p.stop)
+        a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
+        self.assertIsNone(a['length'])
+
+    def test_vinfo_timeout_is_short(self):
+        seen = {}
+        class R:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def read(s): return b'{}'
+        def fake(url, timeout=None): seen['t'] = timeout; return R()
+        with mock.patch('urllib.request.urlopen', fake): self.server._vinfo('b.MP4')
+        self.assertEqual(seen['t'], 4)
+
+    def test_render_refused_unless_ready_or_rendered(self):
+        for st in ('needs you', 'failed', ''):
+            self.projects.job_update(self.PROJ, self.slug, state=st)
+            s, _, b = self.render()
+            self.assertEqual(s, 409, st)
+        self.projects.job_update(self.PROJ, self.slug, state='rendered')
+        self.assertEqual(self.render()[0], 200)
+
+    def test_project_get_has_no_guide_text(self):
+        s, _, b = req(self.base + '/api/project?slug=' + self.slug)
+        self.assertEqual(s, 200)
+        low = b.decode().lower()
+        for w in ('a topless woman in the shower', 'kissing in bed', 'naked man'): self.assertNotIn(w, low)  # the guide's own texts
+        self.assertEqual(json.loads(b)['guide_items'][0]['need'], 'Guide lists Nudity near 1:02: not found, check')
+
+    def test_approval_length_unknown_when_probe_fails(self):
+        with mock.patch.object(self.server, 'probe_movie', lambda path: None):
+            a = json.loads(req(self.base + '/api/approval?slug=' + self.slug)[2])
         self.assertIsNone(a['length']); self.assertEqual(len(a['items']), 4)
 
     def test_probe_movie_cached_by_size_and_mtime(self):
-        import importlib; importlib.reload(self.server)
+        p = mock.patch.object(self.server, '_PROBES', {}); p.start(); self.addCleanup(p.stop)
         calls = []
         def vinfo(name):
             calls.append(name)
             if name == 'gone.mkv': raise OSError('no')
             return {'dur': 120.5, 'w': 1920, 'h': 1080, 'fps': 23.976, 'audio': True}
-        self.server._vinfo = vinfo
+        p = mock.patch.object(self.server, '_vinfo', vinfo); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(self.server, 'probe_movie', self.real_probe); p.start(); self.addCleanup(p.stop)
         f = os.path.join(self.root, 'videos', 'in', 'b.MP4')
         want = {'fps': 23.976, 'vstart': None, 'start': None, 'duration': 120.5}
         self.assertEqual(self.server.probe_movie(f), want)

@@ -769,6 +769,19 @@ def draft_impl(projdir, req):
     return out
 
 
+def keep_probe(req, movie, src):
+    """Ruling P24: the probe goes into project source.probe with the movie's host size and
+    mtime, so the mark tool server (no docker there) can use it while the file is unchanged.
+    No rev bump; a failed write never fails the draft."""
+    try:
+        st = os.stat(host_path(movie))
+        projects.set_source_probe(req["root"], req["slug"], {
+            "fps": src.get("fps"), "vstart": src.get("vstart"), "start": src.get("start"),
+            "duration": src.get("dur"), "size": st.st_size, "mtime": st.st_mtime})
+    except (OSError, ValueError):
+        pass
+
+
 def _make_draft(projdir, req):
     proj = projects.load(req["root"], req["slug"])
     movie = _movie(req, proj)
@@ -776,6 +789,7 @@ def _make_draft(projdir, req):
     src = probe(movie)
     if not (src["dur"] > 0 and src["w"] > 0 and src["h"] > 0):
         raise cl.Invalid(["ffprobe gave no duration/size for %s" % movie])
+    keep_probe(req, movie, src)
     marks = proj.get("marks") or []
     area = picture_area(projdir, movie, src) if has_pan(marks) else dict(pan.FULL)
     plan = build_plan(proj, movie, src, area, result_file, req.get("request_id") or "run")

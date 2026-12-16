@@ -374,6 +374,18 @@ def set_words(root, slug, words):
         return proj
 
 
+def set_source_probe(root, slug, probe):
+    """Keep the job's probe of the movie as source.probe (ruling P24), other source keys kept,
+    under the project lock. Never changes rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        src = dict(proj.get('source') or {}) if isinstance(proj.get('source'), dict) else {}
+        src['probe'] = dict(probe)
+        proj['source'] = src
+        _write(root, slug, proj)
+        return proj
+
+
 def set_job_state(root, slug, state):
     """Set project.job.state, keeping the rest of job; rev unchanged."""
     return job_update(root, slug, state=state)
@@ -536,13 +548,14 @@ class RenderRefused(Exception):
 
 
 BUSY_STATES = ('running', 'queued', 'notes queued', 'render queued')
+APPROVE_STATES = ('ready', 'rendered')
 
 
 def queue_render(root, slug, rev, blockers):
     """Approve & render: under the project lock, queue a render request holding the snapshot
     Ed approved {approved_rev, marks, words, filters, title, movie} and set job state
     "render queued" (rev unchanged). Refused (RenderRefused 409) when a job for the film is
-    queued or running, when rev is not the stored rev ("marks changed, look again"), or when
+    queued or running, unless the job is ready or rendered, when rev is not the stored rev ("marks changed, look again"), or when
     blockers(project) lists anything ({error, blockers}). Never starts a render itself.
     Returns the request's file name."""
     with _lock(root, slug):
@@ -550,6 +563,8 @@ def queue_render(root, slug, rev, blockers):
         job = dict(proj.get('job') or {})
         if job.get('state') in BUSY_STATES or _requests_for(os.path.join(root, 'queue'), slug):
             raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
+        if job.get('state') not in APPROVE_STATES:  # the page's canApprove
+            raise RenderRefused(409, {'error': 'only a finished job (ready or rendered) can be approved'})
         stored = proj.get('rev', 0)
         if rev != stored:
             raise RenderRefused(409, {'error': 'marks changed, look again', 'rev': stored})
