@@ -405,6 +405,10 @@ def _draft(projdir, req):
     d = _output(projdir, req.get("kind"), "draft")
     if not sd._text(d.get("name")):
         raise cl.Invalid(["draft step recorded no draft name"])
+    if sd._text(d.get("draft")) and not os.path.isfile(d["draft"]):
+        # the recorded draft step stays done on resume (shape check), so nothing remakes it
+        raise cl.Invalid(["the draft %s is gone, so it cannot be checked: start a new job"
+                          % d["name"]])
     return d, sd.DRAFT_DIR + "/" + d["name"]
 
 

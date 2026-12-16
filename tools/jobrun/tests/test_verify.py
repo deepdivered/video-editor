@@ -625,6 +625,19 @@ class LooseSwearTest(Base):
         self.assertTrue(STEP["draft"].validate_recorded(dict(self.draft, name="x.mp4"),
                                                         self.projdir))
 
+    def test_missing_draft_on_resume_says_start_a_new_job(self):
+        # re-review: the recorded draft step stays done (I1) but its file is gone
+        os.unlink(self.draft["draft"])
+        for impl in (V.verify_mutes_impl, V.verify_picture_impl):
+            with self.assertRaises(cl.Invalid) as e:
+                impl(self.projdir, self.req)
+            self.assertIn("start a new job", str(e.exception))
+        steps = [STEP["verify_mutes"]]
+        self.assertEqual(runner.run_job(self.req, steps, {"verify_mutes": V.verify_mutes_impl},
+                                        busy=lambda: None, ram_ok=lambda: True,
+                                        sleep=lambda s: None), "needs you")
+        self.assertIn("start a new job", self.project()["job"]["needs"][0])
+
     def test_added_skipped_for_a_mark_at_its_span_is_not_reported(self):
         # resumed: the state recorded an added mute, but an M mark already sits at its span
         self.write_project(marks=[M("e", 562.88, 564.68), M("z", 550.22, 550.72)])
