@@ -39,4 +39,4 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
   3. Select one video **or several videos**.
   4. Set some notes.
   5. Hit Go.
-  Several videos per job and notes per job are new and need building. Each video still gets its own project, report and gallery.
+  "Several videos" means ONE edit built from several source files, like the Halloween 2007 fan edit, which started from 2 videos (the design's `pieces`, multi-source). Ed's job notes tell Claude how to combine and handle them. Picking several sources and job notes are new on Start job and need building (Plan 5, the Halloween migration, is the first user).
