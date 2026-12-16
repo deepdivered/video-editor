@@ -145,11 +145,70 @@ class ApplyAnswer(unittest.TestCase):
         self.assertEqual(lines, ["Gallery: new cut 0:22.75–0:23.25"])
 
     def test_skip_joins_two_cuts(self):
-        marks = [cut("a", 10.0, 20.0), cut("b", 21.0, 30.0)]
+        marks = [cut("a", 10.0, 20.0, note="a"), cut("b", 21.0, 30.0, note="b")]
         fr = gallery.edge_frames(marks, 100.0)
         new, lines = gallery.apply_answer(marks, fr, ans((20.5, "skip")), 100.0)
         self.assertEqual([(m["id"], m["start"], m["end"]) for m in new], [("a", 10.0, 30.0)])
+        self.assertEqual(new[0]["note"], "a · b")       # dropped mark's note kept
         self.assertIn("Gallery: cuts joined at 0:21.0", lines)
+
+    def test_cells_follow_real_spacing(self):
+        # frames 0.3 s apart near 23.0/23.3: Keep 23.0 must not eat 23.3's Skip
+        marks = [cut("a", 10.0, 20.0), cut("b", 26.33, 30.0)]
+        fr = gallery.edge_frames(marks, 100.0)
+        ts = [f["t"] for f in fr]
+        self.assertIn(23.0, ts)
+        self.assertIn(23.3, ts)
+        new, lines = gallery.apply_answer(marks, fr, ans((23.0, "keep"), (23.3, "skip")), 100.0)
+        self.assertEqual(new[:2], marks)
+        self.assertEqual(len(new), 3)
+        self.assertEqual((new[2]["by"], new[2]["start"], new[2]["end"]), ("ed", 23.15, 23.55))
+        self.assertEqual(lines, ["Gallery: new cut 0:23.15–0:23.55"])
+
+    def test_lone_skip_at_zero(self):
+        marks = [cut("c1", 1.0, 5.0)]
+        fr = gallery.edge_frames(marks, 100.0)
+        self.assertEqual(fr[0]["t"], 0.0)
+        new, lines = gallery.apply_answer(marks, fr, ans((0.0, "skip")), 100.0)
+        self.assertEqual(new[0], marks[0])
+        self.assertEqual((new[1]["by"], new[1]["start"], new[1]["end"]), ("ed", 0.0, 0.25))
+        self.assertEqual(lines, ["Gallery: new cut 0:00.0–0:00.25"])
+
+    def test_only_touched_marks_rebuilt(self):
+        marks = [cut("a", 10.0, 20.0, note="a"), cut("b", 15.0, 25.0, note="b")]
+        fr = gallery.edge_frames(marks, 100.0)
+        new, lines = gallery.apply_answer(marks, fr, ans((27.5, "skip")), 100.0)
+        self.assertEqual(new[:2], marks)                # overlapping A and B left alone
+        self.assertEqual((new[2]["start"], new[2]["end"]), (27.25, 27.75))
+        self.assertEqual(lines, ["Gallery: new cut 0:27.25–0:27.75"])
+
+    def test_bad_numbers_skipped(self):
+        marks = [cut("c1", 10.0, 20.0)]
+        fr = gallery.edge_frames(marks, 100.0)
+        answer = ans((10 ** 400, "skip"), (float("inf"), "skip"), (float("nan"), "keep"))
+        answer["frames"].append({"t": 17.0, "choice": None, "note": "",
+                                 "dots": [{"x": 10 ** 400, "y": 0.5, "text": "big"},
+                                          {"x": 0.5, "y": float("nan"), "text": "nan"}]})
+        new, lines = gallery.apply_answer(marks, fr, answer, 100.0)
+        self.assertEqual((new, lines), (marks, []))
+        bad = [cut("x", 10 ** 400, 20.0), cut("y", float("-inf"), 5.0)]
+        self.assertEqual(gallery.edge_frames(bad, 100.0), [])
+
+    def test_note_and_dot_caps(self):
+        marks = [cut("c1", 10.0, 20.0)]
+        fr = gallery.edge_frames(marks, 100.0)
+        dots = [{"x": 0.1, "y": 0.1, "text": "d"}] * 60
+        new, _ = gallery.apply_answer(marks, fr, ans(notes=[{"t": 17.0, "note": "x" * 3000,
+                                                             "dots": dots}]), 100.0)
+        note = new[0]["note"]
+        self.assertEqual(note.count("x"), 2000)
+        self.assertEqual(note.count("dot ("), 50)
+
+    def test_notes_only_mark_clamped_to_length(self):
+        marks = [{"id": "m1", "mode": "M", "start": 1.0, "end": 2.0}]
+        fr = frames_at([99.9], side="spot", edge=99.9)
+        new, _ = gallery.apply_answer(marks, fr, ans(notes=[{"t": 99.9, "note": "hi"}]), 100.0)
+        self.assertEqual((new[1]["mode"], new[1]["start"], new[1]["end"]), ("N", 99.9, 100.0))
 
     def test_keep_whole_cut_back_in(self):
         marks = [cut("c1", 10.0, 11.0)]
@@ -233,6 +292,13 @@ class ApplyAsk(unittest.TestCase):
     def ts(self, mid):
         return [f["t"] for f in self.frames if f["mark_id"] == mid]
 
+    def run_ask(self, pairs, marks=None):
+        return gallery.apply_ask(marks or self.marks, self.items, self.frames, ans(*pairs), 200.0)
+
+    def spans(self, marks):
+        return sorted((m["start"], m["end"], m.get("by"), m["id"]) for m in marks
+                      if m["mode"] == "C")
+
     def test_ask_frames_cover_each_item(self):
         self.assertEqual(self.ts("f1"), steps(9.5, 11.5))
         self.assertEqual(self.ts("e1"), steps(99.5, 110.5))
@@ -240,41 +306,77 @@ class ApplyAsk(unittest.TestCase):
         self.assertEqual({f["edge"] for f in self.frames if f["mark_id"] == "e1"}, {100.0})
 
     def test_apply_ask_maps_each_kind(self):
-        pairs = [(t, "keep") for t in self.ts("f1")]                     # all keep -> ok
-        pairs += [(t, "skip" if t == 30.5 else "keep") for t in self.ts("f2")]  # any skip -> cut
-        pairs += [(t, "skip" if t == 50.0 else "keep") for t in self.ts("l1")]  # any keep -> keep
-        pairs += [(t, "skip") for t in self.ts("l2")]                     # all skip -> remove
+        pairs = [(t, "keep") for t in self.ts("f1")]                            # no cut
+        pairs += [(t, "skip" if t == 30.5 else "keep") for t in self.ts("f2")]  # skip cell cut
+        pairs += [(t, "skip" if t == 50.0 else "keep") for t in self.ts("l1")]  # trimmed
+        pairs += [(t, "skip") for t in self.ts("l2")]                           # stays
         pairs += [(t, "skip" if 102.0 <= t <= 104.0 else "keep") for t in self.ts("e1")]
-        marks, lines, answers = gallery.apply_ask(self.marks, self.items, self.frames,
-                                                  ans(*pairs), 200.0)
-        by = {a["id"]: a for a in answers}
-        self.assertEqual(by["f1"], {"id": "f1", "decision": "ok"})
-        self.assertEqual(by["f2"], {"id": "f2", "decision": "cut"})
-        self.assertEqual(by["l1"], {"id": "l1", "decision": "keep"})
-        self.assertEqual(by["l2"], {"id": "l2", "decision": "remove"})
-        self.assertEqual(by["e1"], {"id": "e1", "decision": "spans", "spans": [[101.75, 104.25]]})
+        marks, lines, answers = self.run_ask(pairs)
+        self.assertEqual(answers, [])
         ids = {m["id"]: m for m in marks}
-        self.assertEqual(ids["f1"]["status"], "ok")
-        self.assertEqual(ids["f2"]["status"], "done")
-        self.assertIn("l1", ids)
-        self.assertNotIn("l2", ids)
-        self.assertEqual((ids["e1"]["start"], ids["e1"]["end"]), (101.25, 104.75))  # lucky pads 0.5
-        self.assertTrue(any(x.startswith("Lucky: removed cut") for x in lines))
+        self.assertEqual((ids["f1"]["status"], ids["f2"]["status"]), ("ok", "ok"))
+        cuts = self.spans(marks)
+        self.assertEqual([c[:3] for c in cuts],
+                         [(30.25, 30.75, "ed"), (49.75, 50.25, "claude"),
+                          (69.25, 71.75, "claude"), (101.75, 104.25, "claude")])
+        self.assertEqual([c[3] for c in cuts][1:], ["l1", "l2", "e1"])
+
+    def test_ask_leave_cut_all_skip_keeps_cut(self):
+        marks, _, answers = self.run_ask([(t, "skip") for t in self.ts("l2")])
+        ids = {m["id"]: m for m in marks}
+        self.assertLessEqual(ids["l2"]["start"], 70.0)
+        self.assertGreaterEqual(ids["l2"]["end"], 71.0)
+
+    def test_ask_edges_all_keep_removes_cut(self):
+        marks, lines, _ = self.run_ask([(t, "keep") for t in self.ts("e1")])
+        self.assertNotIn("e1", {m["id"] for m in marks})
+        self.assertIn("Gallery: kept 1:40.0–1:50.0 back in", lines)
+
+    def test_ask_edges_mixed_exact_no_pad(self):
+        pairs = [(t, "skip" if 105.0 <= t <= 106.0 else "keep") for t in self.ts("e1")]
+        marks, _, _ = self.run_ask(pairs)
+        e1 = [m for m in marks if m["id"] == "e1"][0]
+        self.assertEqual((e1["start"], e1["end"]), (104.75, 106.25))
+
+    def test_ask_flag_skip_cuts_only_skip_cells(self):
+        pairs = [(t, "skip" if t in (10.0, 10.5) else "keep") for t in self.ts("f1")]
+        marks, lines, answers = self.run_ask(pairs)
+        new = [m for m in marks if m["mode"] == "C" and m["by"] == "ed"]
+        self.assertEqual([(m["start"], m["end"], m["reason"]) for m in new],
+                         [(9.75, 10.75, "Ed: gallery")])
+        self.assertEqual({m["id"]: m for m in marks}["f1"]["status"], "ok")
+        self.assertNotIn("f1", {a["id"] for a in answers})       # the others were not answered
 
     def test_unanswered_ask_item_stays_unsure(self):
         pairs = [(t, "keep") for t in self.ts("f1")[:-1]]                # one frame unticked
         pairs += [(t, "skip") for t in self.ts("l2")[1:]]                 # one frame unticked
-        marks, lines, answers = gallery.apply_ask(self.marks, self.items, self.frames,
-                                                  ans(*pairs), 200.0)
-        by = {a["id"]: a for a in answers}
-        self.assertEqual(by["f1"], {"id": "f1", "decision": "cut", "unsure": True})
-        self.assertEqual(by["f2"], {"id": "f2", "decision": "cut", "unsure": True})
-        self.assertEqual(by["l2"], {"id": "l2", "decision": "keep", "unsure": True})
-        self.assertEqual(by["e1"], {"id": "e1", "decision": "keep", "unsure": True})
-        ids = {m["id"]: m for m in marks}
-        self.assertIn("l2", ids)                                          # unsure = cut stays
-        self.assertEqual(ids["f1"]["status"], "done")                     # unsure flag = cut
-        self.assertEqual(len([m for m in marks if m.get("unsure")]), 2)
+        marks, lines, answers = self.run_ask(pairs)
+        self.assertEqual(answers, [{"id": "f1", "decision": "cut", "unsure": True},
+                                   {"id": "f2", "decision": "cut", "unsure": True},
+                                   {"id": "l1", "decision": "keep", "unsure": True},
+                                   {"id": "l2", "decision": "keep", "unsure": True},
+                                   {"id": "e1", "decision": "keep", "unsure": True}])
+        self.assertEqual(marks, self.marks)                               # nothing applied yet
+        self.assertIn("Gallery: 0:10.0 not fully answered; Claude's unsure rule cut it", lines)
+        self.assertIn("Gallery: 1:10.0 not fully answered; Claude's unsure rule cut it", lines)
+        # the caller's lucky step then cuts them the unsure way
+        after, _ = lucky.apply_lucky(marks, self.items, answers, dur=200.0)
+        ids = {m["id"]: m for m in after}
+        self.assertIn("l2", ids)
+        self.assertEqual(ids["f1"]["status"], "done")
+
+    def test_ask_mark_changed_not_applied(self):
+        live = [dict(m) for m in self.marks]
+        live[0]["status"] = "open"                                        # Ed noted f1
+        live[4]["start"] = 101.0                                          # Ed moved e1
+        pairs = [(t, "skip") for t in self.ts("f1")] + [(t, "keep") for t in self.ts("e1")]
+        marks, lines, answers = self.run_ask(pairs, marks=live)
+        self.assertIn("Gallery answer for 0:10.0 not applied: you changed this mark", lines)
+        self.assertIn("Gallery answer for 1:40.0 not applied: you changed this mark", lines)
+        self.assertIn("e1", {m["id"] for m in marks})
+        self.assertFalse([m for m in marks if m.get("by") == "ed"])
+        self.assertNotIn("f1", {a["id"] for a in answers})
+        self.assertNotIn("e1", {a["id"] for a in answers})
 
 
 if __name__ == "__main__":

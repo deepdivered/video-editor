@@ -4,17 +4,20 @@ edge_frames(marks, length, only_id=None): frames around every cut edge.
 ask_frames(items, length): frames over each unsure lucky item.
 cap(frames): at most MAX_GALLERY_FRAMES, thinned evenly per group.
 apply_answer(marks, frames, answer, length): Ed's Keep/Skip moves the cuts -> (marks, lines).
-apply_ask(marks, items, frames, answer, length): Ed's answer for a paused lucky step, turned
-into lucky answers and applied with lucky.apply_lucky -> (marks, lines, answers).
+apply_ask(marks, items, frames, answer, length): Ed's answer for a paused lucky step. A fully
+answered item gets Ed's exact cells; a partly answered one comes back as an unsure lucky answer
+for the caller's lucky.apply_lucky -> (marks, lines, answers).
 
 A frame dict: {"t", "group", "mark_id", "side": "start"|"end"|"spot", "edge"}; "edge" is the
 cut edge (or the spot's start) the frame was made from, so a later answer can tell when the
 marks moved meanwhile.
 An answer (lanshow page): {"frames": [{"t", "choice": "keep"|"skip"|None, "note",
-"dots": [{"x", "y", "text"}]}]}. Each choice stands for the cell t ± GALLERY_STEP/2.
+"dots": [{"x", "y", "text"}]}]}. Each choice stands for the frame's cell: half the gap to the
+gallery's previous and next frame, at most GALLERY_STEP/2 each side, within [0, length].
 """
 
 import copy
+import math
 
 import projects
 from jobrun import lucky
@@ -26,10 +29,23 @@ MAX_GALLERY_FRAMES = 400
 MOVED = 0.05            # an edge further than this from the gallery's edge has moved
 EPS = 1e-6
 NOTE_SEP = " · "        # as steps_draft joins notes
+NOTE_MAX = 2000
+DOTS_MAX = 50
 UNSURE = {"flag": "cut", "leave_cut": "keep", "story_cut": "keep", "edges": "keep"}
 
 
-# ---- times ----
+# ---- numbers and times ----
+
+def _fin(v):
+    """v as a finite float, else None (bools, strings, inf, nan and overflowing ints)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return f if math.isfinite(f) else None
+
 
 def ts(t, places=2):
     """m:ss.s, with a second decimal only when it is not 0 (places=2), e.g. 7:32.95, 8:37.0."""
@@ -46,15 +62,11 @@ def _ts1(t):
     return ts(t, 1)
 
 
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
 def _span(m):
     if not isinstance(m, dict):
         return None
-    s, e = m.get("start"), m.get("end")
-    return (float(s), float(e)) if _num(s) and _num(e) and s < e else None
+    s, e = _fin(m.get("start")), _fin(m.get("end"))
+    return (s, e) if s is not None and e is not None and s < e else None
 
 
 def _cuts(marks):
@@ -87,12 +99,12 @@ def _dedupe(frames):
 
 def edge_frames(marks, length, only_id=None):
     frames = []
-    for m in sorted(_cuts(marks), key=lambda m: (m["start"], m["end"])):
+    for m in sorted(_cuts(marks), key=_span):
         if only_id is not None and m.get("id") != only_id:
             continue
-        label = "Cut %s–%s" % (_ts1(m["start"]), _ts1(m["end"]))
-        for side in ("start", "end"):
-            edge = float(m[side])
+        s, e = _span(m)
+        label = "Cut %s–%s" % (_ts1(s), _ts1(e))
+        for side, edge in (("start", s), ("end", e)):
             for t in _grid(edge - EDGE_WINDOW, edge + EDGE_WINDOW, length):
                 frames.append({"t": t, "group": "%s, %s" % (label, side),
                                "mark_id": m.get("id"), "side": side, "edge": edge})
@@ -190,58 +202,85 @@ def _overlap(a, b):
     return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
 
 
+def _gap(a, b):
+    """Distance between two intervals, 0 when they touch or overlap."""
+    return max(0.0, a[0] - b[1], b[0] - a[1])
+
+
 # ---- answers ----
 
-def _choices(frames, answer):
-    """[(t, choice, note, dots)] for answer frames whose t is a gallery frame; others ignored."""
-    known = {round(float(f["t"]), 1) for f in frames or [] if _num(f.get("t"))}
-    rows = answer.get("frames") if isinstance(answer, dict) else None
-    out = []
-    for r in rows if isinstance(rows, list) else []:
-        if not isinstance(r, dict) or not _num(r.get("t")):
-            continue
-        t = round(float(r["t"]), 1)
-        if t not in known:
-            continue
-        choice = r.get("choice") if r.get("choice") in ("keep", "skip") else None
-        note = r.get("note").strip() if isinstance(r.get("note"), str) else ""
-        dots = [d for d in r.get("dots") or [] if isinstance(d, dict)
-                and _num(d.get("x")) and _num(d.get("y"))] if isinstance(r.get("dots"), list) else []
-        out.append((t, choice, note, dots))
+def _times(frames):
+    return sorted({round(t, 1) for t in (_fin(f.get("t")) for f in frames or []
+                                         if isinstance(f, dict)) if t is not None})
+
+
+def _cells(frames, length):
+    """{t: (a, b)}: each frame's cell from the real spacing of the gallery's frames."""
+    times = _times(frames)
+    half = GALLERY_STEP / 2
+    out = {}
+    for n, t in enumerate(times):
+        lo = min(half, (t - times[n - 1]) / 2) if n else half
+        hi = min(half, (times[n + 1] - t) / 2) if n + 1 < len(times) else half
+        out[t] = (max(0.0, round(t - lo, 3)), min(float(length), round(t + hi, 3)))
     return out
 
 
-def _cell(t, length):
-    return (max(0.0, round(t - GALLERY_STEP / 2, 3)), min(length, round(t + GALLERY_STEP / 2, 3)))
+def _clip(v):
+    return v.strip()[:NOTE_MAX] if isinstance(v, str) else ""
+
+
+def _choices(frames, answer):
+    """[(t, choice, note, dots)] for answer frames whose t is a gallery frame; others ignored."""
+    known = set(_times(frames))
+    rows = answer.get("frames") if isinstance(answer, dict) else None
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        t = _fin(r.get("t")) if isinstance(r, dict) else None
+        if t is None or round(t, 1) not in known:
+            continue
+        choice = r.get("choice") if r.get("choice") in ("keep", "skip") else None
+        dots = []
+        for d in r.get("dots") if isinstance(r.get("dots"), list) else []:
+            x = _fin(d.get("x")) if isinstance(d, dict) else None
+            y = _fin(d.get("y")) if isinstance(d, dict) else None
+            if x is not None and y is not None:
+                dots.append((x, y, _clip(d.get("text"))))
+        out.append((round(t, 1), choice, _clip(r.get("note")), dots[:DOTS_MAX]))
+    return out
 
 
 def _moved_lines(marks, frames):
     live = {m.get("id"): m for m in marks if isinstance(m, dict)}
     seen, lines = set(), []
-    for f in sorted(frames or [], key=lambda f: f.get("t", 0)):
-        side, edge = f.get("side"), f.get("edge")
-        if side not in ("start", "end", "spot") or not _num(edge):
+    for f in sorted((f for f in frames or [] if isinstance(f, dict)),
+                    key=lambda f: _fin(f.get("t")) or 0.0):
+        side, edge = f.get("side"), _fin(f.get("edge"))
+        if side not in ("start", "end", "spot") or edge is None:
             continue
-        key = (f.get("mark_id"), side, round(float(edge), 3))
+        key = (f.get("mark_id"), side, round(edge, 3))
         if key in seen:
             continue
         seen.add(key)
         m = live.get(f.get("mark_id"))
-        now = m.get("start" if side == "spot" else side) if m else None
-        if not _num(now) or abs(float(now) - float(edge)) > MOVED:
+        now = _fin(m.get("start" if side == "spot" else side)) if m else None
+        if now is None or abs(now - edge) > MOVED:
             lines.append("Marks changed since the gallery was made: check %s" % ts(edge))
     return lines
 
 
 def _note_text(t, note, dots):
     parts = [note] if note else []
-    for d in dots:
-        text = d.get("text").strip() if isinstance(d.get("text"), str) else ""
-        parts.append("dot (%.2f,%.2f)%s" % (d["x"], d["y"], ": " + text if text else ""))
+    parts += ["dot (%.2f,%.2f)%s" % (x, y, ": " + text if text else "") for x, y, text in dots]
     return "Ed (gallery %s): %s" % (_ts1(t), "; ".join(parts)) if parts else None
 
 
-def _add_notes(marks, rows):
+def _append_note(m, text):
+    old = m.get("note")
+    m["note"] = old + NOTE_SEP + text if isinstance(old, str) and old.strip() else text
+
+
+def _add_notes(marks, rows, length):
     """Appends each frame's note and dots to the nearest C or N mark (a new N mark when there is
     none). Changes marks in place."""
     for t, _, note, dots in rows:
@@ -252,42 +291,53 @@ def _add_notes(marks, rows):
                 and _span(m)]
         if not near:
             marks.append({"id": projects._new_id(), "mode": "N", "by": "ed", "start": t,
-                          "end": t + GALLERY_STEP, "note": text})
+                          "end": min(float(length), t + GALLERY_STEP), "note": text})
             continue
-        m = min(near, key=lambda m: max(m["start"] - t, t - m["end"], 0.0))
-        old = m.get("note")
-        m["note"] = old + NOTE_SEP + text if isinstance(old, str) and old.strip() else text
+        m = min(near, key=lambda m: _gap(_span(m), (t, t)))
+        _append_note(m, text)
 
 
 def _pieces_text(pieces):
     return ", ".join("%s–%s" % (ts(a), ts(b)) for a, b in sorted(pieces))
 
 
+def _split_cells(rows, cells):
+    keep = [cells[t] for t, c, _, _ in rows if c == "keep"]
+    skip = [cells[t] for t, c, _, _ in rows if c == "skip"]
+    return keep, skip
+
+
 def apply_answer(marks, frames, answer, length):
     marks = copy.deepcopy(list(marks or []))
     rows = _choices(frames, answer)
     lines = _moved_lines(marks, frames)
-    keep = [_cell(t, length) for t, c, _, _ in rows if c == "keep"]
-    skip = [_cell(t, length) for t, c, _, _ in rows if c == "skip"]
+    keep, skip = _split_cells(rows, _cells(frames, length))
     if keep or skip:
         marks, more = _rebuild(marks, keep, skip)
         lines += more
-    _add_notes(marks, rows)
+    _add_notes(marks, rows, length)
     return marks, lines
 
 
 def _rebuild(marks, keep, skip):
-    cuts = _cuts(marks)
+    """(C marks ∪ skip cells) − keep cells, for the C marks the cells reach; every other mark
+    passes through as it is."""
+    def reached(sp):
+        return (any(_gap(sp, c) <= EPS for c in keep)
+                or any(_gap(sp, c) < GALLERY_STEP - EPS for c in skip))
+
+    cuts = [m for m in _cuts(marks) if reached(_span(m))]
     spans = {id(m): _span(m) for m in cuts}
     joined = _close_skip_gaps(_union(list(spans.values()) + skip), skip)
     pieces = _subtract(joined, _union(keep))
     whole = set(spans.values())
-    pieces = [p for p in pieces if p[1] - p[0] >= GALLERY_STEP - EPS or p in whole]
+    # a sliver left from trimming a cut goes; a span Ed's Skip made or extended stays
+    pieces = [p for p in pieces if p[1] - p[0] >= GALLERY_STEP - EPS or p in whole
+              or any(_overlap(p, c) > EPS for c in skip)]
 
     owner = {}          # piece index -> mark that keeps its id there
     kids = {}           # id(mark) -> pieces given new ids copied from it
     dropped = []        # (mark, mark it joined)
-    lines = []
     for m in sorted(cuts, key=lambda m: spans[id(m)]):
         over = sorted(((_overlap(p, spans[id(m)]), n) for n, p in enumerate(pieces)
                        if _overlap(p, spans[id(m)]) > EPS), key=lambda x: (-x[0], x[1]))
@@ -305,22 +355,25 @@ def _rebuild(marks, keep, skip):
         if src is not None and _overlap(p, spans[id(src)]) > EPS:
             kids.setdefault(id(src), []).append(p)
     gone = {id(m) for m, _ in dropped}
+    for m, into in dropped:
+        if isinstance(m.get("note"), str) and m["note"].strip() and m["note"] != into.get("note"):
+            _append_note(into, m["note"])
 
-    out, extra = [], []
-    placed = {id(m): (n, pieces[n]) for n, m in owner.items()}
+    lines, out, extra = [], [], []
+    placed = {id(m): pieces[n] for n, m in owner.items()}
     for m in marks:
         if not (isinstance(m, dict) and id(m) in spans):
             out.append(m)
             continue
         old = spans[id(m)]
-        mine = ([placed[id(m)][1]] if id(m) in placed else []) + kids.get(id(m), [])
+        mine = ([placed[id(m)]] if id(m) in placed else []) + kids.get(id(m), [])
         for p in kids.get(id(m), []):       # split pieces: new ids, same note and reason
             extra.append(dict(m, id=projects._new_id(), start=p[0], end=p[1]))
         if not mine and id(m) not in gone:
             lines.append("Gallery: kept %s–%s back in" % (ts(old[0]), ts(old[1])))
             continue
         if id(m) in placed:
-            p = placed[id(m)][1]
+            p = placed[id(m)]
             if abs(p[0] - old[0]) > EPS or abs(p[1] - old[1]) > EPS:
                 m = dict(m, start=p[0], end=p[1])
             out.append(m)
@@ -340,61 +393,45 @@ def _rebuild(marks, keep, skip):
 
 # ---- paused lucky step ----
 
-def _runs(cells):
-    return [list(x) for x in _union(cells)]
-
-
-def _limit(spans, most):
-    """Merges the closest neighbours until at most `most` spans are left (cuts more, never less)."""
-    spans = [list(s) for s in spans]
-    while len(spans) > most:
-        n = min(range(len(spans) - 1), key=lambda i: spans[i + 1][0] - spans[i][1])
-        spans[n:n + 2] = [[spans[n][0], spans[n + 1][1]]]
-    return spans
-
-
-def _ask_answer(item, frames, rows, length):
-    """The lucky answer for one item from the gallery frames over it (a frame with no choice,
-    or missing from the answer, counts as unanswered)."""
-    s, e = float(item["start"]), float(item["end"])
-    chosen = {t: c for t, c, _, _ in rows if c}
-    times = sorted({round(float(f["t"]), 1) for f in frames or [] if _num(f.get("t"))})
-    mine = [(t, chosen.get(t)) for t in times if s - ASK_PAD - EPS <= t <= e + ASK_PAD + EPS]
-    picked = [c for _, c in mine if c]
-    full = bool(mine) and len(picked) == len(mine)
-    kind, mid = item["kind"], item["id"]
-    decision = None
-    if kind == "flag":
-        decision = "cut" if "skip" in picked else ("ok" if full else None)
-    elif kind == "leave_cut":
-        decision = "keep" if "keep" in picked else ("remove" if full else None)
-    elif kind == "edges" and full:
-        cells = [_cell(t, length) for t, c in mine if c == "skip"]
-        if cells:
-            spans = _limit(_runs(cells), lucky.EDGE_SPANS_MAX)
-            return {"id": mid, "decision": "spans", "spans": [[round(a, 3), round(b, 3)]
-                                                                for a, b in spans]}
-        decision = "keep"       # Ed kept every frame: lucky cannot remove an edges cut
-    elif kind == "story_cut":
-        runs = [r for r in _runs([_cell(t, length) for t, c in mine if c == "keep"])
-                if s < r[0] and r[1] < e and r[1] - r[0] >= lucky.MIN_KEEP]
-        if runs:
-            k = max(runs, key=lambda r: r[1] - r[0])
-            return {"id": mid, "decision": "split", "keep": [round(k[0], 3), round(k[1], 3)]}
-        decision = "keep" if picked and (full or "skip" in picked) else None
-    if decision is None:
-        return {"id": mid, "decision": UNSURE[kind], "unsure": True}
-    return {"id": mid, "decision": decision}
+def _unchanged(m, item):
+    s, e = _fin(item.get("start")), _fin(item.get("end"))
+    sp = _span(m) if m else None
+    return (sp is not None and s is not None and e is not None and lucky._touchable(m)
+            and abs(sp[0] - s) <= MOVED and abs(sp[1] - e) <= MOVED)
 
 
 def apply_ask(marks, items, frames, answer, length):
+    """Fully answered items: Ed's cells applied exactly (Skip adds cut, Keep removes it; a flag
+    becomes status "ok"). Partly answered: an unsure lucky answer is returned instead."""
+    marks = copy.deepcopy(list(marks or []))
     rows = _choices(frames, answer)
-    answers = [_ask_answer(it, frames, rows, length) for it in items or [] if it.get("kind") in UNSURE]
-    lines = _moved_lines(marks or [], frames)
-    for it, a in zip([i for i in items or [] if i.get("kind") in UNSURE], answers):
-        if it["kind"] == "edges" and a == {"id": it["id"], "decision": "keep"}:
-            lines.append("Gallery: Ed kept every frame of cut %s–%s; it stays: check it"
-                         % (ts(it["start"]), ts(it["end"])))
-    new, more = lucky.apply_lucky(marks, items, answers, dur=length)
-    _add_notes(new, rows)
-    return new, lines + more, answers
+    cells = _cells(frames, length)
+    chosen = {t: c for t, c, _, _ in rows if c}
+    lines = _moved_lines(marks, frames)
+    answers = []
+    by_id = {m.get("id"): m for m in marks if isinstance(m, dict)}
+    # judged on the marks as Ed left them, before an earlier item's cells reach a neighbour
+    changed = {it.get("id") for it in items or [] if not _unchanged(by_id.get(it.get("id")), it)}
+    for it in items or []:
+        kind = it.get("kind")
+        if kind not in UNSURE:
+            continue
+        s, e = float(it["start"]), float(it["end"])
+        if it.get("id") in changed:
+            lines.append("Gallery answer for %s not applied: you changed this mark" % ts(s))
+            continue
+        mine = [t for t in cells if s - ASK_PAD - EPS <= t <= e + ASK_PAD + EPS]
+        if not mine or any(t not in chosen for t in mine):
+            answers.append({"id": it["id"], "decision": UNSURE[kind], "unsure": True})
+            lines.append("Gallery: %s not fully answered; Claude's unsure rule cut it" % ts(s))
+            continue
+        keep = [cells[t] for t in mine if chosen[t] == "keep"]
+        skip = [cells[t] for t in mine if chosen[t] == "skip"]
+        marks, more = _rebuild(marks, keep, skip)
+        lines += more
+        flag = next((m for m in marks if isinstance(m, dict) and m.get("id") == it["id"]
+                     and m.get("mode") == "N"), None)
+        if flag is not None:
+            flag["status"] = "ok"
+    _add_notes(marks, rows, length)
+    return marks, lines, answers
