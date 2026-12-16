@@ -1,0 +1,156 @@
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+
+from jobrun import approval as A  # noqa: E402
+from jobrun import reasons as R  # noqa: E402
+
+
+def mk(mode, a, b, **kw):
+    return dict({"mode": mode, "start": a, "end": b, "by": "ed", "status": "ok"}, **kw)
+
+
+def blur(a, b, **kw):
+    return mk("B", a, b, pts=[{"t": a, "id": 1, "x": .5, "y": .5, "w": .1, "h": .1, "a": 0}], **kw)
+
+
+def pan(a, b, **kw):
+    return mk("P", a, b, pts=[{"t": a, "x": .5, "y": .5, "dir": "l"}], **kw)
+
+
+class TimeMapTest(unittest.TestCase):
+    def test_merged_cuts_touching_and_overlapping(self):
+        marks = [mk("C", 30, 40), mk("C", 10, 20), mk("C", 20, 25), mk("C", 35, 50),
+                 mk("M", 1, 2), mk("C", 60, 61, status="open")]
+        self.assertEqual(A.merged_cuts(marks), [[10, 25], [30, 50], [60, 61]])
+        self.assertEqual(A.merged_cuts([]), [])
+        self.assertEqual(A.merged_cuts([mk("C", 5, 5), mk("C", 9, 3)]), [])
+
+    def test_out_time_before_inside_after(self):
+        cuts = [[10, 20], [30, 35]]
+        self.assertEqual(A.out_time(5, cuts), 5)
+        self.assertEqual(A.out_time(10, cuts), 10)
+        self.assertIsNone(A.out_time(15, cuts))
+        self.assertEqual(A.out_time(20, cuts), 10)
+        self.assertEqual(A.out_time(25, cuts), 15)
+        self.assertEqual(A.out_time(40, cuts), 25)
+
+    def test_joins_cut_at_start_and_end(self):
+        self.assertEqual(A.joins([[0, 5]], 100), [{"src": 5, "out": 0}])
+        self.assertEqual(A.joins([[90, 100]], 100), [])
+        self.assertEqual(A.joins([[10, 20], [30, 35]], 100),
+                         [{"src": 20, "out": 10}, {"src": 35, "out": 20}])
+
+    def test_expected_length(self):
+        self.assertEqual(A.expected_length(100, [[10, 20], [30, 35]]), 85)
+        self.assertEqual(A.expected_length(100, [[90, 120]]), 90)
+        self.assertEqual(A.expected_length(100, []), 100)
+
+
+class BlockersTest(unittest.TestCase):
+    def why(self, marks):
+        return [(b["t"], b["why"]) for b in A.blockers({"marks": marks})]
+
+    def test_blockers_open_note_shapeless_blur_unset_pan_bad_span(self):
+        marks = [
+            mk("S", 5, 6, status="open", by="claude"),
+            mk("N", 7, 8, status="open", by="claude"),
+            mk("C", 9, 10, status="open", note="please check", by="ed"),
+            mk("B", 20, 21, pts=[]),
+            mk("P", 30, 31, pts=[{"t": 30, "x": .5, "y": .5}]),   # a dot with no direction
+            mk("C", 40, 40),
+            pan(50, 49),
+        ]
+        self.assertEqual(self.why(marks), [
+            (5, "Open note"), (7, "Open note"), (9, "Open note"),
+            (20, "Blur has no shape"), (30, "Pan not set"),
+            (40, "Mark ends before it starts"), (50, "Mark ends before it starts")])
+
+    def test_ok_note_does_not_block(self):
+        marks = [mk("S", 5, 6, status="ok", by="claude", note="x"),
+                 mk("C", 9, 10, status="done", note="fixed"),
+                 mk("C", 11, 12, status="open", note="", by="ed"),     # no note: not an open note
+                 mk("C", 13, 14, status="open", note="x", by="claude"),  # Claude's own text
+                 blur(20, 21), pan(30, 31)]
+        self.assertEqual(A.blockers({"marks": marks}), [])
+
+    def test_bad_marks_do_not_crash(self):
+        self.assertEqual(A.blockers({"marks": ["x", None, {"mode": "C"}]}),
+                         [{"t": 0, "why": "Mark ends before it starts"}])
+        self.assertEqual(A.blockers({}), [])
+
+
+class ListTest(unittest.TestCase):
+    def proj(self, marks, **kw):
+        return dict({"title": "Big Movie", "marks": marks, "source": {"duration": 200.0},
+                     "job": {"needs": []}}, **kw)
+
+    def test_approval_list_order_and_actions(self):
+        marks = [
+            mk("M", 120, 121, by="claude", reason=R.reason("word", "detector hit"), note="darn",
+               unsure=True),
+            mk("C", 10, 20, by="claude", reason=R.reason("sex_seen", "guide lists it"),
+               note="the letter scene"),
+            blur(50, 55, by="claude", reason=R.reason("blur", "check the edges")),
+            pan(70, 75),
+            mk("N", 90, 92, by="claude", status="ok", reason=R.reason("nudity", "Claude would leave")),
+            mk("S", 95, 96, by="claude", status="done", reason=R.reason("word", "still heard in draft")),
+        ]
+        out = A.approval_list(self.proj(marks))
+        self.assertEqual(out["title"], "Big Movie")
+        self.assertEqual(out["out_name_hint"], "Big Movie - Clean.mp4")
+        self.assertEqual(out["length"], 190)
+        self.assertEqual([(i["t0"], i["action"]) for i in out["items"]],
+                         [(10, "CUT"), (50, "BLUR"), (70, "PAN"), (90, "KEEP"), (120, "MUTE ONLY")])
+        cut, mute = out["items"][0], out["items"][4]
+        self.assertEqual((cut["category"], cut["note"], cut["by"], cut["unsure"]),
+                         ("Sex scene", "guide lists it", "claude", False))
+        self.assertTrue(mute["unsure"])
+        self.assertEqual(mute["category"], "Swear word")
+        self.assertEqual(out["counts"], {"cut": 1, "mute": 1, "blur": 1, "pan": 1})
+        self.assertEqual(out["blockers"], [])
+
+    def test_approval_list_has_no_free_text(self):
+        marks = [
+            mk("C", 10, 20, by="claude", reason=R.reason("sex_seen", "story matters"),
+               note="Reply scene is lost · Pan: set the edge and centre"),
+            mk("C", 30, 40, by="claude", reason=R.reason("nudity", "detector hit"),
+               note="she is naked in the shower"),
+            mk("M", 60, 61, by="claude", reason=R.reason("word", "detector hit"), note="shit"),
+            mk("M", 70, 71, by="ed", note="my own private words", reason="whatever Ed typed"),
+            mk("B", 80, 85, by="claude", reason="She removes her top: breast",
+               pts=[{"t": 80, "id": 1, "x": .5, "y": .5, "w": .1, "h": .1, "a": 0}]),
+        ]
+        out = A.approval_list(self.proj(marks, job={"needs": [
+            "Swear still heard at 1:01", "Possible nudity left in 0:31–0:35: check",
+            "Possible nudity left in at 2:03: check", "Blur at 0:20: she is naked", "Guide lists Nudity near 0:10: not found, check"]}))
+        okay = set(R.CATEGORY.values()) | set(R.REASON_NOTES) | {None, "Reply scene is lost"}
+        for it in out["items"]:
+            self.assertIn(it["category"], okay)
+            self.assertIn(it["note"], okay)
+            self.assertIn(it["story"], okay)
+        self.assertEqual([i["story"] for i in out["items"]][:2], ["Reply scene is lost", None])
+        self.assertEqual(out["unchecked"], [
+            "Swear still heard at 1:01", "Possible nudity left in 0:31–0:35",
+            "Possible nudity left in at 2:03"])
+        self.assertNotIn("breast", repr(out))
+
+    def test_mute_inside_cut_not_listed_twice(self):
+        marks = [mk("C", 10, 30), mk("M", 12, 13), mk("M", 29, 31), mk("B", 15, 16, pts=[]),
+                 mk("M", 40, 41)]
+        out = A.approval_list(self.proj(marks))
+        self.assertEqual([(i["action"], i["t0"]) for i in out["items"]],
+                         [("CUT", 10), ("MUTE ONLY", 29), ("MUTE ONLY", 40)])
+        self.assertEqual(out["counts"]["mute"], 2)
+        self.assertEqual(out["length"], 180)
+
+    def test_unknown_duration(self):
+        out = A.approval_list({"title": "T", "marks": [mk("C", 1, 2)]})
+        self.assertIsNone(out["length"])
+
+
+if __name__ == "__main__":
+    unittest.main()

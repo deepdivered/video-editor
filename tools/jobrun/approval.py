@@ -1,0 +1,201 @@
+"""Approve & render: the plain-words approval list, its blockers and the source-to-output
+time map (Plan 3, Task 4). Pure functions, stdlib and sibling modules only: the mark tool
+server imports this file by path, so it also imports cleanly without the jobrun package.
+
+Ed never sees nudity: an item carries a category name, a fixed note, times, and at most a
+cleaned story note (reasons.clean_story). A mark's own free text is never copied."""
+import re
+
+try:
+    from jobrun import pan, reasons
+except ImportError:  # imported by path (the mark tool server)
+    import pan
+    import reasons
+
+ACTIONS = {"C": "CUT", "M": "MUTE ONLY", "B": "BLUR", "P": "PAN"}
+COUNT_KEY = {"C": "cut", "M": "mute", "B": "blur", "P": "pan"}
+# texts the runner writes into a Claude mark's note: not story notes
+SYSTEM_NOTES = ("Pan: set the edge and centre", reasons.STORY_LEFT_OUT,
+                "swear may still be heard", "possible nudity left in, check")
+SYSTEM_NOTE_PREFIX = "added by the draft check"
+# job.needs lines that still ask for a check, kept with their times only
+_UNCHECKED = [
+    re.compile(r"^(Swear still heard at \d+:\d\d(?::\d\d)?)(?:\D|$)"),
+    re.compile(r"^(Possible nudity left in (?:at )?\d+:\d\d(?::\d\d)?"
+               r"(?:–\d+:\d\d(?::\d\d)?)?)(?:: check)?$"),
+]
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _span(m):
+    """(start, end) of a mark with numeric times, else None."""
+    if isinstance(m, dict) and _num(m.get("start")) and _num(m.get("end")):
+        return m["start"], m["end"]
+    return None
+
+
+def merged_cuts(marks):
+    """C spans (start < end) sorted, with touching and overlapping ones merged: [[a, b]]."""
+    spans = sorted([m["start"], m["end"]] for m in marks or []
+                   if isinstance(m, dict) and m.get("mode") == "C" and _span(m)
+                   and m["start"] < m["end"])
+    out = []
+    for a, b in spans:
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def out_time(t, cuts):
+    """Output time of source time t once the (merged, sorted) cuts are removed; None strictly
+    inside a cut (a cut's own start and end are kept)."""
+    removed = 0.0
+    for a, b in cuts:
+        if t <= a:
+            break
+        if t < b:
+            return None
+        removed += b - a
+    return t - removed
+
+
+def joins(cuts, dur):
+    """One join per cut end that is not the film's end: [{"src": b, "out": out_time(b)}]."""
+    return [{"src": b, "out": out_time(b, cuts)} for a, b in cuts if b < dur]
+
+
+def expected_length(dur, cuts):
+    """Output length: the source length minus the cuts (a cut past the end counts to dur)."""
+    return dur - sum(max(0.0, min(b, dur) - min(a, dur)) for a, b in cuts)
+
+
+def _is_open_note(m):
+    """Ruling P5: status "open" and (mode S or N, or a non-empty note written by Ed)."""
+    if m.get("status") != "open":
+        return False
+    if m.get("mode") in ("S", "N"):
+        return True
+    note = m.get("note")
+    return m.get("by") != "claude" and isinstance(note, str) and bool(note.strip())
+
+
+def _pan_set(m):
+    try:
+        return pan.pan_size(m) is not None
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False
+
+
+def blockers(proj):
+    """What stops Approve: [{"t", "why"}] in time order. The why texts are "Open note",
+    "Blur has no shape", "Pan not set" and "Mark ends before it starts"."""
+    out = []
+    for m in (proj or {}).get("marks") or []:
+        if not isinstance(m, dict):
+            continue
+        sp = _span(m)
+        t = sp[0] if sp else 0
+        mode = m.get("mode")
+        if _is_open_note(m):
+            out.append({"t": t, "why": "Open note"})
+        if mode in ("C", "B", "P") and (sp is None or sp[1] <= sp[0]):
+            out.append({"t": t, "why": "Mark ends before it starts"})
+        if mode == "B" and not any(isinstance(q, dict) and q.get("w")
+                                   for q in m.get("pts") or []):
+            out.append({"t": t, "why": "Blur has no shape"})
+        if mode == "P" and not _pan_set(m):
+            out.append({"t": t, "why": "Pan not set"})
+    return sorted(out, key=lambda b: b["t"])
+
+
+def _category_note(m):
+    """(category, note) from a "<Category>: <note>" reason; each None unless it is one of
+    the fixed names."""
+    reason = m.get("reason")
+    if not isinstance(reason, str) or ": " not in reason:
+        return None, None
+    cat, note = reason.split(": ", 1)
+    return (cat if cat in reasons.CATEGORY.values() else None,
+            note if note in reasons.REASON_NOTES else None)
+
+
+def _story(m):
+    """The cleaned story note of a Claude mark (its note, after the runner's own texts and a
+    swear's own word are set aside), else None."""
+    note = m.get("note")
+    if m.get("by") != "claude" or m.get("mode") == "M" or not isinstance(note, str):
+        return None
+    for part in note.split(" · "):
+        part = part.strip()
+        if part in SYSTEM_NOTES or part.startswith(SYSTEM_NOTE_PREFIX):
+            continue
+        clean = reasons.clean_story(part)
+        if clean:
+            return clean
+    return None
+
+
+def _action(m):
+    mode = m.get("mode")
+    if mode in ACTIONS:
+        return ACTIONS[mode]
+    if mode in ("S", "N") and m.get("by") == "claude" and m.get("status") == "ok":
+        return "KEEP"      # a Claude flag Ed OK'd as leave
+    return None
+
+
+def _duration(proj):
+    for d in ((proj.get("source") or {}).get("duration") if isinstance(proj.get("source"), dict)
+              else None, proj.get("duration")):
+        if _num(d) and d > 0:
+            return d
+    return None
+
+
+def _unchecked(proj):
+    job = proj.get("job") if isinstance(proj.get("job"), dict) else {}
+    out = []
+    for line in job.get("needs") or []:
+        for rx in _UNCHECKED:
+            hit = isinstance(line, str) and rx.match(line)
+            if hit:
+                if hit.group(1) not in out:
+                    out.append(hit.group(1))
+                break
+    return out
+
+
+def approval_list(proj):
+    """The plain-words list Ed approves: {title, out_name_hint, length, items, blockers,
+    counts, unchecked}. Items are in movie order: {t0, t1, action, category, note, unsure,
+    by, story}. A mute, blur or pan wholly inside a cut is left out (it is cut anyway).
+    length is None when the project holds no source duration (source.duration)."""
+    proj = proj or {}
+    marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
+    cuts = merged_cuts(marks)
+    items, counts = [], {"cut": 0, "mute": 0, "blur": 0, "pan": 0}
+    for m in marks:
+        action, sp = _action(m), _span(m)
+        if action is None or sp is None:
+            continue
+        a, b = sp
+        if m["mode"] in ("M", "B", "P") and any(ca <= a and b <= cb for ca, cb in cuts):
+            continue
+        category, note = _category_note(m)
+        items.append({"t0": a, "t1": b, "action": action, "category": category, "note": note,
+                      "unsure": bool(m.get("unsure")),
+                      "by": "claude" if m.get("by") == "claude" else "ed", "story": _story(m)})
+        if m["mode"] in COUNT_KEY:
+            counts[COUNT_KEY[m["mode"]]] += 1
+    items.sort(key=lambda i: (i["t0"], i["t1"]))
+    dur = _duration(proj)
+    title = proj.get("title") if isinstance(proj.get("title"), str) else ""
+    return {"title": title, "out_name_hint": "%s - Clean.mp4" % title,
+            "length": expected_length(dur, cuts) if dur else None,
+            "items": items, "blockers": blockers(proj), "counts": counts,
+            "unchecked": _unchecked(proj)}
