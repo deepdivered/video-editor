@@ -1,0 +1,252 @@
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import claude_step as cs  # noqa: E402
+
+STUB = os.path.join(HERE, "stub_claude.py")
+STEP_REVIEW = next(s for s in cl.CLEAN_STEPS if s.id == "review")
+STEP_NOTES = next(s for s in cl.NOTES_STEPS if s.id == "notes")
+
+
+def cands(n):
+    return [{"id": "c%d" % i, "t0": 10.0 * i, "t1": 10.0 * i + 5, "why": "picture"}
+            for i in range(1, n + 1)]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = os.path.join(self._tmp.name, "work")
+        self.projdir = os.path.join(self.work, "projects", "film", "runs", "req1")
+        os.makedirs(self.projdir)
+        self.plan = os.path.join(self._tmp.name, "plan.json")
+        self.calls = os.path.join(self._tmp.name, "calls.json")
+        env = {"CLAUDE_BIN": STUB, "STUB_PLAN": self.plan, "STUB_CALLS": self.calls,
+               "JOB_WORK": self.work}
+        p = mock.patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+        saved = dict(cl.VALIDATORS)
+        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(saved)))
+        cs.register_validators()
+
+    def set_plan(self, *actions):
+        with open(self.plan, "w") as f:
+            json.dump(list(actions), f)
+
+    def ncalls(self):
+        if not os.path.exists(self.calls):
+            return 0
+        with open(self.calls) as f:
+            return len(json.load(f))
+
+    def out(self, name="guides.json"):
+        return os.path.join(self.projdir, "scratch", name)
+
+    def ask_guides(self, timeout=60):
+        return cs.ask("guides", {"title": "Film", "movie_file": "Film (2001).mkv"},
+                      self.out(), timeout=timeout, projdir=self.projdir)
+
+    def run_review(self, items, size=8):
+        return cs.run_batched("review", items, "review",
+                              {"movie": "/videos/in/Film.mkv",
+                               "guide_file": "/work/x/guides.json"},
+                              self.projdir, size=size)
+
+
+class AskTest(Base):
+    def test_ask_reads_only_out_file(self):
+        # stdout carries a plausible answer; only the file counts
+        self.set_plan({"write": {"ok": True, "from": "file"}})
+        self.assertEqual(self.ask_guides(), {"ok": True, "from": "file"})
+        # chat answer with no file is not an answer
+        self.set_plan({"stdout": json.dumps({"result": '{"ok": true}'})})
+        os.unlink(self.calls)
+        with self.assertRaises(cl.Invalid) as e:
+            self.ask_guides()
+        self.assertIn("no answer file", str(e.exception))
+
+    def test_ask_deletes_stale_out_file(self):
+        os.makedirs(os.path.dirname(self.out()), exist_ok=True)
+        with open(self.out(), "w") as f:
+            json.dump({"ok": True, "old": 1}, f)
+        self.set_plan({})  # writes nothing
+        with self.assertRaises(cl.Invalid):
+            self.ask_guides()
+
+    def test_prose_answer_is_invalid(self):
+        self.set_plan({"write": "I looked at the guides and found two scenes."})
+        with self.assertRaises(cl.Invalid) as e:
+            self.ask_guides()
+        self.assertIn("not JSON", str(e.exception))
+        self.set_plan({"write": [1, 2]})
+        with self.assertRaises(cl.Invalid):
+            self.ask_guides()
+        self.set_plan({"write": '{"ok": true, "items": ['})  # half-written
+        with self.assertRaises(cl.Invalid):
+            self.ask_guides()
+
+    def test_ask_timeout_raises(self):
+        pidf = os.path.join(self._tmp.name, "pid")
+        self.set_plan({"sleep": 30, "write": {"ok": True}})
+        t = time.monotonic()
+        with mock.patch.dict(os.environ, {"STUB_PID": pidf}):
+            with self.assertRaises(cs.StepTimeout):
+                self.ask_guides(timeout=1)
+        self.assertLess(time.monotonic() - t, 15)
+        with open(pidf) as f:
+            pid = int(f.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.assertFalse(os.path.exists(self.out()))
+
+    def test_command_shape_and_log(self):
+        self.set_plan({"write": {"ok": True}})
+        self.ask_guides()
+        with open(self.calls) as f:
+            call = json.load(f)[0]
+        argv = call["argv"]
+        self.assertEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.projdir))
+        self.assertEqual(argv[argv.index("--output-format") + 1], "json")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        tools = argv[argv.index("--allowedTools") + 1:]
+        self.assertIn("Bash(docker exec video-editor:*)", tools)
+        self.assertIn("Write(/%s/**)" % self.projdir, tools)
+        self.assertIn("WebSearch", tools)
+        self.assertTrue(all(t.startswith("Bash(docker exec video-editor")
+                            for t in tools if t.startswith("Bash")))
+        self.assertNotIn("Bash", tools)
+        logs = [n for n in os.listdir(os.path.join(self.projdir, "scratch"))
+                if n.endswith(".log")]
+        self.assertEqual(logs, ["guides-1.log"])
+
+    def test_out_file_must_be_in_projdir(self):
+        with self.assertRaises(ValueError):
+            cs.ask("guides", {"title": "x", "movie_file": "y"},
+                   os.path.join(self._tmp.name, "elsewhere.json"), projdir=self.projdir)
+
+
+class PromptTest(Base):
+    def test_prompts_fill_and_end_with_stop(self):
+        common = cs.common_inputs(self.projdir, self.out("a.json"))
+        cases = {"guides": {"title": "Film", "movie_file": "Film.mkv"},
+                 "review": {"movie": "/videos/in/F.mkv", "guide_file": "g.json",
+                            "batch_file": "b.json", "batch_ids": '["c1"]'},
+                 "notes": {"movie": "/videos/in/F.mkv", "batch_file": "b.json",
+                           "batch_ids": '["m1"]'}}
+        for name, extra in cases.items():
+            text = cs.fill(name, dict(common, **extra))
+            self.assertTrue(text.rstrip().endswith(
+                "Write the file, then stop. Do not do any other step."), name)
+            self.assertIn(os.path.join(cs.skills_dir(), ""), text[:600], name)
+            self.assertIn("Output file: " + self.out("a.json"), text, name)
+            with self.assertRaises(KeyError):
+                cs.fill(name, common)
+
+    def test_container_path(self):
+        c = cs.common_inputs(self.projdir, self.out("a.json"))
+        self.assertEqual(c["container_scratch"], "/work/projects/film/runs/req1/scratch")
+
+
+class BatchTest(Base):
+    def test_batches_size_8(self):
+        self.assertEqual([len(b) for b in cs.batches(list(range(20)))], [8, 8, 4])
+        self.assertEqual([len(b) for b in cs.batches(list(range(16)))], [8, 8])
+        self.assertEqual(cs.batches([]), [])
+        self.assertEqual(cs.batches([1, 2, 3], size=2), [[1, 2], [3]])
+
+    def test_batch_all_answered_merged_in_order(self):
+        self.set_plan({"answer_all": True})
+        res = self.run_review(cands(10))
+        self.assertTrue(res["ok"])
+        self.assertEqual([a["id"] for a in res["answers"]], ["c%d" % i for i in range(1, 11)])
+        self.assertEqual(self.ncalls(), 2)
+        cl.record(self.projdir, STEP_REVIEW, res)  # validator agrees
+
+    def test_batch_missing_id_is_invalid(self):
+        # Review Focus 1: a batch that skips a candidate is re-asked once, then fails
+        self.set_plan({"answer_all": True, "drop": ["c3"]})
+        with self.assertRaises(cl.Invalid) as e:
+            self.run_review(cands(5))
+        self.assertIn("c3", str(e.exception))
+        self.assertIn("missing", str(e.exception))
+        self.assertEqual(self.ncalls(), 2)
+
+    def test_batch_missing_id_fixed_on_reask(self):
+        self.set_plan({"answer_all": True, "drop": ["c3"]}, {"answer_all": True})
+        res = self.run_review(cands(5))
+        self.assertEqual(len(res["answers"]), 5)
+
+    def test_batch_extra_id_is_invalid(self):
+        self.set_plan({"answer_all": True, "extra": ["c99"]})
+        with self.assertRaises(cl.Invalid) as e:
+            self.run_review(cands(3))
+        self.assertIn("c99", str(e.exception))
+        self.assertIn("extra", str(e.exception))
+
+    def test_batch_prose_reasked_then_invalid(self):
+        self.set_plan({"write": "Here are my decisions: cut c1."})
+        with self.assertRaises(cl.Invalid):
+            self.run_review(cands(2))
+        self.assertEqual(self.ncalls(), 2)
+
+    def test_valid_batch_file_reused_after_restart(self):
+        # first run: batch 1 fine, batch 2 never answers -> job fails partway
+        self.set_plan({"answer_all": True}, {}, {})
+        with self.assertRaises(cl.Invalid):
+            self.run_review(cands(10))
+        self.assertEqual(self.ncalls(), 3)
+        # restart: only batch 2 is asked again
+        os.unlink(self.calls)
+        self.set_plan({"answer_all": True})
+        res = self.run_review(cands(10))
+        self.assertEqual(self.ncalls(), 1)
+        self.assertEqual(len(res["answers"]), 10)
+
+    def test_batch_file_not_reused_when_items_changed(self):
+        self.set_plan({"answer_all": True})
+        self.run_review(cands(3))
+        os.unlink(self.calls)
+        items = cands(3)
+        items[0]["t1"] = 99.0
+        self.run_review(items)
+        self.assertEqual(self.ncalls(), 1)
+
+    def test_duplicate_input_ids_rejected(self):
+        with self.assertRaises(ValueError):
+            self.run_review([{"id": "c1"}, {"id": "c1"}])
+
+
+class ValidatorTest(Base):
+    def test_union_rule(self):
+        self.set_plan({"answer_all": True})
+        res = self.run_review(cands(4))
+        short = {"ok": True, "answers": res["answers"][:3]}
+        with self.assertRaises(cl.Invalid) as e:
+            cl.record(self.projdir, STEP_REVIEW, short)
+        self.assertIn("c4", str(e.exception))
+        extra = {"ok": True, "answers": res["answers"] + [{"id": "zz"}]}
+        with self.assertRaises(cl.Invalid):
+            cl.record(self.projdir, STEP_REVIEW, extra)
+        cl.record(self.projdir, STEP_REVIEW, res)
+
+    def test_no_ids_file_means_nothing_asked(self):
+        cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": []})
+        with self.assertRaises(cl.Invalid):
+            cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [{"id": "m1"}]})
+        with self.assertRaises(cl.Invalid):
+            cl.record(self.projdir, STEP_NOTES, {"ok": True})
+
+
+if __name__ == "__main__":
+    unittest.main()
