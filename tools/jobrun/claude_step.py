@@ -42,7 +42,7 @@ given (KeyError otherwise). ask() adds: out_file, projdir, scratch,
 container_projdir, container_scratch, skills_dir. run_batched() adds
 batch_file and batch_ids. Per prompt the caller supplies:
     guides: title, movie_file
-    review: movie (container path), guide_file
+    review: movie (container path), guide_file, scene_actions
     notes:  movie (container path)
 
 Env: CLAUDE_BIN (else ~/.local/bin/claude if present, else `claude` on PATH),

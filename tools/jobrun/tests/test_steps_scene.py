@@ -1,0 +1,348 @@
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "marker"))
+
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import claude_step as cs  # noqa: E402
+from jobrun import runner  # noqa: E402
+from jobrun import steps_scene as ss  # noqa: E402
+import projects  # noqa: E402
+
+STUB = os.path.join(HERE, "stub_claude.py")
+STEP = {s.id: s for s in cl.CLEAN_STEPS}
+MOVIE = "Film (2001).mkv"
+
+
+def filters(**values):
+    prof = projects.defaults()
+    for k, v in values.items():
+        prof["scenes"][k]["value"] = v
+    return prof
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = os.path.join(self._tmp.name, "work")
+        self.root = os.path.join(self.work, "projects")
+        self.slug = "film-2001"
+        os.makedirs(os.path.join(self.root, self.slug))
+        with open(os.path.join(self.root, self.slug, "project.json"), "w") as f:
+            json.dump({"title": "Film (2001)", "slug": self.slug, "rev": 4, "marks": [],
+                       "filters": filters(),
+                       "job": {"state": "running", "step": "", "log": [],
+                               "needs": ["older need"]}}, f)
+        self.projdir = os.path.join(self.root, self.slug, "runs", "req1")
+        os.makedirs(self.projdir)
+        self.plan = os.path.join(self._tmp.name, "plan.json")
+        self.calls = os.path.join(self._tmp.name, "calls.json")
+        env = {"CLAUDE_BIN": STUB, "STUB_PLAN": self.plan, "STUB_CALLS": self.calls,
+               "JOB_WORK": self.work}
+        p = mock.patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+        saved = dict(cl.VALIDATORS)
+        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(saved)))
+        saved_impls = dict(runner.IMPLS)
+        self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved_impls)))
+        runner._load_impls()
+        self.req = {"kind": "clean", "slug": self.slug, "movie": MOVIE,
+                    "filters": filters(), "root": self.root, "projdir": self.projdir,
+                    "request_id": "req1"}
+
+    def set_plan(self, *actions):
+        with open(self.plan, "w") as f:
+            json.dump(list(actions), f)
+
+    def ncalls(self):
+        if not os.path.exists(self.calls):
+            return 0
+        with open(self.calls) as f:
+            return len(json.load(f))
+
+    def record(self, sid, data):
+        cl.record(self.projdir, STEP[sid], data)
+
+    def run_step(self, sid, req=None):
+        data = runner.IMPLS[sid](self.projdir, req or self.req)
+        self.record(sid, data)
+        return data
+
+    def project(self):
+        return projects.load(self.root, self.slug)
+
+
+class CandidatesTest(Base):
+    def test_candidates_union_merges_within_10s(self):
+        scan = [{"kind": "STRONG", "start": 100.0, "end": 130.0, "body": 0.8, "n": 5,
+                 "notes": ["[moaning]"]},
+                {"kind": "SOUND", "start": 600.0, "end": 604.0, "body": 0, "n": 0,
+                 "notes": ["[panting]"]}]
+        vit = [{"t0": 138.0, "t1": 150.0, "max": 0.9, "n": 12},   # 8 s after scan: merged
+               {"t0": 161.0, "t1": 162.0, "max": 0.7, "n": 1},    # 11 s after: separate
+               {"t0": 590.0, "t1": 595.0, "max": 0.65, "n": 5}]   # 5 s before sound: merged
+        guide = [{"text": "sex scene, about 40 min in", "sources": ["IMDb"], "t0": 2400},
+                 {"text": "nudity after the wedding", "sources": ["Kids-In-Mind"]}]
+        out = ss.merge_candidates(scan, vit, guide)
+        self.assertEqual([(c["t0"], c["t1"]) for c in out],
+                         [(100.0, 150.0), (161.0, 162.0), (590.0, 604.0),
+                          (2400.0 - ss.GUIDE_PAD, 2400.0 + ss.GUIDE_PAD)])
+        self.assertEqual([c["id"] for c in out], ["c001", "c002", "c003", "c004"])
+        self.assertEqual(out[0]["why"], ["picture", "sound", "vit"])
+        self.assertEqual(out[1]["why"], ["vit"])
+        self.assertEqual(out[2]["why"], ["sound", "vit"])
+        self.assertEqual(out[3]["why"], ["guide"])
+        self.assertIn("[moaning]", out[0]["notes"])
+        self.assertIn("guide: sex scene, about 40 min in", out[3]["notes"])
+        # the untimed guide item made no candidate
+        self.assertFalse(any("wedding" in n for c in out for n in c["notes"]))
+
+    def test_vit_only_hit_becomes_candidate(self):
+        self.record("scan", {"ok": True, "candidates": []})
+        self.record("scan2", {"ok": True, "fps": 1.0, "thr": 0.6, "frames": 7200,
+                              "hits": 1, "ranges": [{"t0": 3000.0, "t1": 3001.0,
+                                                     "max": 0.61, "n": 1}]})
+        self.record("guides", {"ok": True, "sites_tried": ["a", "b", "c", "d"], "items": []})
+        data = self.run_step("candidates")
+        self.assertEqual(data["candidates"],
+                         [{"id": "c001", "t0": 3000.0, "t1": 3001.0, "why": ["vit"],
+                           "notes": ["vit max 0.61"]}])
+
+    def test_zero_candidates_is_valid(self):
+        self.record("scan", {"ok": True, "candidates": []})
+        self.record("scan2", {"ok": True, "fps": 1.0, "thr": 0.6, "frames": 10,
+                              "hits": 0, "ranges": []})
+        self.record("guides", {"ok": True, "sites_tried": ["a", "b", "c", "d"], "items": []})
+        self.assertEqual(self.run_step("candidates")["candidates"], [])
+
+    def test_candidates_validator_rejects_bad_rows(self):
+        v = STEP["candidates"].validate
+        good = {"id": "c001", "t0": 1.0, "t1": 2.0, "why": ["vit"]}
+        self.assertEqual(v({"ok": True, "candidates": [good]}, self.projdir), [])
+        self.assertTrue(v({"ok": True, "candidates": [dict(good, t1=1.0)]}, self.projdir))
+        self.assertTrue(v({"ok": True, "candidates": [dict(good, why=["eyes"])]}, self.projdir))
+        self.assertTrue(v({"ok": True, "candidates": [good, good]}, self.projdir))
+
+
+class GuidesTest(Base):
+    def test_guides_valid_with_4_sites_and_no_items(self):
+        self.set_plan({"write": {"ok": True, "items": [],
+                                 "sites_tried": ["IMDb", "Kids-In-Mind", "CSM", "Movieguide"]}})
+        data = self.run_step("guides")
+        self.assertEqual(data["items"], [])
+        v = STEP["guides"].validate
+        self.assertTrue(v({"ok": True, "items": [], "sites_tried": ["IMDb", "CSM", "x"]},
+                          self.projdir))
+        self.assertTrue(v({"ok": True, "items": [], "sites_tried": ["a", "a", "a", "a"]},
+                          self.projdir))
+        self.assertEqual(v({"ok": True, "sites_tried": ["IMDb"],
+                            "items": [{"text": "nudity", "sources": ["IMDb"]}]},
+                           self.projdir), [])
+        self.assertTrue(v({"ok": True, "sites_tried": ["IMDb"],
+                           "items": [{"text": "nudity", "sources": ["IMDb"], "t0": "40m"}]},
+                          self.projdir))
+        # the prompt got the title and file, and the answer went to scratch/
+        with open(self.calls) as f:
+            prompt = json.load(f)[0]["argv"][1]
+        self.assertIn("Movie: Film (2001)", prompt)
+        self.assertIn(os.path.join(self.projdir, "scratch", "guides.json"), prompt)
+
+
+class SubsTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.vin = os.path.join(self._tmp.name, "in")
+        self.finds = os.path.join(self._tmp.name, "finds")
+        os.makedirs(self.vin)
+        self.api = []
+
+        def post(path, body):
+            self.api.append((path, body))
+            return {"id": "j1"}
+
+        def get(path):
+            return self.jobs.pop(0) if self.jobs else {"state": "done", "msg": "none"}
+        self.jobs = []
+        for name, val in (("IN_DIR", self.vin), ("FINDS_DIR", self.finds),
+                          ("_post", post), ("_get", get), ("_sleep", lambda s: None)):
+            p = mock.patch.object(ss, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_subs_null_adds_needs(self):
+        rev = self.project()["rev"]
+        data = self.run_step("subs")
+        self.assertIsNone(data["srt"])
+        self.assertEqual(data["needs"], [ss.NO_SUBS_NEED])
+        self.assertEqual(ss.NO_SUBS_NEED, "subtitles need clicks: sound scan skipped")
+        self.assertEqual([p for p, _ in self.api], ["/api/sub_fetch"])
+        proj = self.project()
+        self.assertEqual(proj["job"]["needs"], ["older need", ss.NO_SUBS_NEED])
+        self.assertEqual(proj["rev"], rev)
+        # running it again does not add the line twice
+        ss.add_needs(self.root, self.slug, [ss.NO_SUBS_NEED])
+        self.assertEqual(self.project()["job"]["needs"], ["older need", ss.NO_SUBS_NEED])
+
+    def test_subs_found_are_aligned_and_cached(self):
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n[moans] [gasps] [panting] (sighs) [music]\n"
+        with open(os.path.join(self.vin, "Film (2001).en.hi.srt"), "w") as f:
+            f.write(srt)
+        self.jobs = [{"state": "done", "shift": 1.5, "drift": 0.0001, "msg": "matched"}]
+        data = self.run_step("subs")
+        self.assertEqual(data["srt"], os.path.join(self.vin, "Film (2001).en.hi.srt"))
+        self.assertEqual((data["shift"], data["drift"]), (1.5, 0.0001))
+        self.assertEqual(data["needs"], [])
+        self.assertEqual([p for p, _ in self.api], ["/api/align_subs"])
+        # same cache file scenefind reads, so the scan step does not align again
+        with open(os.path.join(self.finds, "Film_2001", "align.json")) as f:
+            self.assertEqual(json.load(f)["name"], "Film (2001).en.hi.srt")
+
+
+FAKE_SCENEFIND = textwrap.dedent("""
+    import json, os, sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "argv.json"), "w") as f:
+        json.dump(sys.argv[1:], f)
+    out = os.path.join(here, "finds", "Film_2001")
+    os.makedirs(out, exist_ok=True)
+    json.dump({"samples": [[1.0, 0.5]]}, open(os.path.join(out, "scan.json"), "w"))
+    json.dump([{"start": 5, "end": 9, "note": "moans"}], open(os.path.join(out, "sound.json"), "w"))
+    json.dump([{"kind": "STRONG", "start": 1.0, "end": 9.0, "body": 0.7, "n": 3,
+                "notes": ["moans"], "sheet": "sheets/01.jpg", "step": 0.5, "sheet_from": 0}],
+              open(os.path.join(out, "candidates.json"), "w"))
+    sys.exit(int(os.environ.get("FAKE_RC", "0")))
+""")
+
+FAKE_SCAN2 = textwrap.dedent("""
+    import json, sys
+    movie, out, fps, thr = sys.argv[1:5]
+    scores = [[0.0, 0.1], [1.0, 0.7], [2.0, 0.8], [3.0, 0.1]]
+    json.dump({"video": movie, "fps": float(fps), "thr": float(thr), "frames": 4,
+               "scores": scores, "done": True}, open(out, "w"))
+""")
+
+
+class ScanTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.sfdir = os.path.join(self._tmp.name, "sf")
+        os.makedirs(self.sfdir)
+        self.sf = os.path.join(self.sfdir, "scenefind.py")
+        with open(self.sf, "w") as f:
+            f.write(FAKE_SCENEFIND)
+        p = mock.patch.object(ss, "SCENEFIND", self.sf)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(ss, "FINDS_DIR", os.path.join(self.sfdir, "finds"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def argv(self):
+        with open(os.path.join(self.sfdir, "argv.json")) as f:
+            return json.load(f)
+
+    def test_scan_copies_candidates_times_only(self):
+        data = self.run_step("scan")
+        self.assertEqual(self.argv(), [MOVIE])
+        self.assertEqual(data["candidates"], [{"kind": "STRONG", "start": 1.0, "end": 9.0,
+                                               "body": 0.7, "n": 3, "notes": ["moans"]}])
+        self.assertEqual(data["scan_json"],
+                         os.path.join(self.sfdir, "finds", "Film_2001", "scan.json"))
+        # a second run reuses the existing picture scan
+        self.run_step("scan")
+        self.assertEqual(self.argv(), [MOVIE, "--scan-json", data["scan_json"]])
+
+    def test_scan_failure_is_invalid(self):
+        with mock.patch.dict(os.environ, {"FAKE_RC": "3"}):
+            with self.assertRaises(cl.Invalid) as e:
+                runner.IMPLS["scan"](self.projdir, self.req)
+        self.assertIn("exit 3", str(e.exception))
+
+
+class Scan2Test(Base):
+    def test_scan2_ranges_from_scores(self):
+        scores = [[0, 0.1], [1, 0.7], [2, 0.65], [3, 0.2], [5, 0.61], [10, 0.9], [11, 0.59],
+                  [20, 0.6]]
+        self.assertEqual(ss.vit_ranges(scores, thr=0.6, gap=3.0, step=1.0),
+                         [{"t0": 1.0, "t1": 6.0, "max": 0.7, "n": 3},
+                          {"t0": 10.0, "t1": 11.0, "max": 0.9, "n": 1},
+                          {"t0": 20.0, "t1": 21.0, "max": 0.6, "n": 1}])
+        self.assertEqual(ss.vit_ranges([[0, 0.2]]), [])
+
+    def test_scan2_step_runs_script_and_records_ranges(self):
+        script = os.path.join(self._tmp.name, "scan2.py")
+        with open(script, "w") as f:
+            f.write(FAKE_SCAN2)
+        with mock.patch.object(ss, "scan2_argv",
+                               lambda movie, out, fps, thr:
+                               [sys.executable, script, movie, out, str(fps), str(thr)]):
+            data = self.run_step("scan2")
+        self.assertEqual(data["frames"], 4)
+        self.assertEqual(data["ranges"], [{"t0": 1.0, "t1": 3.0, "max": 0.8, "n": 2}])
+        self.assertNotIn("scores", data)
+
+    def test_scan2_argv_uses_container_paths(self):
+        out = os.path.join(self.projdir, "scratch", "scan2.json")
+        argv = ss.scan2_argv("/videos/in/" + MOVIE, out, 1.0, 0.6)
+        self.assertEqual(argv[:4], ["docker", "exec", "video-editor", "nice"])
+        self.assertIn("/work/tools/scan2.py", argv)
+        self.assertEqual(argv[-4:], ["/videos/in/" + MOVIE,
+                                     "/work/projects/film-2001/runs/req1/scratch/scan2.json",
+                                     "1", "0.6"])
+
+
+class ReviewTest(Base):
+    def cands(self, n):
+        self.record("guides", {"ok": True, "sites_tried": ["a", "b", "c", "d"], "items": []})
+        self.record("candidates", {"ok": True, "candidates": [
+            {"id": "c%03d" % i, "t0": 10.0 * i, "t1": 10.0 * i + 5, "why": ["vit"]}
+            for i in range(1, n + 1)]})
+
+    def test_review_skipped_when_all_leave(self):
+        self.cands(3)
+        stale = cs.ids_path(self.projdir, "review")
+        os.makedirs(os.path.dirname(stale), exist_ok=True)
+        with open(stale, "w") as f:
+            json.dump(["c001"], f)
+        req = dict(self.req, filters=filters(nudity="leave", sex_seen="leave",
+                                             hot_heavy="leave", sex_heard="leave"))
+        data = self.run_step("review", req)
+        self.assertEqual((data["ok"], data["answers"]), (True, []))
+        self.assertNotIn("decisions", data)
+        self.assertFalse(os.path.exists(stale))
+        self.assertEqual(self.ncalls(), 0)
+
+    def test_review_asks_every_candidate(self):
+        self.cands(10)
+        self.set_plan({"answer_all": True})
+        req = dict(self.req, filters=filters(nudity="leave"))  # one non-leave: not skipped
+        data = self.run_step("review", req)
+        self.assertEqual([a["id"] for a in data["answers"]],
+                         ["c%03d" % i for i in range(1, 11)])
+        self.assertEqual(self.ncalls(), 2)
+        with open(self.calls) as f:
+            prompt = json.load(f)[0]["argv"][1]
+        self.assertIn("/videos/in/" + MOVIE, prompt)
+        self.assertIn('"nudity": "leave"', prompt)
+        self.assertIn(cl.out_path(self.projdir, STEP["guides"]), prompt)
+
+
+class LoadImplsTest(Base):
+    def test_load_impls_registers_scene_steps_and_batch_validators(self):
+        for sid in ("guides", "subs", "scan", "scan2", "candidates", "review"):
+            self.assertIn(sid, runner.IMPLS)
+            self.assertIn(sid, cl.VALIDATORS)
+        self.assertIn("notes", cl.VALIDATORS)
+
+
+if __name__ == "__main__":
+    unittest.main()

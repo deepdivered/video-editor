@@ -5,9 +5,10 @@ First read these skill files and follow their rules (they are the method; do not
 - {skills_dir}/find-movie-scenes/SKILL.md (candidates are only candidates: you must look and decide)
 
 Movie (path inside the video-editor container): {movie}
-Guide items (what the parents guides list, a checklist only): {guide_file}
+Guide items (what the parents guides list, a checklist only; read its "items"): {guide_file}
+Ed's scene choices for this film (for context only: answer every id by what you see; the next step applies these choices): {scene_actions}
 Input file: {batch_file}
-It holds {"items": [{"id": ..., "t0": seconds, "t1": seconds, "why": "picture|sound|vit|guide"}]}. The ids in this batch are: {batch_ids}
+It holds {"items": [{"id": ..., "t0": seconds, "t1": seconds, "why": [...], "notes": [...]}]}. "why" lists what flagged the span: "picture" (body detector), "sound" (subtitle sound note), "vit" (second picture detector), "guide" (a parents-guide time, rough). "notes" holds sound notes, detector scores or guide text, when there are any. The ids in this batch are: {batch_ids}
 
 For EVERY id in the batch:
 1. Make contact sheets inside the container and look at them yourself. Coarse first (one frame every 5-10 s over t0-10 to t1+10), then fine (one frame every 0.25-0.5 s) around each edge. Use exactly this command form (frames go to this run's scratch folder only):

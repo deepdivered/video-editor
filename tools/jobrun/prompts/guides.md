@@ -13,9 +13,10 @@ Collect every item that matters for Ed's rules: nudity, seen sex, sex sounds, ho
 
 Output file: {out_file}
 Write exactly one JSON object to that file, with this shape:
-{"ok": true, "sites_tried": ["IMDb Parents Guide", "Kids-In-Mind", "..."], "items": [{"text": "sex scene, about 40 min in, after the party", "sources": ["Kids-In-Mind", "IMDb Parents Guide"]}]}
+{"ok": true, "sites_tried": ["IMDb Parents Guide", "Kids-In-Mind", "..."], "items": [{"text": "sex scene, about 40 min in, after the party", "sources": ["Kids-In-Mind", "IMDb Parents Guide"], "t0": 2400}]}
 - sites_tried: every site you tried, found or not.
 - items: one entry per scene; merge the same scene from several sites into one entry and list every site in sources. Use an empty list if no guide lists anything.
+- t0, t1: only when a guide gives a time ("about 40 min in", "1:12:30"): seconds from the start of the movie (t1 only if it gives an end). Leave both out when a guide gives only a story position.
 
 Rules for this step:
 - Do not write, edit or delete any file except the output file. Make no other files outside {scratch}.

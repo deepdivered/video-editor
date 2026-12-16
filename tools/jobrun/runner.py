@@ -78,7 +78,10 @@ def register_impl(step_id, fn):
 
 
 def _load_impls():
-    """Import the modules that call register_impl (added by later tasks)."""
+    """Import the step modules and install their impls and validators."""
+    from jobrun import claude_step, steps_scene
+    claude_step.register_validators()  # review/notes batch validators (ruling R9)
+    steps_scene.register(register_impl)
 
 
 def _say(msg):

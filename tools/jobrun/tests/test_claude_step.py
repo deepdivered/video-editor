@@ -61,7 +61,8 @@ class Base(unittest.TestCase):
     def run_review(self, items, size=8):
         return cs.run_batched("review", items, "review",
                               {"movie": "/videos/in/Film.mkv",
-                               "guide_file": "/work/x/guides.json"},
+                               "guide_file": "/work/x/guides.json",
+                               "scene_actions": {"nudity": "cut"}},
                               self.projdir, size=size)
 
 
@@ -166,7 +167,7 @@ class PromptTest(Base):
     def test_prompts_fill_and_end_with_stop(self):
         common = cs.common_inputs(self.projdir, self.out("a.json"))
         cases = {"guides": {"title": "Film", "movie_file": "Film.mkv"},
-                 "review": {"movie": "/videos/in/F.mkv", "guide_file": "g.json",
+                 "review": {"movie": "/videos/in/F.mkv", "guide_file": "g.json", "scene_actions": "{}",
                             "batch_file": "b.json", "batch_ids": '["c1"]'},
                  "notes": {"movie": "/videos/in/F.mkv", "batch_file": "b.json",
                            "batch_ids": '["m1"]'}}
@@ -291,7 +292,8 @@ class BatchTest(Base):
 
         def run(movie="/videos/in/Film.mkv"):
             return cs.run_batched("review", cands(3), "review",
-                                  {"movie": movie, "guide_file": guide}, self.projdir)
+                                  {"movie": movie, "guide_file": guide,
+                                   "scene_actions": {}}, self.projdir)
         run()
         run()
         self.assertEqual(self.ncalls(), 1)  # same inputs: reused
