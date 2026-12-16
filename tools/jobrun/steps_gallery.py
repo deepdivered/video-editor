@@ -1,0 +1,437 @@
+"""Gallery job: grab frames around cut edges, have Claude blur and re-check them, publish.
+
+gallery_frames  (heavy) frames from gallery.edge_frames (scope "edges", or "mark" with
+        req["mark"]), capped by gallery.cap, grabbed from the film (the project's source file:
+        edge times are FILM times) at FRAME_W px with a 64 px yellow m:ss.s stamp, into
+        scratch/gallery/raw/. A frame's id is its file name. Also picks the gallery id
+        <slug>-review-<UTC stamp>.
+gallery_blur    Claude (prompts/blur_check.md, run_batched) looks at every frame: boxes over
+        any breast, butt, penis or vagina it sees or only MIGHT see, and safe. Boxes are padded
+        by PAD of their size on every side and pixelated; the blurred frame gets another look.
+        At most BLUR_ROUNDS blur rounds: a frame still unsafe after them (or unsafe with no box
+        to blur, or whose blur failed) is hidden (file None), never shown or copied.
+gallery_publish copies the shown frames to SHOW_ROOT/<id>/, writes gallery.json and index.html
+        (lanshow.page.build), sets job.gallery {id, url, kind "review", made_at, applied false},
+        adds "Gallery ready: <url>" and puts job.state back to req["prev_state"] (ruling R3: a
+        review gallery never changes the job state). No frames (no cuts): no gallery, one
+        Needs line.
+
+build_gallery(projdir, req, frames, question, render_button) does grab, blur and publish of the
+files in one call (no project change) for callers outside the gallery job.
+Ed never sees an unblurred breast, butt, penis or vagina; only claude -p reads raw frames.
+"""
+import datetime
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+
+from jobrun import checklist as cl
+from jobrun import claude_step
+from jobrun import gallery
+from lanshow import page
+import projects
+
+SHOW_ROOT = "/portainer/Files/AppData/Config/hal9000-ops/tmp/show"
+URL_BASE = "https://hal9000-admin.tailf9328.ts.net:8798"
+EDITOR = "video-editor"
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FRAME_W = 1280
+STAMP_PX = 64
+BLUR_ROUNDS = 2
+PAD = 0.15            # each box grows by this share of its size on every side
+BLOCKS = 6            # pixelate: at most this many blocks across a box's longer side
+MAX_BOXES = 20
+NOTE_MAX = 200
+BATCH = 10            # frames per Claude call
+FFMPEG_TIMEOUT = 120
+CLAUDE_TIMEOUT = 1800
+FOLDER = "gallery"    # scratch/gallery
+KIND = "review"
+BUSY = ("running", "queued", "notes queued", "render queued")
+
+
+# ---- container calls (tests stub these) ----
+
+def _ffmpeg(args):
+    try:
+        r = subprocess.run(["docker", "exec", EDITOR, "nice", "-n", "19", "ffmpeg", "-v", "error",
+                            "-nostdin"] + args, capture_output=True, timeout=FFMPEG_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode == 0
+
+
+def stamp_text(t):
+    """The drawtext text for film time t: m:ss.s with ffmpeg's colon escaped."""
+    return gallery.ts(t, 1).replace(":", "\\:")
+
+
+def _grab_one(movie, t, path):
+    """One JPEG of the film at t, FRAME_W wide, with the yellow timestamp. True if written."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    vf = ("scale=%d:-2,drawtext=fontfile=%s:text='%s':fontsize=%d:fontcolor=yellow:"
+          "box=1:boxcolor=black@0.7:boxborderw=12:x=24:y=24"
+          % (FRAME_W, FONT, stamp_text(t), STAMP_PX))
+    ok = _ffmpeg(["-ss", "%.3f" % t, "-i", movie, "-frames:v", "1", "-vf", vf, "-q:v", "3",
+                  "-y", claude_step.container_path(path)])
+    return ok and os.path.isfile(path)
+
+
+def _frame_size(path):
+    """(width, height) of a grabbed frame (ffprobe in the container)."""
+    r = subprocess.run(["docker", "exec", EDITOR, "ffprobe", "-v", "error", "-select_streams",
+                        "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                        claude_step.container_path(path)],
+                       capture_output=True, text=True, timeout=FFMPEG_TIMEOUT)
+    if r.returncode != 0:
+        raise cl.Invalid(["ffprobe of a gallery frame failed: %s" % r.stderr.strip()[-200:]])
+    w, h = r.stdout.strip().split(",")[:2]
+    return int(w), int(h)
+
+
+def _pixelate(src, dst, boxes):
+    """dst = src with each pixel box (x, y, w, h) pixelated. True if written."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    n = len(boxes)
+    ok = _ffmpeg(["-i", claude_step.container_path(src), "-filter_complex",
+                  pixelate_filter(boxes), "-map", "[o%d]" % n, "-q:v", "3", "-y",
+                  claude_step.container_path(dst)])
+    return ok and os.path.isfile(dst)
+
+
+def film_length(movie):
+    from jobrun import steps_scene
+    return steps_scene.film_duration(movie)
+
+
+# ---- pure parts ----
+
+def _fin(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(float(v)))
+
+
+def check_answer(a):
+    """Problems in one blur_check answer {id, boxes: [[x0,y0,x1,y1]], safe, note?}."""
+    e = []
+    boxes = a.get("boxes")
+    if not isinstance(boxes, list):
+        e.append("boxes must be a list")
+    elif len(boxes) > MAX_BOXES:
+        e.append("at most %d boxes" % MAX_BOXES)
+    else:
+        for i, b in enumerate(boxes):
+            if not (isinstance(b, list) and len(b) == 4 and all(_fin(v) for v in b)):
+                e.append("box %d must be 4 numbers [x0, y0, x1, y1]" % i)
+                continue
+            if not all(0 <= v <= 1 for v in b):
+                e.append("box %d: numbers must be fractions 0..1" % i)
+            elif not (b[0] < b[2] and b[1] < b[3]):
+                e.append("box %d: needs x0 < x1 and y0 < y1" % i)
+    if not isinstance(a.get("safe"), bool):
+        e.append("safe must be true or false")
+    if "note" in a and not (isinstance(a["note"], str) and len(a["note"]) <= NOTE_MAX):
+        e.append("note must be a string of at most %d characters" % NOTE_MAX)
+    return e
+
+
+claude_step.ANSWER_CHECKS["blur_check"] = check_answer
+
+
+def pad_box(box, W, H):
+    """Fraction box [x0,y0,x1,y1] -> pixel (x, y, w, h): PAD of its size added on every
+    side, clamped to the frame, even numbers (yuv420), at least 2 px."""
+    x0, y0, x1, y1 = (float(v) for v in box)
+    bw, bh = (x1 - x0) * W, (y1 - y0) * H
+    px0 = max(0.0, x0 * W - PAD * bw)
+    py0 = max(0.0, y0 * H - PAD * bh)
+    px1 = min(float(W), x1 * W + PAD * bw)
+    py1 = min(float(H), y1 * H + PAD * bh)
+
+    def lo(v):
+        return int(math.floor(v)) // 2 * 2
+
+    def hi(v, top):
+        n = int(math.ceil(v))
+        return min(n + n % 2, top - top % 2)
+    ix0, iy0 = lo(px0), lo(py0)
+    ix1, iy1 = max(hi(px1, W), ix0 + 2), max(hi(py1, H), iy0 + 2)
+    return ix0, iy0, ix1 - ix0, iy1 - iy0
+
+
+def pixelate_filter(boxes):
+    """filter_complex pixelating each (x, y, w, h) box: at most BLOCKS blocks across its
+    longer side, then a blur; the last output is [o<n>]."""
+    parts = []
+    prev = "[0:v]"
+    for i, (x, y, w, h) in enumerate(boxes, 1):
+        block = max(1, int(math.ceil(max(w, h) / float(BLOCKS))))
+        sw, sh = max(1, int(math.ceil(w / float(block)))), max(1, int(math.ceil(h / float(block))))
+        parts.append("%ssplit[a%d][b%d];[b%d]crop=%d:%d:%d:%d,scale=%d:%d:flags=area,"
+                     "scale=%d:%d:flags=neighbor,gblur=sigma=4[p%d];[a%d][p%d]overlay=%d:%d[o%d]"
+                     % (prev, i, i, i, w, h, x, y, sw, sh, w, h, i, i, i, x, y, i))
+        prev = "[o%d]" % i
+    return ";".join(parts)
+
+
+def _gid(slug, kind=KIND):
+    return "%s-%s-%s" % (slug, kind,
+                         datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+
+
+def url_of(gid):
+    return "%s/%s/index.html" % (URL_BASE, gid)
+
+
+def _folder(projdir, *parts):
+    return os.path.join(projdir, "scratch", FOLDER, *parts)
+
+
+# ---- the three phases ----
+
+def grab(projdir, movie, frames):
+    """frames (gallery dicts) -> (frames with id and raw file or None, [W, H])."""
+    out, used = [], set()
+    for f in frames:
+        fid = "f%08.2f.jpg" % f["t"]
+        n = 2
+        while fid in used:
+            fid = "f%08.2f-%d.jpg" % (f["t"], n)
+            n += 1
+        used.add(fid)
+        path = _folder(projdir, "raw", fid)
+        ok = _grab_one(movie, f["t"], path)
+        out.append(dict(f, id=fid, file=path if ok else None))
+    got = [f["file"] for f in out if f["file"]]
+    if out and not got:
+        raise cl.Invalid(["no gallery frame could be grabbed from %s" % movie])
+    size = list(_frame_size(got[0])) if got else None
+    return out, size
+
+
+def blur(projdir, frames, size, step_id="gallery_blur"):
+    """Claude's looks and the pixelate rounds. Returns frames with file = the frame to show
+    (raw or blurred) or None (hidden), boxes (pixel boxes applied) and notes."""
+    W, H = size or (FRAME_W, FRAME_W * 9 // 16)
+    state = {f["id"]: dict(f, boxes=[], notes=[]) for f in frames}
+    for f in state.values():
+        if not f["file"]:
+            f["file"] = None
+    todo = [fid for fid in state if state[fid]["file"]]
+    for look in range(BLUR_ROUNDS + 1):
+        if not todo:
+            break
+        items = [{"id": fid, "t": state[fid]["t"], "file": state[fid]["file"]} for fid in todo]
+        answers = claude_step.run_batched("%s_%d" % (step_id, look), items, "blur_check",
+                                          {"look": "first" if look == 0 else "recheck"},
+                                          projdir, size=BATCH, timeout=CLAUDE_TIMEOUT)["answers"]
+        nxt = []
+        for a in answers:
+            f = state[a["id"]]
+            if a.get("note"):
+                f["notes"].append(a["note"])
+            boxes = a["boxes"]
+            if a["safe"] is True and not boxes:
+                continue                      # shown as it is
+            if not boxes or look == BLUR_ROUNDS:
+                f["file"] = None              # unsafe and nothing more to try: hidden
+                continue
+            px = [pad_box(b, W, H) for b in boxes]
+            dst = _folder(projdir, "blur%d" % (look + 1), a["id"])
+            if _pixelate(f["file"], dst, px):
+                f["file"] = dst
+                f["boxes"].append([list(b) for b in px])
+                nxt.append(a["id"])           # every blurred frame is looked at again
+            else:
+                f["file"] = None
+        todo = nxt
+    return [state[f["id"]] for f in frames]
+
+
+def _write_atomic(path, text):
+    d = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
+    """Copy shown frames, write gallery.json then index.html into SHOW_ROOT/<gid>/."""
+    d = os.path.join(SHOW_ROOT, gid)
+    os.makedirs(d, exist_ok=True)
+    os.chmod(d, 0o2775)
+    made_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    shown = []
+    for f in frames:
+        name = None
+        if f.get("file"):
+            name = f["id"]
+            shutil.copyfile(f["file"], os.path.join(d, name))
+            os.chmod(os.path.join(d, name), 0o664)
+        shown.append({"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
+                      "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
+                      "file": name})
+    _write_atomic(os.path.join(d, "gallery.json"), json.dumps(
+        {"id": gid, "kind": kind, "slug": slug, "rev": rev, "frames": shown,
+         "made_at": made_at}, ensure_ascii=False, indent=1))
+    _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button))
+    n = sum(1 for f in shown if f["file"])
+    return {"id": gid, "url": url_of(gid), "dir": d, "shown": n, "hidden": len(shown) - n,
+            "made_at": made_at}
+
+
+def build_gallery(projdir, req, frames, question, render_button, kind=KIND):
+    """Grab, blur and publish one gallery's files (no project change)."""
+    proj = projects.load(req["root"], req["slug"])
+    movie = _movie(proj)
+    got, size = grab(projdir, movie, gallery.cap(frames))
+    final = blur(projdir, got, size, step_id="gallery_%s_blur" % kind)
+    res = publish_files(_gid(req["slug"], kind), req["slug"], proj.get("rev", 0), final,
+                        question, render_button, kind=kind)
+    return {k: res[k] for k in ("id", "url", "dir", "shown", "hidden")}
+
+
+# ---- the gallery job's steps ----
+
+def _movie(proj):
+    src = (proj.get("source") or {}).get("file") if isinstance(proj.get("source"), dict) else None
+    if not (isinstance(src, str) and src.strip()):
+        raise cl.Stop(["the project has no source film"])
+    return src
+
+
+def _recorded(projdir, step_id):
+    step = next(s for s in cl.GALLERY_STEPS if s.id == step_id)
+    try:
+        with open(cl.out_path(projdir, step), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        raise cl.Invalid(["no recorded output from step %s" % step_id])
+    return data
+
+
+def _question(req, frames):
+    if req.get("scope") == "mark" and frames:
+        g = frames[0].get("group", "").rsplit(",", 1)[0]
+        head = "Check the edges of this cut (%s)." % g
+    else:
+        head = "Check the cut edges."
+    tail = " Keep = stays in the film, Skip = cut."
+    if req.get("render_button") is True:
+        tail += " Tap Render when it looks right."
+    return head + tail
+
+
+def gallery_frames_impl(projdir, req):
+    proj = projects.load(req["root"], req["slug"])
+    movie = _movie(proj)
+    length = film_length(movie)
+    if not length:
+        raise cl.Invalid(["could not read the film's length: %s" % movie])
+    only = req.get("mark") if req.get("scope") == "mark" else None
+    if req.get("scope") == "mark" and not only:
+        raise cl.Stop(["a mark gallery needs a mark id"])
+    frames = gallery.cap(gallery.edge_frames(proj.get("marks") or [], length, only_id=only))
+    got, size = grab(projdir, movie, frames)
+    return {"ok": True, "id": _gid(req["slug"]), "movie": movie, "length": length,
+            "rev": proj.get("rev", 0), "size": size, "frames": got,
+            "question": _question(req, got),
+            "summary": "%d frames, %d grabbed" % (len(got), sum(1 for f in got if f["file"]))}
+
+
+def gallery_blur_impl(projdir, req):
+    fr = _recorded(projdir, "gallery_frames")
+    final = blur(projdir, fr["frames"], fr.get("size"))
+    hidden = sum(1 for f in final if not f["file"])
+    return {"ok": True, "frames": final, "shown": len(final) - hidden, "hidden": hidden,
+            "summary": "%d frames, %d blurred, %d hidden"
+            % (len(final), sum(1 for f in final if f["boxes"]), hidden)}
+
+
+def _prev_state(req):
+    s = req.get("prev_state")
+    return s if isinstance(s, str) and s and s not in BUSY else "ready"
+
+
+def gallery_publish_impl(projdir, req):
+    root, slug = req["root"], req["slug"]
+    fr = _recorded(projdir, "gallery_frames")
+    bl = _recorded(projdir, "gallery_blur")
+    prev = _prev_state(req)
+    if not bl["frames"]:
+        projects.add_needs(root, slug, ["Gallery not made: no cut edges to show"])
+        projects.job_update(root, slug, state=prev)
+        return {"ok": True, "id": None, "url": None, "dir": None, "shown": 0, "hidden": 0,
+                "summary": "no frames: no gallery"}
+    res = publish_files(fr["id"], slug, fr.get("rev", 0), bl["frames"], fr["question"],
+                        req.get("render_button") is True)
+    projects.add_needs(root, slug, ["Gallery ready: " + res["url"]])
+    projects.job_update(root, slug, state=prev, gallery={
+        "id": res["id"], "url": res["url"], "kind": KIND, "made_at": res["made_at"],
+        "applied": False})
+    return {"ok": True, "id": res["id"], "url": res["url"], "dir": res["dir"],
+            "shown": res["shown"], "hidden": res["hidden"],
+            "summary": "%d shown, %d hidden: %s" % (res["shown"], res["hidden"], res["url"])}
+
+
+# ---- validators ----
+
+def _frames_ok(frames):
+    return isinstance(frames, list) and all(
+        isinstance(f, dict) and isinstance(f.get("id"), str) and gallery._fin(f.get("t")) is not None
+        and (f.get("file") is None or isinstance(f.get("file"), str)) for f in frames)
+
+
+def validate_frames(data, projdir):
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ["output must have ok: true"]
+    e = []
+    if not (isinstance(data.get("id"), str) and data["id"]):
+        e.append("id must be the gallery id")
+    if not _frames_ok(data.get("frames")):
+        e.append("frames must be a list of {id, t, file}")
+    if not isinstance(data.get("question"), str):
+        e.append("question must be text")
+    return e
+
+
+def validate_blur(data, projdir):
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ["output must have ok: true"]
+    return [] if _frames_ok(data.get("frames")) else ["frames must be a list of {id, t, file}"]
+
+
+def validate_publish(data, projdir):
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ["output must have ok: true"]
+    if data.get("id") is None:
+        return []
+    if not (isinstance(data.get("id"), str) and isinstance(data.get("url"), str)):
+        return ["id and url must be text"]
+    return []
+
+
+IMPLS = {"gallery_frames": gallery_frames_impl, "gallery_blur": gallery_blur_impl,
+         "gallery_publish": gallery_publish_impl}
+VALIDATORS = {"gallery_frames": validate_frames, "gallery_blur": validate_blur,
+              "gallery_publish": validate_publish}
+
+
+def register(register_impl):
+    for sid, fn in IMPLS.items():
+        register_impl(sid, fn)
+        cl.register(sid, VALIDATORS[sid])

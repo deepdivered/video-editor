@@ -160,6 +160,12 @@ LUCKY_STEPS = _build([
     ("report", "script", False),
 ])
 
+GALLERY_STEPS = _build([
+    ("gallery_frames", "script", True),
+    ("gallery_blur", "batch", False),
+    ("gallery_publish", "script", False),
+])
+
 RENDER_STEPS = _build([
     ("render_check", "script", False),
     ("render", "script", True),

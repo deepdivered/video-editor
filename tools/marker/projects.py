@@ -226,8 +226,10 @@ def merge_claude_marks(root, slug, new_marks, ids=None):
     return update_marks(root, slug, fn)
 
 
-def job_update(root, slug, state=None, step=None, log=None, needs=None, request=None):
+def job_update(root, slug, state=None, step=None, log=None, needs=None, request=None, gallery=None):
     """Set job fields under the project lock. Never changes rev. Returns the project.
+
+    gallery: job.gallery, the review gallery Ed can open ({id, url, kind, made_at, applied}).
 
     request: the queue file name of the job (the runner sets it when a job starts), so Retry
     takes back exactly that request."""
@@ -238,6 +240,8 @@ def job_update(root, slug, state=None, step=None, log=None, needs=None, request=
             job['state'] = state
         if request is not None:
             job['request'] = request
+        if gallery is not None:
+            job['gallery'] = dict(gallery)
         if step is not None:
             job['step'] = step
         if needs is not None:
@@ -657,6 +661,29 @@ def queue_render(root, slug, rev, blockers, extra=None):
         proj['job'] = job
         _write(root, slug, proj)
         return os.path.basename(path)
+
+
+def queue_gallery(root, slug, mark=None, render_button=False):
+    """Open the gallery: under the project lock, queue a gallery request {scope "edges" |
+    "mark", mark?, render_button, prev_state}. prev_state is the job state now ("ready" when
+    unknown or a left-over busy state); the gallery job puts it back when it publishes (R3), so
+    the state is not changed here. Refused (RenderRefused) 409 when a request for the film is
+    queued, running or waiting for Ed, 404 when mark names no cut. Returns the file name."""
+    qd = os.path.join(root, 'queue')
+    with _lock(root, slug):
+        proj = load(root, slug)
+        if _requests_for(qd, slug) or _requests_for(os.path.join(qd, 'waiting'), slug):
+            raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
+        if mark is not None and not any(isinstance(m, dict) and m.get('id') == mark and m.get('mode') == 'C'
+                                        for m in proj.get('marks') or []):
+            raise RenderRefused(404, {'error': 'no such cut'})
+        state = (proj.get('job') or {}).get('state') if isinstance(proj.get('job'), dict) else None
+        prev = state if isinstance(state, str) and state and state not in BUSY_STATES else 'ready'
+        extra = {'scope': 'mark' if mark is not None else 'edges', 'render_button': bool(render_button),
+                 'prev_state': prev}
+        if mark is not None:
+            extra['mark'] = mark
+        return os.path.basename(queue_request(root, 'gallery', slug, extra))
 
 
 def queue_request(root, kind, slug, extra):

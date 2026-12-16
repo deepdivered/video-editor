@@ -1,0 +1,393 @@
+"""Gallery job (Task 4): frames, Claude blur and re-check, publish.
+
+No docker, ffmpeg or real show folder: the grab, size probe and pixelate calls are stubbed,
+claude_step.ask is a fake that writes answers, and SHOW_ROOT is a temp folder."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "marker"))
+
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import claude_step as cs  # noqa: E402
+from jobrun import runner  # noqa: E402
+from jobrun import steps_gallery as G  # noqa: E402
+import projects  # noqa: E402
+
+STEP = {s.id: s for s in cl.GALLERY_STEPS}
+SRC = "/videos/in/Film (2001).mkv"
+LIVE_SHOW = "/portainer/Files/AppData/Config/hal9000-ops/tmp/show"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = os.path.join(self._tmp.name, "work")
+        self.root = os.path.join(self.work, "projects")
+        self.show = os.path.join(self._tmp.name, "show")
+        os.makedirs(self.show)
+        self.slug = "film-2001"
+        os.makedirs(os.path.join(self.root, self.slug))
+        self.projdir = os.path.join(self.root, self.slug, "runs", "req1")
+        os.makedirs(self.projdir)
+        for target, value in ((os.environ, {"JOB_WORK": self.work}),):
+            p = mock.patch.dict(target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.grabs, self.pixelated, self.looks = [], [], []
+        for name, fn in (("SHOW_ROOT", self.show), ("_grab_one", self.fake_grab),
+                         ("_frame_size", lambda path: (1280, 720)),
+                         ("_pixelate", self.fake_pixelate),
+                         ("film_length", lambda movie: 600.0)):
+            p = mock.patch.object(G, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(cs, "ask", self.fake_ask)
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(cl.restore, cl.snapshot())
+        saved = dict(runner.IMPLS)
+        self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved)))
+        runner._load_impls()
+        # default judge: every frame is safe as it is
+        self.judge = lambda look, fid, content: {"boxes": [], "safe": True}
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0}])
+
+    # ---- fakes ----
+
+    def fake_grab(self, movie, t, path):
+        self.grabs.append((movie, t))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("raw %.2f" % t)
+        return True
+
+    def fake_pixelate(self, src, dst, boxes):
+        self.pixelated.append((os.path.basename(dst), boxes))
+        with open(src) as f:
+            text = f.read()
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w") as f:
+            f.write(text + " +blur%d" % len(boxes))
+        return True
+
+    def fake_ask(self, prompt_name, inputs, out_file, timeout=1800, projdir=None):
+        self.assertEqual(prompt_name, "blur_check")
+        with open(inputs["batch_file"]) as f:
+            items = json.load(f)["items"]
+        answers = []
+        for it in items:
+            with open(it["file"]) as f:
+                content = f.read()
+            self.looks.append((inputs["look"], it["id"], content))
+            answers.append(dict(self.judge(inputs["look"], it["id"], content), id=it["id"]))
+        with open(out_file, "w") as f:
+            json.dump({"answers": answers}, f)
+        return {"answers": answers}
+
+    # ---- helpers ----
+
+    def put_project(self, marks, state="ready", needs=()):
+        with open(os.path.join(self.root, self.slug, "project.json"), "w") as f:
+            json.dump({"title": "Film (2001)", "slug": self.slug, "rev": 7, "marks": marks,
+                       "source": {"file": SRC},
+                       "job": {"state": state, "step": "", "log": [], "needs": list(needs)}}, f)
+
+    def req(self, **kw):
+        r = {"kind": "gallery", "slug": self.slug, "scope": "edges", "render_button": False,
+             "prev_state": "ready", "root": self.root, "projdir": self.projdir,
+             "request_id": "req1"}
+        r.update(kw)
+        return r
+
+    def run_steps(self, req=None):
+        req = req or self.req()
+        out = {}
+        for step in cl.GALLERY_STEPS:
+            data = runner.IMPLS[step.id](self.projdir, req)
+            cl.record(self.projdir, step, data)
+            out[step.id] = data
+        return out
+
+    def job(self):
+        return projects.load(self.root, self.slug)["job"]
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+
+class PromptAndBoxes(Base):
+    def test_blur_prompt_names_only_private_parts(self):
+        text = cs.fill("blur_check", {"look": "first", "batch_file": "b.json",
+                                      "batch_ids": "[]", "out_file": "o.json"})
+        low = text.lower()
+        for word in ("breasts", "butts", "penises", "vaginas", "seen from the side",
+                     "unsure", "generous", "never box a whole person", "whole frame",
+                     "backs", "swimwear", "dark shots", "wide shots", "plainly"):
+            self.assertIn(word, low, word)
+        self.assertIn("ONLY these four parts", text)
+        # the re-check look: safe only when nothing is recognizable
+        self.assertIn('"safe": true only when nothing', low)
+
+    def test_boxes_validated(self):
+        ok = {"id": "f.jpg", "boxes": [[0.1, 0.2, 0.3, 0.4], [0, 0, 1, 1]], "safe": False}
+        self.assertEqual(G.check_answer(ok), [])
+        self.assertEqual(G.check_answer({"id": "f", "boxes": [], "safe": True, "note": "x"}), [])
+        bad = [
+            {"boxes": [[0.1, 0.2, 0.3]], "safe": False},          # 3 numbers
+            {"boxes": [[0.1, 0.2, 1.3, 0.4]], "safe": False},     # over 1
+            {"boxes": [[-0.1, 0.2, 0.3, 0.4]], "safe": False},    # under 0
+            {"boxes": [[0.3, 0.2, 0.3, 0.4]], "safe": False},     # x0 == x1
+            {"boxes": [[0.1, 0.5, 0.3, 0.4]], "safe": False},     # y0 > y1
+            {"boxes": [[0.1, 0.2, float("nan"), 0.4]], "safe": False},
+            {"boxes": [[True, 0.2, 0.3, 0.4]], "safe": False},
+            {"boxes": [["0.1", 0.2, 0.3, 0.4]], "safe": False},
+            {"boxes": "none", "safe": True},
+            {"boxes": [], "safe": "yes"},
+            {"boxes": []},
+            {"boxes": [], "safe": True, "note": 5},
+        ]
+        for a in bad:
+            self.assertTrue(G.check_answer(dict(a, id="f")), a)
+        # through the batch: a bad box or a missing / doubled id is Invalid (runner retries)
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}])
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        for judge in (lambda look, fid, c: {"boxes": [[0.5, 0.5, 0.4, 0.6]], "safe": False},
+                      lambda look, fid, c: {"boxes": [[0.1, 0.1, 0.2, 2]], "safe": False}):
+            self.judge = judge
+            with self.assertRaises(cl.Invalid):
+                runner.IMPLS["gallery_blur"](self.projdir, self.req())
+        real = self.fake_ask
+
+        def drop_one(prompt_name, inputs, out_file, timeout=1800, projdir=None):
+            real(prompt_name, inputs, out_file, timeout, projdir)
+            with open(out_file) as f:
+                d = json.load(f)
+            d["answers"] = d["answers"][1:] + d["answers"][:1] * 2
+            with open(out_file, "w") as f:
+                json.dump(d, f)
+        self.judge = lambda look, fid, c: {"boxes": [], "safe": True}
+        with mock.patch.object(cs, "ask", drop_one):
+            with self.assertRaises(cl.Invalid):
+                runner.IMPLS["gallery_blur"](self.projdir, self.req())
+
+    def test_pad_box_generous_and_clamped(self):
+        # 15% of the box size on every side, in pixels, even, inside the frame
+        x, y, w, h = G.pad_box([0.4, 0.4, 0.6, 0.6], 1000, 500)
+        self.assertEqual((x, y, w, h), (370, 184, 260, 132))
+        x, y, w, h = G.pad_box([0.0, 0.9, 0.1, 1.0], 1280, 720)
+        self.assertEqual((x, y), (0, 636))
+        self.assertLessEqual(x + w, 1280)
+        self.assertLessEqual(y + h, 720)
+        self.assertTrue(all(v % 2 == 0 for v in (x, y, w, h)))
+
+    def test_pixelate_filter_is_strong(self):
+        f = G.pixelate_filter([(100, 50, 300, 200), (0, 0, 64, 64)])
+        self.assertIn("crop=300:200:100:50", f)
+        self.assertIn("flags=neighbor", f)
+        self.assertIn("overlay=100:50", f)
+        self.assertEqual(f.count("crop="), 2)
+        # at most 6 blocks across the box's longer side
+        self.assertIn("scale=6:4", f)
+
+
+class Blur(Base):
+    def setUp(self):
+        super().setUp()
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}])
+
+    def test_unsafe_after_two_rounds_hidden(self):
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        ids = [f["id"] for f in frames["frames"]]
+        stubborn, fixed = ids[0], ids[1]
+
+        def judge(look, fid, content):
+            if fid == stubborn:   # never safe, even blurred twice
+                return {"boxes": [[0.4, 0.4, 0.5, 0.5]], "safe": False, "note": "bare butt"}
+            if fid == fixed:      # one blur round fixes it
+                if "+blur" in content:
+                    return {"boxes": [], "safe": True}
+                return {"boxes": [[0.2, 0.2, 0.3, 0.3]], "safe": False}
+            return {"boxes": [], "safe": True}
+        self.judge = judge
+        data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_blur"], data)
+        by = {f["id"]: f for f in data["frames"]}
+        self.assertIsNone(by[stubborn]["file"])
+        self.assertTrue(by[fixed]["file"])
+        self.assertIn("+blur", self.read(by[fixed]["file"]))
+        self.assertEqual(by[ids[2]]["file"], frames["frames"][2]["file"])   # untouched raw
+        self.assertEqual(G.BLUR_ROUNDS, 2)
+        # stubborn: first look + one re-check per blur round; blurred BLUR_ROUNDS times
+        self.assertEqual([l[0] for l in self.looks if l[1] == stubborn],
+                         ["first", "recheck", "recheck"])
+        self.assertEqual(sum(1 for p in self.pixelated if p[0] == stubborn), 2)
+        # every blurred frame gets a second look
+        self.assertEqual([l[0] for l in self.looks if l[1] == fixed], ["first", "recheck"])
+        self.assertEqual(data["hidden"], 1)
+        # the boxes were padded pixels (15% each side), not Claude's raw fractions
+        box = [p[1] for p in self.pixelated if p[0] == fixed][0][0]
+        self.assertEqual(box, G.pad_box([0.2, 0.2, 0.3, 0.3], 1280, 720))
+
+    def test_unsafe_without_boxes_hidden(self):
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        self.judge = lambda look, fid, c: {"boxes": [], "safe": False}
+        data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
+        self.assertTrue(all(f["file"] is None for f in data["frames"]))
+        self.assertEqual(self.pixelated, [])
+
+    def test_safe_with_boxes_still_blurred(self):
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        self.judge = lambda look, fid, c: ({"boxes": [[0.1, 0.1, 0.2, 0.2]], "safe": True}
+                                           if "+blur" not in c else {"boxes": [], "safe": True})
+        data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
+        self.assertTrue(all("+blur" in self.read(f["file"]) for f in data["frames"]))
+        self.assertEqual(len(self.pixelated), len(data["frames"]))
+
+
+class Publish(Base):
+    def test_publish_writes_gallery_json_and_needs_url(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0}],
+                         state="running", needs=["Older line"])
+        out = self.run_steps(self.req(prev_state="ready"))
+        pub = out["gallery_publish"]
+        gid = pub["id"]
+        self.assertRegex(gid, r"^film-2001-review-\d{8}T\d{6}Z$")
+        url = "https://hal9000-admin.tailf9328.ts.net:8798/%s/index.html" % gid
+        self.assertEqual(pub["url"], url)
+        d = os.path.join(self.show, gid)
+        self.assertEqual(pub["dir"], d)
+        with open(os.path.join(d, "gallery.json")) as f:
+            g = json.load(f)
+        self.assertEqual((g["id"], g["kind"], g["slug"], g["rev"]), (gid, "review", self.slug, 7))
+        self.assertTrue(g["made_at"])
+        # -3..+3 s around 100 and 104, 0.5 s apart; the windows overlap at 101..103
+        ts = [f["t"] for f in g["frames"]]
+        self.assertEqual(ts[0], 97.0)
+        self.assertEqual(ts[-1], 107.0)
+        self.assertEqual(len(ts), len(set(ts)))
+        for f in g["frames"]:
+            self.assertEqual(set(f) >= {"mark_id", "side", "edge", "t", "file"}, True)
+            self.assertTrue(os.path.isfile(os.path.join(d, f["file"])))
+        self.assertEqual(pub["shown"], len(g["frames"]))
+        self.assertEqual(pub["hidden"], 0)
+        with open(os.path.join(d, "index.html")) as f:
+            html = f.read()
+        self.assertNotIn("send(true)", html)   # no Render button on a review gallery
+        self.assertIn("1:37.0", html)          # frame labels
+        job = self.job()
+        self.assertEqual(job["gallery"], {"id": gid, "url": url, "kind": "review",
+                                          "made_at": g["made_at"], "applied": False})
+        self.assertIn("Gallery ready: " + url, job["needs"])
+        self.assertIn("Older line", job["needs"])
+        self.assertEqual(job["state"], "ready")   # R3: back to the state before the job
+        # the grabs were film times from the source file, with the yellow timestamp
+        self.assertTrue(all(m == SRC for m, _ in self.grabs))
+
+    def test_publish_render_button_and_prev_state(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0},
+                          {"id": "c2", "mode": "C", "start": 300.0, "end": 310.0}],
+                         state="running")
+        out = self.run_steps(self.req(scope="mark", mark="c2", render_button=True,
+                                      prev_state="needs you"))
+        d = out["gallery_publish"]["dir"]
+        with open(os.path.join(d, "index.html")) as f:
+            self.assertIn("send(true)", f.read())
+        with open(os.path.join(d, "gallery.json")) as f:
+            g = json.load(f)
+        self.assertEqual({f["mark_id"] for f in g["frames"]}, {"c2"})
+        self.assertEqual(self.job()["state"], "needs you")
+
+    def test_all_hidden_still_publishes(self):
+        self.judge = lambda look, fid, c: {"boxes": [[0.1, 0.1, 0.9, 0.9]], "safe": False}
+        out = self.run_steps()
+        pub = out["gallery_publish"]
+        self.assertEqual(pub["shown"], 0)
+        self.assertGreater(pub["hidden"], 0)
+        d = pub["dir"]
+        self.assertEqual(sorted(os.listdir(d)), ["gallery.json", "index.html"])  # no image copied
+        with open(os.path.join(d, "gallery.json")) as f:
+            g = json.load(f)
+        self.assertTrue(g["frames"] and all(f["file"] is None for f in g["frames"]))
+        with open(os.path.join(d, "index.html")) as f:
+            html = f.read()
+        self.assertIn('"file": null', html)
+        self.assertIn("hidden: could not blur safely", html)
+        self.assertIn("Keep", html)
+        self.assertIn("Gallery ready: " + pub["url"], self.job()["needs"])
+
+    def test_no_cuts_no_gallery(self):
+        self.put_project([], state="running")
+        out = self.run_steps(self.req(prev_state="rendered"))
+        self.assertIsNone(out["gallery_publish"]["id"])
+        self.assertEqual(os.listdir(self.show), [])
+        job = self.job()
+        self.assertNotIn("gallery", job)
+        self.assertEqual(job["state"], "rendered")
+        self.assertTrue(any(n.startswith("Gallery not made") for n in job["needs"]))
+
+    def test_busy_prev_state_becomes_ready(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
+                         state="running")
+        self.run_steps(self.req(prev_state="running"))
+        self.assertEqual(self.job()["state"], "ready")
+
+    def test_show_root_default_is_live_folder_and_tests_use_temp(self):
+        self.assertEqual(G.SHOW_ROOT, self.show)
+        self.assertNotEqual(self.show, LIVE_SHOW)
+
+    def test_runner_runs_gallery_job_and_keeps_needs(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
+                         state="ready", needs=["Kept line"])
+        path = projects.queue_request(self.root, "gallery", self.slug,
+                                      {"scope": "edges", "render_button": False,
+                                       "prev_state": "ready"})
+        self.assertEqual(runner.run_once(self.root, busy=lambda: None, ram_ok=lambda: True,
+                                         sleep=lambda s: None), "done")
+        self.assertFalse(os.path.exists(path))
+        job = self.job()
+        self.assertEqual(job["state"], "ready")
+        self.assertIn("Kept line", job["needs"])
+        self.assertTrue(any(n.startswith("Gallery ready: ") for n in job["needs"]))
+
+
+class Grab(unittest.TestCase):
+    def test_grab_command_has_timestamp_and_nice(self):
+        seen = []
+
+        class R:
+            returncode = 0
+
+        def run(cmd, **kw):
+            seen.append(cmd)
+            open(path, "w").close()
+            return R()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.jpg")
+            with mock.patch.object(G.subprocess, "run", run):
+                self.assertTrue(G._grab_one(SRC, 487.7, path))
+        cmd = seen[0]
+        self.assertEqual(cmd[:6], ["docker", "exec", "video-editor", "nice", "-n", "19"])
+        vf = cmd[cmd.index("-vf") + 1]
+        self.assertIn("scale=1280:-2", vf)
+        self.assertIn("fontsize=64", vf)
+        self.assertIn("fontcolor=yellow", vf)
+        self.assertIn("box=1", vf)
+        self.assertIn("8\\:07.7", vf)
+        self.assertIn(SRC, cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

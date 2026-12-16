@@ -510,6 +510,54 @@ class Render(unittest.TestCase):
         self.assertEqual(self.post('/api/render?slug=nope', {'rev': 1})[0], 404)
         self.assertEqual(self.renders(), [])
 
+    def galleries(self):
+        d = os.path.join(self.PROJ, 'queue')
+        return sorted(n for n in os.listdir(d) if n.endswith('-gallery.json')) if os.path.isdir(d) else []
+
+    def test_api_gallery_queues_and_refuses_when_busy(self):
+        url = '/api/gallery?slug=' + self.slug
+        # Tailscale only, with the same checks as /api/render
+        for hdr in ({'Host': 'testhost'}, dict(TS, Origin='https://evil.example'), dict(TS, Host='evil')):
+            self.assertEqual(self.post(url, {}, hdr)[0], 403, hdr)
+        self.assertEqual(self.galleries(), [])
+        self.assertEqual(self.post('/api/gallery?slug=nope', {})[0], 404)
+        self.assertEqual(self.post(url + '&mark=zz', {})[0], 404)       # unknown mark
+        self.assertEqual(self.post(url + '&mark=c', {})[0], 404)        # not a cut
+        self.assertEqual(self.galleries(), [])
+        s, _, b = self.post(url, {})
+        self.assertEqual(s, 200, b)
+        g = self.galleries()
+        self.assertEqual(len(g), 1)
+        body = self.rj(os.path.join(self.PROJ, 'queue', g[0]))
+        self.assertEqual((body['kind'], body['slug'], body['scope'], body['render_button'], body['prev_state']),
+                         ('gallery', self.slug, 'edges', False, 'ready'))
+        self.assertNotIn('mark', body)
+        self.assertEqual(json.loads(b)['request'], g[0])
+        self.assertEqual(self.projects.load(self.PROJ, self.slug)['job']['state'], 'ready')   # R3: unchanged
+        # busy: a request for the film is queued (or running)
+        s, _, b = self.post(url + '&mark=a', {})
+        self.assertEqual(s, 409, b)
+        self.assertIn('queued or running', json.loads(b)['error'])
+        os.unlink(os.path.join(self.PROJ, 'queue', g[0]))
+        # a job parked waiting for Ed's answer counts as busy too
+        w = os.path.join(self.PROJ, 'queue', 'waiting'); os.makedirs(w)
+        with open(os.path.join(w, 'x-%s-lucky.json' % self.slug), 'w') as f: json.dump({'slug': self.slug}, f)
+        self.assertEqual(self.post(url, {})[0], 409)
+        os.unlink(os.path.join(w, 'x-%s-lucky.json' % self.slug))
+        self.projects.job_update(self.PROJ, self.slug, state='needs you')
+        s, _, b = self.post(url + '&mark=a', {})
+        self.assertEqual(s, 200, b)
+        body = self.rj(os.path.join(self.PROJ, 'queue', self.galleries()[0]))
+        self.assertEqual((body['scope'], body['mark'], body['render_button'], body['prev_state']),
+                         ('mark', 'a', False, 'needs you'))
+
+    def test_api_gallery_busy_state_left_over_stores_ready(self):
+        self.projects.job_update(self.PROJ, self.slug, state='running')
+        s, _, b = self.post('/api/gallery?slug=' + self.slug, {})
+        self.assertEqual(s, 200, b)
+        body = self.rj(os.path.join(self.PROJ, 'queue', self.galleries()[0]))
+        self.assertEqual(body['prev_state'], 'ready')
+
     def test_render_refused_while_job_running(self):
         held = self.projects.queue_request(self.PROJ, 'clean', self.slug, {})
         for st in ('running', 'queued', 'notes queued', 'render queued'):

@@ -68,7 +68,7 @@ from jobrun import approval, guard  # noqa: E402
 import projects  # noqa: E402
 
 STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS,
-         "lucky": cl.LUCKY_STEPS, "render": cl.RENDER_STEPS}
+         "lucky": cl.LUCKY_STEPS, "render": cl.RENDER_STEPS, "gallery": cl.GALLERY_STEPS}
 LOCK = ".running"
 BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting
@@ -86,8 +86,8 @@ def register_impl(step_id, fn):
 
 def _load_impls():
     """Import the step modules and install their impls and validators."""
-    from jobrun import (claude_step, steps_draft, steps_lucky, steps_render, steps_scene,
-                        steps_words, verify)
+    from jobrun import (claude_step, steps_draft, steps_gallery, steps_lucky, steps_render,
+                        steps_scene, steps_words, verify)
     claude_step.register_validators()  # review/notes batch validators (ruling R9)
     steps_scene.register(register_impl)
     steps_words.register(register_impl)
@@ -95,6 +95,7 @@ def _load_impls():
     verify.register(register_impl)
     steps_render.register(register_impl)
     steps_lucky.register(register_impl)
+    steps_gallery.register(register_impl)
 
 
 def _say(msg):
@@ -409,7 +410,7 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             return "done"
         if started:
             projects.job_update(root, slug, state="running", step=step.id)
-        elif req.get("kind") == "lucky":  # Lucky's report adds to the clean job's open needs
+        elif req.get("kind") in ("lucky", "gallery"):  # these add to the open needs, never clear them
             projects.job_update(root, slug, state="running", step=step.id)
             started = True
         else:  # clear old needs only when there is work to do
@@ -541,7 +542,8 @@ def run_once(root, impl=None, **opts):
                 _auto_render(root, slug)
             elif mode == "quick" and not [
                     n for n in projects._requests_for(qd, slug) if n.endswith("-gallery.json")]:
-                projects.queue_request(root, "gallery", slug, {"scope": "edges", "render_button": True})
+                projects.queue_request(root, "gallery", slug, {"scope": "edges", "render_button": True,
+                                                                 "prev_state": "ready"})
         return result
     finally:
         release_lock(qd)

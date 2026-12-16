@@ -532,8 +532,8 @@ class AutoRenderTest(Base):
         self.assertEqual(len(g), 1)
         with open(os.path.join(self.qd, g[0])) as f:
             body = json.load(f)
-        self.assertEqual((body["kind"], body["scope"], body["render_button"]),
-                         ("gallery", "edges", True))
+        self.assertEqual((body["kind"], body["scope"], body["render_button"], body["prev_state"]),
+                         ("gallery", "edges", True, "ready"))
 
     def test_runner_after_lucky_quick_no_second_gallery(self):
         projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
