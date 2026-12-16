@@ -41,6 +41,16 @@ class T(unittest.TestCase):
         self.assertEqual(P.load(self.root, slug)['rev'], rev)
         self.assertEqual(got['rev'], rev)
 
+    def test_new_draft_replaces_a_deleted_record_of_the_same_name(self):
+        slug = P.new_project(self.root, 'A.mp4', {})['slug']
+        name = 'A - draft 1 (low-res).mp4'
+        P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'old'})
+        P.mark_drafts_deleted(self.root, slug, [name])
+        self.assertTrue(P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'new'}))
+        d = P.load(self.root, slug)['drafts']
+        self.assertEqual([(x['made_at'], x.get('deleted', False)) for x in d], [('new', False)])
+        self.assertFalse(P.add_draft(self.root, slug, {'name': name, 'n': 1, 'made_at': 'new2'}))
+
     def test_title_from_file(self):
         self.assertEqual(P.title_from_file('Halloween (2007) [Bluray-1080p].mkv'), 'Halloween (2007)')
         self.assertEqual(P.title_from_file("Rob Zombie's Halloween - (The 1978 Cut).m4v"), "Rob Zombie's Halloween -")

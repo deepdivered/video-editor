@@ -305,8 +305,12 @@ def add_draft(root, slug, entry):
     with _lock(root, slug):
         proj = load(root, slug)
         drafts = list(proj.get('drafts') or [])
-        if any(isinstance(d, dict) and d.get('name') == entry.get('name') for d in drafts):
+        same = [d for d in drafts if isinstance(d, dict) and d.get('name') == entry.get('name')]
+        if same and not all(d.get('deleted') for d in same):
             return False
+        # a number can come round again after its draft was deleted: the new file replaces
+        # the old record, it does not inherit its deleted flag
+        drafts = [d for d in drafts if d not in same]
         proj['drafts'] = drafts + [dict(entry)]
         _write(root, slug, proj)
         return True

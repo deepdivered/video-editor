@@ -993,13 +993,8 @@ def _add_left_marks(root, slug, found):
 
 
 def _made(path):
-    try:
-        ts = os.path.getmtime(path)
-    except OSError:
-        ts = None
-    dt = (datetime.datetime.fromtimestamp(ts, datetime.timezone.utc) if ts is not None
-          else datetime.datetime.now(datetime.timezone.utc))
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    got = sd.made_at(path)
+    return got or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 FRAME_EXTS = (".jpg", ".jpeg", ".png")
@@ -1018,68 +1013,81 @@ def delete_frames(projdir):
 
 
 def _run_drafts(projdir, kind):
-    """Names of the drafts this run made: the draft step's output and the one a rerun set
-    aside as <output>.old (runner._apply_rerun)."""
-    step = next(s for s in _steps(kind) if s.id == "draft")
-    out = cl.out_path(projdir, step)
-    names = []
-    for path in (out, out + ".old"):
-        data = ss._read_json(path)
-        if isinstance(data, dict) and sd._text(data.get("name")):
-            names.append(data["name"])
-    return names
+    """[{name, made_at}] of every draft this run published, in order (run-drafts.json,
+    which a rerun does not reset; the draft step's own output covers an older run)."""
+    got = ss._read_json(sd.run_drafts_path(projdir))
+    rows = [r for r in got if isinstance(r, dict) and sd._text(r.get("name"))] \
+        if isinstance(got, list) else []
+    step = next((s for s in _steps(kind) if s.id == "draft"), None)
+    data = ss._read_json(cl.out_path(projdir, step)) if step else None
+    if isinstance(data, dict) and sd._text(data.get("name")) and sd._text(data.get("draft")):
+        row = {"name": data["name"], "made_at": sd.made_at(data["draft"])}
+        if row not in rows:
+            rows.append(row)
+    return rows
 
 
 def old_drafts(proj, run_drafts, keep_name, title, drafts_dir):
     """Host paths of this project's earlier drafts to delete. Pure but for file checks.
 
-    A candidate is named in proj['drafts'] or in run_drafts, matches
-    '<safe title> - draft N (low-res).mp4' exactly, is not keep_name and not newer
-    than it, and is a regular file (not a link) whose real path is inside the real
-    drafts_dir. Anything else is never listed. A file that is already gone is listed
-    too (removing it is a no-op)."""
+    A candidate is a record {name, made_at} from proj['drafts'] (not already deleted) or
+    run_drafts. It is listed only when its name matches
+    '<safe title> - draft N (low-res).mp4' exactly, it is not keep_name and not newer, it
+    is a regular file (not a link) whose real path is inside the real drafts_dir, and
+    the file is the recorded one (mtime == made_at: draft numbers come round again, and
+    another project with the same title may own that name now). Absent files are not listed."""
     rx = re.compile(r"^%s - draft (\d+) \(low-res\)\.mp4$"
                     % re.escape(draft_naming.safe_title(title)))
     keep = rx.match(keep_name or "")
     if not keep:
         return []
     real_dir = os.path.realpath(drafts_dir)
-    names = [d.get("name") for d in proj.get("drafts") or [] if isinstance(d, dict)]
+    recs = [d for d in proj.get("drafts") or [] if isinstance(d, dict) and not d.get("deleted")]
     out = []
-    for name in list(names) + list(run_drafts or []):
+    for rec in recs + [r for r in run_drafts or [] if isinstance(r, dict)]:
+        name = rec.get("name")
         m = rx.match(name) if isinstance(name, str) else None
         if not m or name == keep_name or int(m.group(1)) > int(keep.group(1)):
             continue
         path = os.path.join(drafts_dir, name)
-        if path in out:
+        if path in out or os.path.islink(path) or not os.path.isfile(path):
             continue
-        if os.path.islink(path) or os.path.lexists(path) and not os.path.isfile(path):
+        if os.path.dirname(os.path.realpath(path)) != real_dir:
             continue
-        if os.path.lexists(path) and os.path.dirname(os.path.realpath(path)) != real_dir:
+        if not sd._text(rec.get("made_at")) or sd.made_at(path) != rec["made_at"]:
             continue
         out.append(path)
     return out
 
 
-def delete_old_drafts(projdir, req, proj, d):
-    """Delete old_drafts(...) from the real drafts folder and record them as deleted.
-    Returns the names removed (or already gone)."""
+def delete_old_drafts(projdir, req, proj, d, log):
+    """Delete old_drafts(...) from the real drafts folder and mark them deleted in
+    drafts[]. A drafts[] record whose file is absent is marked too. log(line) gets
+    "could not delete <name>" for a file that stays. Returns how many files were removed."""
     movie = d.get("movie") or ""
     title = proj.get("title") if sd._text(proj.get("title")) else projects.title_from_file(
         os.path.basename(movie))
     folder = sd.host_path(sd.DRAFT_DIR)
-    gone = []
-    for path in old_drafts(proj, _run_drafts(projdir, req.get("kind")), d["name"], title, folder):
+    removed, marked = 0, []
+    for path in old_drafts(proj, _run_drafts(projdir, req.get("kind")), d["name"], title,
+                           folder):
         try:
             os.unlink(path)
+            removed += 1
         except FileNotFoundError:
             pass
         except OSError:
+            log("could not delete " + os.path.basename(path))
             continue
-        gone.append(os.path.basename(path))
-    if gone:
-        projects.mark_drafts_deleted(req["root"], req["slug"], gone)
-    return gone
+        marked.append(os.path.basename(path))
+    for rec in proj.get("drafts") or []:
+        if (isinstance(rec, dict) and not rec.get("deleted") and sd._text(rec.get("name"))
+                and rec["name"] != d["name"]
+                and not os.path.lexists(os.path.join(folder, rec["name"]))):
+            marked.append(rec["name"])
+    if marked:
+        projects.mark_drafts_deleted(req["root"], req["slug"], marked)
+    return removed
 
 
 def report_impl(projdir, req):
@@ -1110,10 +1118,13 @@ def report_impl(projdir, req):
     summary = report_summary(counts, mutes, needs)
     projects.job_update(root, slug, state="ready", step="report", log=summary)
     # the job is ready: the drafts this one replaced go (Ed 2026-12-15)
-    gone = delete_old_drafts(projdir, req, proj, d)
-    if gone:
-        projects.job_update(root, slug, log="deleted %d old draft%s"
-                            % (len(gone), "" if len(gone) == 1 else "s"))
+    log = lambda line: projects.job_update(root, slug, log=line)  # noqa: E731
+    try:
+        removed = delete_old_drafts(projdir, req, proj, d, log)
+        if removed:
+            log("deleted %d old draft%s" % (removed, "" if removed == 1 else "s"))
+    except Exception as e:  # tidying up never fails the report
+        log("could not delete old drafts: %s: %s" % (type(e).__name__, e))
     return {"ok": True, "draft": d["name"], "n": d["n"], "counts": counts,
             "mutes": {"checked": mutes.get("checked", 0), "failed": mutes.get("failed") or [],
                       "unsure": mutes.get("unsure") or []},

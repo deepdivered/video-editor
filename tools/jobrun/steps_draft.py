@@ -55,6 +55,7 @@ draft   (heavy) Render plan from the project's current marks (scratch/
         left "pending" (draft.py stopped while publishing) is finished by
         draft.py. Does not touch project drafts[] or job state (report step).
 """
+import datetime
 import hashlib
 import json
 import math
@@ -735,7 +736,37 @@ def _draft_output(res, movie, rev, marks):
             "movie": movie, "rev": rev, "pic_marks": picture_marks(marks)}
 
 
+def made_at(path):
+    """UTC mtime of a file as YYYY-MM-DDTHH:MM:SSZ, or None when it is not there."""
+    try:
+        ts = os.path.getmtime(path)
+    except OSError:
+        return None
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_drafts_path(projdir):
+    return os.path.join(projdir, "run-drafts.json")  # never reset by a rerun
+
+
+def note_run_draft(projdir, out):
+    """Append the published draft {name, made_at} to the run's list (once per name and
+    made_at), so a rerun's earlier drafts are still known when the job is ready."""
+    got = ss._read_json(run_drafts_path(projdir))
+    got = got if isinstance(got, list) else []
+    row = {"name": out["name"], "made_at": made_at(out["draft"])}
+    if row not in got:
+        ss._write_json(run_drafts_path(projdir), got + [row])
+
+
 def draft_impl(projdir, req):
+    out = _make_draft(projdir, req)
+    note_run_draft(projdir, out)
+    return out
+
+
+def _make_draft(projdir, req):
     proj = projects.load(req["root"], req["slug"])
     movie = _movie(req, proj)
     result_file = ss._scratch(projdir, "draft-result.json")

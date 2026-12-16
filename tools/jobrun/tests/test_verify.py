@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(TOOLS, "marker"))
 
 from jobrun import checklist as cl  # noqa: E402
 from jobrun import runner  # noqa: E402
+from jobrun import steps_draft as sd  # noqa: E402
 from jobrun import verify as V  # noqa: E402
 import projects  # noqa: E402
 
@@ -1409,6 +1410,7 @@ class ReportTest(Base):
 
 class OldDraftsTest(Base):
     """Ed 2026-12-15: a replaced draft is deleted when the job is ready."""
+    NAME = "Film (2001) - draft %d (low-res).mp4"
 
     def setUp(self):
         super().setUp()
@@ -1418,85 +1420,156 @@ class OldDraftsTest(Base):
         self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
                                        "flagged": [], "needs": []})
 
-    def make(self, name):
-        path = os.path.join(self.drafts_dir, name)
+    def make(self, n):
+        path = os.path.join(self.drafts_dir, self.NAME % n)
         open(path, "wb").close()
         return path
 
-    def old(self, proj_names, run=(), keep=None, title="Film (2001)"):
-        proj = {"drafts": [{"name": n} for n in proj_names]}
-        return V.old_drafts(proj, list(run), keep or "Film (2001) - draft 3 (low-res).mp4",
-                            title, self.drafts_dir)
+    def entry(self, n, made_at=None):
+        """A drafts[] record of the file on disk (made_at as add_draft stores it)."""
+        return {"name": self.NAME % n, "n": n,
+                "made_at": made_at or V._made(os.path.join(self.drafts_dir, self.NAME % n))}
 
-    def paths(self, *names):
-        return [os.path.join(self.drafts_dir, n) for n in names]
+    def old(self, entries, run=(), keep=3):
+        return V.old_drafts({"drafts": entries}, list(run), self.NAME % keep,
+                            "Film (2001)", self.drafts_dir)
+
+    def paths(self, *ns):
+        return [os.path.join(self.drafts_dir, self.NAME % n) for n in ns]
 
     def test_old_drafts_keeps_newest(self):
-        got = self.old(["Film (2001) - draft 1 (low-res).mp4",
-                        "Film (2001) - draft 2 (low-res).mp4",
-                        "Film (2001) - draft 3 (low-res).mp4",
-                        "Film (2001) - draft 4 (low-res).mp4"])
-        self.assertEqual(got, self.paths("Film (2001) - draft 1 (low-res).mp4",
-                                         "Film (2001) - draft 2 (low-res).mp4"))
+        for n in (1, 2, 3, 4):
+            self.make(n)
+        self.assertEqual(self.old([self.entry(n) for n in (1, 2, 3, 4)]), self.paths(1, 2))
 
     def test_old_drafts_only_this_title_pattern(self):
-        got = self.old(["Other Film - draft 1 (low-res).mp4", "Film (2001) - Clean.mp4",
-                        "Film (2001) - draft 1 (low-res).mp4.bak",
-                        "../Film (2001) - draft 1 (low-res).mp4",
-                        "Film (2001) - draft 2 (low-res).mp4"])
-        self.assertEqual(got, self.paths("Film (2001) - draft 2 (low-res).mp4"))
+        self.make(2)
+        other = os.path.join(self.drafts_dir, "Other Film - draft 1 (low-res).mp4")
+        open(other, "wb").close()
+        entries = [{"name": os.path.basename(other), "made_at": V._made(other)},
+                   {"name": "Film (2001) - Clean.mp4", "made_at": "x"},
+                   {"name": "../" + self.NAME % 1, "made_at": "x"},
+                   self.entry(2)]
+        self.assertEqual(self.old(entries), self.paths(2))
 
     def test_old_drafts_includes_same_run_rerun_drafts(self):
-        got = self.old([], run=["Film (2001) - draft 2 (low-res).mp4"])
-        self.assertEqual(got, self.paths("Film (2001) - draft 2 (low-res).mp4"))
+        self.make(2)
+        self.assertEqual(self.old([], run=[self.entry(2)]), self.paths(2))
 
     def test_old_drafts_never_follows_a_link_out(self):
         outside = os.path.join(self._tmp.name, "precious.mp4")
         open(outside, "wb").close()
-        name = "Film (2001) - draft 0 (low-res).mp4"
-        os.symlink(outside, os.path.join(self.drafts_dir, name))
-        self.assertEqual(self.old([name]), [])
-        self.write_project(drafts=[{"name": name, "n": 0}])
-        V.delete_old_drafts(self.projdir, self.req, self.project(), self.draft)
+        os.symlink(outside, self.paths(0)[0])
+        self.assertEqual(self.old([{"name": self.NAME % 0, "made_at": V._made(outside)}]), [])
+        self.write_project(drafts=[{"name": self.NAME % 0, "n": 0,
+                                    "made_at": V._made(outside)}])
+        V.report_impl(self.projdir, self.req)
         self.assertTrue(os.path.exists(outside))
-        self.assertTrue(os.path.islink(os.path.join(self.drafts_dir, name)))
+        self.assertTrue(os.path.islink(self.paths(0)[0]))
+
+    def test_old_drafts_skips_a_file_that_is_not_the_recorded_one(self):
+        # project A's old record "draft 2" must not take project B's live "draft 2"
+        self.make(2)
+        self.assertEqual(self.old([self.entry(2, made_at="2020-01-01T00:00:00Z")]), [])
+        self.assertEqual(self.old([], run=[self.entry(2, made_at="2020-01-01T00:00:00Z")]), [])
+        self.assertEqual(self.old([{"name": self.NAME % 2, "n": 2}]), [])  # no made_at at all
+
+    def test_report_keeps_another_projects_reused_number(self):
+        live_b = self.make(0)
+        self.write_project(drafts=[{"name": self.NAME % 0, "n": 0,
+                                    "made_at": "2020-01-01T00:00:00Z"}])
+        V.report_impl(self.projdir, self.req)
+        self.assertTrue(os.path.exists(live_b))
+        self.assertFalse(self.project()["drafts"][0].get("deleted"))
 
     def test_report_deletes_old_drafts_and_records_them(self):
-        old1 = self.make("Film (2001) - draft 0 (low-res).mp4")
-        rerun = self.make("Film (2001) - draft 0b (low-res).mp4")  # not a pattern match
-        other = self.make("Other Film - draft 1 (low-res).mp4")
-        final = self.make("Film (2001) - Clean.mp4")
-        self.write_project(drafts=[{"name": "Film (2001) - draft 0 (low-res).mp4", "n": 0}])
+        old1 = self.make(0)
+        other = os.path.join(self.drafts_dir, "Other Film - draft 1 (low-res).mp4")
+        final = os.path.join(self.drafts_dir, "Film (2001) - Clean.mp4")
+        for p in (other, final):
+            open(p, "wb").close()
+        self.write_project(drafts=[self.entry(0)])
         V.report_impl(self.projdir, self.req)
         self.assertFalse(os.path.exists(old1))
-        for kept in (rerun, other, final, self.draft["draft"]):
+        for kept in (other, final, self.draft["draft"]):
             self.assertTrue(os.path.exists(kept), kept)
         proj = self.project()
         self.assertEqual([(d["n"], d.get("deleted", False)) for d in proj["drafts"]],
                          [(0, True), (1, False)])
-        self.assertIn("deleted 1 old draft", proj["job"]["log"][-1])
+        self.assertEqual(proj["job"]["log"][-1], "deleted 1 old draft")
         self.assertEqual(proj["rev"], 4)
 
-    def test_report_deletes_the_run_earlier_draft(self):
-        earlier = self.make("Film (2001) - draft 0 (low-res).mp4")
-        cl.record(self.projdir, loose(self.steps()["draft"]), dict(self.draft, n=0, name=
-                  "Film (2001) - draft 0 (low-res).mp4", draft=earlier))
-        out = cl.out_path(self.projdir, self.steps()["draft"])
-        os.replace(out, out + ".old")  # what a rerun leaves
-        newer = self.set_draft(1)
+    def test_report_twice_deletes_and_logs_once(self):
+        self.make(0)
+        self.write_project(drafts=[self.entry(0)])
         V.report_impl(self.projdir, self.req)
-        self.assertFalse(os.path.exists(earlier))
-        self.assertTrue(os.path.exists(os.path.join(self.drafts_dir, newer)))
+        log = list(self.project()["job"]["log"])
+        V.report_impl(self.projdir, self.req)
+        new = self.project()["job"]["log"][len(log):]
+        self.assertFalse([l for l in new if "deleted" in l], new)
+        self.assertEqual(len(self.project()["drafts"]), 2)
 
-    def test_report_missing_old_file_is_fine(self):
-        self.write_project(drafts=[{"name": "Film (2001) - draft 0 (low-res).mp4", "n": 0}])
+    def test_report_missing_old_file_is_recorded_without_a_log_line(self):
+        self.write_project(drafts=[{"name": self.NAME % 0, "n": 0,
+                                    "made_at": "2020-01-01T00:00:00Z"}])
         data = V.report_impl(self.projdir, self.req)
         self.assertTrue(data["ok"])
         self.assertTrue(self.project()["drafts"][0]["deleted"])
+        self.assertFalse([l for l in self.project()["job"]["log"] if "old draft" in l])
+
+    def test_report_skips_entries_already_deleted(self):
+        path = self.make(0)
+        self.write_project(drafts=[dict(self.entry(0), deleted=True)])
+        V.report_impl(self.projdir, self.req)
+        self.assertTrue(os.path.exists(path))
+
+    def test_run_drafts_survive_two_reruns(self):
+        steps = self.steps()
+        names = []
+        for n in (5, 6, 7):
+            path = self.make(n)
+            out = {"name": self.NAME % n, "draft": path, "n": n}
+            sd.note_run_draft(self.projdir, out)
+            names.append(self.NAME % n)
+            cl.record(self.projdir, loose(steps["draft"]), dict(self.draft, **out))
+            if n < 7:
+                cl.reset_from(self.projdir, list(steps.values()), "draft")
+        got = [d["name"] for d in V._run_drafts(self.projdir, self.kind)]
+        self.assertEqual(got, names)
+
+    def test_report_deletes_the_run_earlier_drafts(self):
+        e5, e6 = self.make(5), self.make(6)
+        for n in (5, 6):
+            sd.note_run_draft(self.projdir, {"name": self.NAME % n,
+                                              "draft": self.paths(n)[0], "n": n})
+        self.set_draft(7)
+        V.report_impl(self.projdir, self.req)
+        self.assertFalse(os.path.exists(e5) or os.path.exists(e6))
+        self.assertTrue(os.path.exists(self.paths(7)[0]))
+
+    def test_run_drafts_without_a_draft_step(self):
+        with mock.patch.object(V, "_steps", lambda kind: []):
+            self.assertEqual(V._run_drafts(self.projdir, "render"), [])
+
+    def test_a_failed_delete_does_not_fail_the_report(self):
+        old1 = self.make(0)
+        self.write_project(drafts=[self.entry(0)])
+        real = os.unlink
+
+        def unlink(path, *a, **k):
+            if path == old1:
+                raise PermissionError("no")
+            return real(path, *a, **k)
+        with mock.patch.object(V.os, "unlink", unlink):
+            data = V.report_impl(self.projdir, self.req)
+        self.assertTrue(data["ok"])
+        self.assertTrue(os.path.exists(old1))
+        self.assertIn("could not delete " + self.NAME % 0, self.project()["job"]["log"])
+        self.assertFalse(self.project()["drafts"][0].get("deleted"))
 
     def test_report_deletes_only_when_ready(self):
-        old1 = self.make("Film (2001) - draft 0 (low-res).mp4")
-        self.write_project(drafts=[{"name": "Film (2001) - draft 0 (low-res).mp4", "n": 0}])
+        old1 = self.make(0)
+        self.write_project(drafts=[self.entry(0)])
         os.unlink(self.draft["draft"])  # the report step fails before the job is ready
         with self.assertRaises(cl.Invalid):
             V.report_impl(self.projdir, self.req)
