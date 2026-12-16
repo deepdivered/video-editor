@@ -26,10 +26,13 @@ ruling R6) branches on req['kind']. Register impls in IMPLS with register_impl
 Per step: wait on the guard if the step is heavy, call the impl, record().
 An invalid result or an exception gets one more try; a second failure sets
 job.state 'needs you' with needs ['<id>: <errors>'] and stops. A step with no
-impl stops the same way. An impl may raise checklist.Rerun(from_step, reason):
-the runner applies reset_from and carries on, at most once per raising step
-per run (counted in projdir/steps/reruns.json); a second Rerun from the same
-step stops the job as 'needs you'. The runner sets 'running' and the current
+impl stops the same way. An impl may raise checklist.Rerun(from_step, reason, keys):
+the runner applies reset_from and carries on, at most once per budget key
+per run (keys default to the raising step's id; one rerun may use several
+keys, ruling R29), counted in projdir/steps/reruns.json; a rerun that needs
+a key already used stops the job as 'needs you'. The count and reset go
+through steps/rerun-pending.json, so a runner killed between them finishes
+the reset at its next start instead of stopping. The runner sets 'running' and the current
 step; it never sets 'ready' (the report step does).
 
 The try count is not kept across restarts: if the runner is killed during
@@ -277,6 +280,37 @@ def _load_reruns(projdir):
         return {}
 
 
+def _pending_path(projdir):
+    return os.path.join(projdir, "steps", "rerun-pending.json")
+
+
+def _apply_rerun(projdir, steps, counts, from_step):
+    """Count, reset, done. rerun-pending.json (new counts + from step) is written first,
+    so a runner killed part way finishes the reset at its next start (finish_pending)."""
+    _write_json(_pending_path(projdir), {"counts": counts, "from": from_step})
+    _write_json(_reruns_path(projdir), counts)
+    cl.reset_from(projdir, steps, from_step)
+    os.unlink(_pending_path(projdir))
+
+
+def finish_pending(projdir, steps):
+    """Complete a rerun a killed runner had counted but maybe not reset. True if one was."""
+    try:
+        with open(_pending_path(projdir), encoding="utf-8") as f:
+            p = json.load(f)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        os.unlink(_pending_path(projdir))
+        return False
+    if (isinstance(p, dict) and isinstance(p.get("counts"), dict)
+            and p.get("from") in [s.id for s in steps]):
+        _apply_rerun(projdir, steps, p["counts"], p["from"])
+        return True
+    os.unlink(_pending_path(projdir))
+    return False
+
+
 def _summary(data):
     if isinstance(data, dict):
         s = data.get("summary")
@@ -327,6 +361,8 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                             % (step.n, total, step.id, text))
         return "needs you"
 
+    if finish_pending(projdir, steps):
+        log("finished a rerun reset that was cut short")
     started = False
     while True:
         step = cl.next_step(projdir, steps)
@@ -362,16 +398,17 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                     % (step.n, total, step.id, "; ".join(map(str, errors))[:MAX_NEEDS_TEXT]))
         if rerun is not None:
             reruns = _load_reruns(projdir)
-            if reruns.get(step.id, 0) >= 1:
-                return stop(step, ["asked for a second rerun from %s: %s"
-                                   % (rerun.from_step, rerun.reason)])
+            keys = rerun.keys or [step.id]
+            used = [k for k in keys if reruns.get(k, 0) >= 1]
+            if used:
+                return stop(step, ["asked for a second rerun (%s) from %s: %s"
+                                   % (", ".join(used), rerun.from_step, rerun.reason)])
             if rerun.from_step not in [s.id for s in steps]:
                 return stop(step, ["asked to rerun from unknown step %r: %s"
                                    % (rerun.from_step, rerun.reason)])
-            # count first: a crash between the two must not allow a second rerun
-            reruns[step.id] = reruns.get(step.id, 0) + 1
-            _write_json(_reruns_path(projdir), reruns)
-            cl.reset_from(projdir, steps, rerun.from_step)
+            for k in keys:
+                reruns[k] = reruns.get(k, 0) + 1
+            _apply_rerun(projdir, steps, reruns, rerun.from_step)
             log("%d/%d %s: rerun from %s: %s"
                 % (step.n, total, step.id, rerun.from_step, rerun.reason))
             continue

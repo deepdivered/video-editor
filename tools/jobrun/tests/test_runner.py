@@ -208,6 +208,40 @@ class RunnerTest(Base):
         self.assertTrue(job["needs"][0].startswith("verify_mutes:"))
         self.assertIn("still audible", job["needs"][0])
 
+    def test_rerun_keys_share_budgets(self):
+        self.queue()
+        calls = []
+        impl = ok_impl(calls, NOTES_IDS)
+
+        def vp(projdir, req):
+            calls.append("verify_picture")
+            if calls.count("verify_picture") == 1:
+                raise cl.Rerun("draft", "both", keys=["verify_mutes", "verify_picture"])
+            if calls.count("verify_picture") == 2:
+                raise cl.Rerun("draft", "mutes again", keys=["verify_mutes"])
+            return {"ok": True}
+        impl["verify_picture"] = vp
+        self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")
+        self.assertIn("second rerun (verify_mutes)", self.job()["needs"][0])
+        self.assertEqual(calls.count("draft"), 2)
+
+    def test_killed_between_count_and_reset_finishes_reset(self):
+        path = self.queue()
+        pd = self.projdir(path)
+        steps = {s.id: s for s in cl.NOTES_STEPS}
+        for sid in ("notes", "marks", "blur", "draft", "verify_mutes"):
+            cl.record(pd, steps[sid], {"ok": True})
+        os.makedirs(os.path.join(pd, "steps"), exist_ok=True)
+        with open(os.path.join(pd, "steps", "rerun-pending.json"), "w") as f:
+            json.dump({"counts": {"verify_picture": 1}, "from": "draft"}, f)
+        calls = []
+        self.assertEqual(runner.run_once(self.root, ok_impl(calls, NOTES_IDS), **self.opts()),
+                         "done")
+        self.assertEqual(calls, ["draft", "verify_mutes", "verify_picture", "report"])
+        with open(os.path.join(pd, "steps", "reruns.json")) as f:
+            self.assertEqual(json.load(f), {"verify_picture": 1})
+        self.assertFalse(os.path.exists(os.path.join(pd, "steps", "rerun-pending.json")))
+
     def test_bad_request_goes_to_failed(self):
         os.makedirs(self.qd, exist_ok=True)
         p = os.path.join(self.qd, "20261215T000000-x-bogus.json")

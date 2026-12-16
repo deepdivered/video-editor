@@ -20,11 +20,15 @@ class Invalid(Exception):
 
 
 class Rerun(Exception):
-    """Raised by a step to ask the runner to apply reset_from(from_step)."""
+    """Raised by a step to ask the runner to apply reset_from(from_step).
 
-    def __init__(self, from_step, reason):
+    keys: the rerun budgets this rerun uses (default: the raising step's id).
+    One rerun can cover several steps' wishes (ruling R29)."""
+
+    def __init__(self, from_step, reason, keys=None):
         self.from_step = from_step
         self.reason = reason
+        self.keys = list(keys) if keys else None
         super().__init__("rerun from %s: %s" % (from_step, reason))
 
 
