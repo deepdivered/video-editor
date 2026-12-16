@@ -218,6 +218,15 @@ def set_guide_items(root, slug, items):
         return proj
 
 
+def set_words(root, slug, words):
+    """Replace words (the Words found list) under the project lock. Never changes rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        proj['words'] = list(words)
+        _write(root, slug, proj)
+        return proj
+
+
 def set_job_state(root, slug, state):
     """Set project.job.state, keeping the rest of job; rev unchanged."""
     return job_update(root, slug, state=state)

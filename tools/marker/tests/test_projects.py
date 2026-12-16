@@ -136,6 +136,13 @@ class JobState(unittest.TestCase):
         j = P.load(self.root, self.slug)
         self.assertEqual((j['guide_items'], j['rev']), (g, 1))
 
+    def test_set_words_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        w = [{'word': 'fuck', 'cat': 'profanity', 't': 1.0, 'end': 1.3, 'muted': True}]
+        P.set_words(self.root, self.slug, w)
+        j = P.load(self.root, self.slug)
+        self.assertEqual((j['words'], j['rev']), (w, 1))
+
     def test_job_log_capped_200(self):
         P.job_update(self.root, self.slug, log=['l%d' % i for i in range(150)])
         P.job_update(self.root, self.slug, log=['m%d' % i for i in range(150)])
