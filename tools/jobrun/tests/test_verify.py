@@ -685,6 +685,20 @@ class LooseSwearTest(Base):
         self.assertEqual(data["needs"], ["Swear at 9:10 not heard: check"])
         self.assertNotIn(need, self.project()["job"]["needs"])
 
+    def test_report_drops_left_in_needs_ed_marked_ok(self):
+        ok_r, open_r = {"start": 51.0, "end": 51.5}, {"start": 142.0, "end": 142.5}
+        ok_line, open_line = V.left_need(ok_r), V.left_need(open_r)
+        marks = [dict(V.left_mark(ok_r), id="n1", status="ok"), dict(V.left_mark(open_r), id="n2")]
+        self.write_project(marks=marks, job={"state": "running", "needs": [ok_line]})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": []})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 12, "fixed": [],
+                                       "flagged": [], "needs": [ok_line, open_line]})
+        data = V.report_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"], [open_line])
+        self.assertEqual(self.project()["job"]["needs"], [open_line])
+
 
 # ---- verify_picture ----
 

@@ -358,6 +358,13 @@ def left_need(r):
     return LEFT_NEED % sd.mmss(r["start"])
 
 
+def ok_left_needs(marks):
+    """Needs lines of 'possible nudity left in' N marks Ed has OK'd or marked done."""
+    return {left_need(m) for m in marks
+            if isinstance(m, dict) and m.get("mode") == "N" and m.get("note") == LEFT_NOTE
+            and m.get("status") in ("ok", "done") and _span(m)}
+
+
 def left_mark(r):
     return {"mode": "N", "start": r["start"], "end": r["end"], "by": "claude",
             "reason": reasons.reason("nudity", "possible nudity left in"), "note": LEFT_NOTE,
@@ -1104,6 +1111,7 @@ def report_impl(projdir, req):
             cleared.update(n for n in data["needs_cleared"] if isinstance(n, str))
     proj = projects.load(root, slug)
     lists.append((proj.get("job") or {}).get("needs"))
+    cleared.update(ok_left_needs(proj.get("marks") or []))  # flags Ed checked stay cleared
     needs = [n for n in gather_needs(lists) if n not in cleared]
     if cleared:
         projects.remove_needs(root, slug, sorted(cleared))
