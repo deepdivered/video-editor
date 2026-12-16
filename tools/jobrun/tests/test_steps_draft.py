@@ -446,13 +446,82 @@ class MarksStepTest(Base):
         with open(os.path.join(self.projdir, "request.json"), "w") as f:
             json.dump({"kind": "notes", "slug": self.slug}, f)
         data = sd.marks_impl(self.projdir, dict(self.req, kind="notes"))
-        self.assertEqual(data, {"ok": True, "ids": []})
+        self.assertEqual(data["ids"], [])   # no cache, nothing uncovered
+        self.assertEqual(NSTEP["marks"].validate(data, self.projdir), [])
+
+    def test_marks_impl_notes_adds_uncovered_mutes(self):
+        from jobrun import steps_words as sw
+        from jobrun import verify as V
+        mine = {"id": "mine", "by": "claude", "mode": "C", "start": 10.0, "end": 12.0}
+        self.write_project(marks=[
+            {"id": "e1", "by": "ed", "mode": "C", "start": 452.5, "end": 499.4},
+            {"id": "e2", "by": "ed", "mode": "C", "start": 505.2, "end": 517.0}, mine])
+        req = dict(self.req, kind="notes")
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({"kind": "notes", "slug": self.slug}, f)
+        patcher = mock.patch.object(sd.ss, "IN_DIR", os.path.join(self.videos, "in"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        stamp = V._cache_stamp(req, self.project())
+        self.assertTrue(stamp)
+        with open(os.path.join(self.root, self.slug, V.CACHE), "w") as f:
+            json.dump(dict(stamp, hits=[], marks=[
+                {"id": "e1", "by": "ed", "mode": "C", "start": 452.5, "end": 517.0}, mine]), f)
+        words = [{"w": " fuck?", "t0": 499.92, "t1": 500.5, "p": 0.64},
+                 {"w": " fine", "t0": 501.0, "t1": 501.3, "p": 0.9}]
+        with mock.patch.object(sw, "_whisper_words", return_value=words) as ww, \
+                mock.patch.object(sd, "probe", return_value={"dur": 3000.0}):
+            data = sd.marks_impl(self.projdir, req)
+            again = sd.marks_impl(self.projdir, req)
+        self.assertEqual(ww.call_args[0][3], "uncovered-words")
+        self.assertEqual(ww.call_args[0][2], [[498.9, 505.7]])
+        ms = [m for m in self.project()["marks"] if m["mode"] == "M"]
+        self.assertEqual(len(ms), 1)
+        self.assertEqual((ms[0]["start"], ms[0]["end"], ms[0]["by"], ms[0]["note"]),
+                         (499.92, 500.5, "claude", "fuck"))
+        self.assertEqual(data["ids"], [ms[0]["id"]])
+        self.assertEqual(data["needs"], ["Swear muted at 8:19 (part no longer cut)"])
+        self.assertIn("mine", [m["id"] for m in self.project()["marks"]])  # others kept
+        self.assertEqual(again["ids"], [])   # a re-run adds no duplicate
         self.assertEqual(NSTEP["marks"].validate(data, self.projdir), [])
 
     def test_all_leave_job_still_writes_word_mutes(self):
         self.record("review", {"ok": True, "skipped": "all scene types on Leave", "answers": []})
         data = self.run_marks()
         self.assertEqual(len(data["ids"]), 3)
+
+
+# ---- uncovered swears (notes and lucky jobs) ----
+
+class UncoveredTest(unittest.TestCase):
+    TICKED = {"fuck": "profanity", "shit": "profanity"}
+    WORDS = [{"w": " fuck?", "t0": 499.92, "t1": 500.5, "p": 0.64}]
+    C_SPLIT = [{"mode": "C", "start": 452.5, "end": 499.4}, {"mode": "C", "start": 505.2, "end": 517.0}]
+
+    def test_uncovered_spans_split_cut(self):
+        old = [{"mode": "C", "start": 452.5, "end": 517.0}, {"mode": "M", "start": 1.0, "end": 2.0}]
+        self.assertEqual(sd.uncovered_spans(old, self.C_SPLIT), [[499.4, 505.2]])
+        self.assertEqual(sd.uncovered_spans(old, old), [])
+        self.assertEqual(sd.uncovered_spans(old, []), [[452.5, 517.0]])
+        self.assertEqual(sd.uncovered_spans([], old), [])
+
+    def test_uncovered_swear_gets_mute(self):
+        got = sd.uncovered_mutes(self.C_SPLIT, self.WORDS, self.TICKED, [[499.4, 505.2]])
+        self.assertEqual(got, [{"mode": "M", "start": 499.92, "end": 500.5, "by": "claude",
+                                "reason": sd.ss.SWEAR_REASON, "conf": 0.9, "unsure": False,
+                                "note": "fuck"}])
+
+    def test_swear_inside_cut_no_mute(self):
+        cut = [{"mode": "C", "start": 452.5, "end": 517.0}]
+        self.assertEqual(sd.uncovered_mutes(cut, self.WORDS, self.TICKED, [[499.4, 505.2]]), [])
+
+    def test_swear_outside_spans_or_unticked_no_mute(self):
+        self.assertEqual(sd.uncovered_mutes(self.C_SPLIT, self.WORDS, self.TICKED, [[10.0, 20.0]]), [])
+        self.assertEqual(sd.uncovered_mutes(self.C_SPLIT, self.WORDS, {"shit": "x"}, [[499.4, 505.2]]), [])
+
+    def test_already_muted_no_duplicate(self):
+        marks = self.C_SPLIT + [{"mode": "M", "by": "ed", "start": 499.8, "end": 500.6}]
+        self.assertEqual(sd.uncovered_mutes(marks, self.WORDS, self.TICKED, [[499.4, 505.2]]), [])
 
 
 # ---- blur step ----

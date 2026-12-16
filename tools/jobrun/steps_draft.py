@@ -24,7 +24,8 @@ marks   Clean job: review answers + word mutes -> claude marks, written with
         note for the notes job). guide_items[].found_mark_id is set from the
         answers' guide_item (projects.set_guide_found: no rev bump).
         Output {ok, ids, review_ids, word_ids, guide_found, needs}.
-        Notes job: {ok: true, ids: []} (ruling R6).
+        Notes/lucky job: only M marks for ticked swears heard in parts the previous draft
+        cut and the marks now keep (notes_marks; none without the rescan cache). Ids of those.
 blur    (heavy) Claude B marks without shapes (untouched, no keyframes):
         nude_scan.py over their ranges (one call, cached in scratch), then
         auto_blur.py's CSRT tracking with EXPORT_MARKS/EXPORT_ONLY per mark,
@@ -68,6 +69,8 @@ from jobrun import claude_step
 from jobrun import pan
 from jobrun import reasons
 from jobrun import steps_scene as ss
+from jobrun import steps_words as sw
+from jobrun import words as W
 
 projects = ss.projects
 
@@ -556,9 +559,120 @@ def _movie(req, proj):
 
 # ---- impls ----
 
+UNCOVERED_PAD = 0.5   # s each side of an uncovered span that Whisper listens to
+UNCOVERED_CONF = 0.9
+
+
+def _c_spans(marks):
+    return _merged([list(_span(m)) for m in marks or []
+                    if isinstance(m, dict) and m.get("mode") == "C" and _span(m)])
+
+
+def uncovered_spans(old_marks, new_marks):
+    """[[a, b]]: film parts the old marks cut and the new marks keep (pure)."""
+    out = []
+    for a, b in _c_spans(old_marks):
+        at = a
+        for c, d in _c_spans(new_marks):
+            if d <= at or c >= b:
+                continue
+            if c > at:
+                out.append([at, c])
+            at = max(at, d)
+        if at < b:
+            out.append([at, b])
+    return [[round(a, 3), round(b, 3)] for a, b in out if b - a > 0.001]
+
+
+def uncovered_mutes(marks, words, ticked, spans):
+    """M marks for ticked swears heard (Whisper words) inside spans, outside every C mark and
+    under no M mark already (pure). Mark = the word's own t0..t1."""
+    from jobrun import verify as V   # verify imports this module
+    cuts = _c_spans(marks)
+    mutes = [_span(m) for m in marks or [] if isinstance(m, dict) and m.get("mode") == "M"
+             and _span(m)]
+    out = []
+    for h in sorted(V.heard(words, ticked), key=lambda h: h["t0"]):
+        a, b = h["t0"], h["t1"]
+        if not any(a < y and b > x for x, y in spans):
+            continue
+        if any(a < y and b > x for x, y in cuts + mutes):
+            continue
+        out.append({"mode": "M", "start": round(a, 3), "end": round(b, 3), "by": "claude",
+                    "reason": ss.SWEAR_REASON, "conf": UNCOVERED_CONF, "unsure": False,
+                    "note": h["word"]})
+        mutes.append((a, b))
+    return out
+
+
+def _previous_c_marks(req, proj):
+    """The picture marks of the previous draft (verify's rescan cache), [] when none."""
+    from jobrun import verify as V
+    c = V._read_cache(req, V._cache_stamp(req, proj))
+    return c["marks"] if c else None
+
+
+def _film_words(projdir, spans):
+    """Words of the clean run's film-wide scratch file that start inside the spans."""
+    runs = os.path.dirname(os.path.abspath(projdir))
+    out = []
+    try:
+        paths = sorted(
+            (os.path.join(runs, d, "scratch", "word-times-film.json") for d in os.listdir(runs)),
+            key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
+    except OSError:
+        return out
+    for p in paths[-1:]:
+        data = ss._read_json(p)
+        for w in data if isinstance(data, list) else []:
+            if (isinstance(w, dict) and _num(w.get("t0")) and _num(w.get("t1"))
+                    and any(w["t0"] < b and w["t1"] > a for a, b in spans)):
+                out.append(w)
+    return out
+
+
+def notes_marks(projdir, req):
+    """Notes/lucky marks step: a swear on Ed's ticked list in a part the old draft cut and
+    the marks now keep gets an M mark (Whisper over those parts, original movie). Marks
+    are appended under the project lock; nothing else changes."""
+    root, slug = req["root"], req["slug"]
+    empty = {"ok": True, "ids": []}
+    proj = projects.load(root, slug)
+    old = _previous_c_marks(req, proj)
+    ticked = sw.W.ticked_words(sw._profile(req))
+    if old is None or not ticked:
+        return empty
+    spans = uncovered_spans(old, proj.get("marks"))
+    if not spans:
+        return empty
+    try:
+        dur = probe(_movie(req, proj))["dur"]
+    except Exception:  # no duration: no upper clip
+        dur = None
+    wins = _merged([[max(0.0, a - UNCOVERED_PAD),
+                     b + UNCOVERED_PAD if dur is None else min(dur, b + UNCOVERED_PAD)]
+                    for a, b in spans])
+    words = _film_words(projdir, wins) + sw._whisper_words(
+        projdir, _movie(req, proj), wins, "uncovered-words")
+    ids, needs = [], []
+
+    def fn(marks):
+        new = uncovered_mutes(marks, words, ticked, wins)
+        for n in new:
+            n["id"] = projects._new_id()
+            ids.append(n["id"])
+            needs.append("Swear muted at %s (part no longer cut)" % mmss(n["start"]))
+        return marks + new
+    del ids[:]
+    projects.update_marks(root, slug, fn)
+    ss.add_needs(root, slug, needs)
+    return {"ok": True, "ids": ids, "needs": needs,
+            "summary": "%d swear mutes in parts no longer cut" % len(ids)}
+
+
 def marks_impl(projdir, req):
     if req.get("kind") != "clean":
-        return {"ok": True, "ids": []}  # ruling R6
+        return notes_marks(projdir, req)  # notes/lucky: only swears in parts no longer cut
     root, slug = req["root"], req["slug"]
     answers = ss._step_output(projdir, "review").get("answers") or []
     rows = ss._step_output(projdir, "words").get("mutes") or []
