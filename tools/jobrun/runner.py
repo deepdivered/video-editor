@@ -722,6 +722,24 @@ def watch(root):
                 _say(traceback.format_exc())
 
 
+GALLERY_NAME = re.compile(r"-gallery(-\d+)?\.json$")   # -N on a same-second clash
+
+
+def _quick_gallery_queued(qd, slug):
+    """A queued gallery request with the Render button (a Quick-check one) for this film. A
+    plain Make gallery request does not count."""
+    for n in projects._requests_for(qd, slug):
+        if not GALLERY_NAME.search(n):
+            continue
+        try:
+            body = _read_request(os.path.join(qd, n))
+        except FileNotFoundError:
+            continue
+        if body and body.get("render_button") is True:
+            return True
+    return False
+
+
 def _applied_render(projdir):
     """The apply job's gallery id when Ed's answer asked to render, else None."""
     try:
@@ -796,8 +814,7 @@ def run_once(root, impl=None, **opts):
             mode = cl.mode_of(body)
             if mode == "lucky":
                 _auto_render(root, slug)
-            elif mode == "quick" and not [
-                    n for n in projects._requests_for(qd, slug) if n.endswith("-gallery.json")]:
+            elif mode == "quick" and not _quick_gallery_queued(qd, slug):
                 projects.queue_request(root, "gallery", slug, {"scope": "edges", "render_button": True,
                                                                  "prev_state": "ready"})
         return result

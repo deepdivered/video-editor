@@ -532,7 +532,7 @@ class AutoRenderTest(Base):
         self.assertEqual(self.job()["state"], "ready")
 
     def galleries(self):
-        return [f for f in os.listdir(self.qd) if f.endswith("-gallery.json")]
+        return [f for f in os.listdir(self.qd) if re.search(r"-gallery(-\d+)?\.json$", f)]
 
     def test_runner_after_lucky_by_mode(self):
         self.assertEqual(self.run_lucky(True), "done")
@@ -551,11 +551,33 @@ class AutoRenderTest(Base):
 
     def test_runner_after_lucky_quick_no_second_gallery(self):
         projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
-        projects.queue_request(self.root, "gallery", self.slug, {"scope": "edges"})
+        projects.queue_request(self.root, "gallery", self.slug, {"scope": "edges",
+                                                                 "render_button": True})
         g = self.galleries()[0]   # a later stamp, so the lucky job is picked first
         os.rename(os.path.join(self.qd, g), os.path.join(self.qd, "99999999T999999-" + g.split("-", 1)[1]))
         self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
         self.assertEqual(len(self.galleries()), 1)
+
+    def test_quick_gallery_dedupe_numbered_name_and_render_button(self):
+        # a queued Quick gallery under a -gallery-2 name (same-second clash) still counts
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
+        with open(os.path.join(self.qd, "99999999T999999-%s-gallery-2.json" % self.slug), "w") as f:
+            json.dump({"kind": "gallery", "slug": self.slug, "scope": "edges",
+                       "render_button": True}, f)
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        self.assertEqual(len(self.galleries()), 1)
+        # a plain Make gallery request (no Render button) does not stop the Quick one
+        for n in self.galleries():
+            os.unlink(os.path.join(self.qd, n))
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "quick"})
+        with open(os.path.join(self.qd, "99999999T999999-%s-gallery.json" % self.slug), "w") as f:
+            json.dump({"kind": "gallery", "slug": self.slug, "scope": "mark", "mark": "c1"}, f)
+        self.assertEqual(runner.run_once(self.root, self.lucky_impl(), **self.opts()), "done")
+        bodies = []
+        for n in self.galleries():
+            with open(os.path.join(self.qd, n)) as f:
+                bodies.append(json.load(f))
+        self.assertEqual(sorted(b.get("render_button") is True for b in bodies), [False, True])
 
     def test_runner_after_lucky_normal_does_nothing(self):
         projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv", "mode": "normal"})
