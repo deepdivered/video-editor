@@ -183,6 +183,7 @@ class Jobs(unittest.TestCase):
 
     def test_retry_refused_when_queued_running_or_nothing_failed(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='needs you')
         s, _, b = self.post('/api/job-retry?slug=' + slug, {})
         self.assertEqual(s, 404); self.assertIn('no failed job', json.loads(b)['error'])
         name = self.failed_req(slug)
@@ -198,8 +199,20 @@ class Jobs(unittest.TestCase):
         for bad in ('nope', '../x', ''):
             self.assertIn(self.post('/api/job-retry?slug=' + bad, {})[0], (400, 404))
 
+    def test_retry_only_when_the_job_needs_you(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        name = self.failed_req(slug)
+        for st in ('ready', 'queued', 'notes queued', 'done', ''):
+            self.projects.job_update(self.PROJ, slug, state=st)
+            s, _, b = self.post('/api/job-retry?slug=' + slug, {})
+            self.assertEqual(s, 409, st)
+        self.assertIn(name, os.listdir(os.path.join(self.PROJ, 'queue', 'failed')))
+        self.projects.job_update(self.PROJ, slug, state='needs you')
+        self.assertEqual(self.post('/api/job-retry?slug=' + slug, {})[0], 200)
+
     def test_retry_has_the_trusted_post_checks(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='needs you')
         self.failed_req(slug)
         h = dict(TS, Origin='https://evil.example', **{'Content-Type': 'application/json'})
         s, _, _ = req(self.base + '/api/job-retry?slug=' + slug, b'{}', h, 'POST')

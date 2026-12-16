@@ -467,13 +467,16 @@ def _requests_for(folder, slug):
 def retry_request(root, slug):
     """Move this project's newest request in queue/failed/ back to queue/ (same name, so the
     runner resumes the same run folder) and set job state "queued". Refused (RetryRefused)
-    when a request for it is already queued or running, or none failed. Returns the name."""
+    when a request for it is already queued or running, the job does not need you, or none
+    failed. Returns the name."""
     qd = os.path.join(root, 'queue')
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
         if job.get('state') == 'running' or _requests_for(qd, slug):
             raise RetryRefused(409, 'a job for this film is already queued or running')
+        if job.get('state') != 'needs you':
+            raise RetryRefused(409, 'only a job that needs you can be retried')
         failed = _requests_for(os.path.join(qd, 'failed'), slug)
         if not failed:
             raise RetryRefused(404, 'no failed job to retry')
