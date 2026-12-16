@@ -33,3 +33,10 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
   3. **I'm feeling lucky**: Claude makes all calls, and it renders by itself.
 - The mark tool gets a **Gallery** button on each cut. It opens blurred frames around that cut's start and end every 0.5 s (blurring takes a minute or two). Keep/Skip moves the edge. The drag handles stay for the last frame or two.
 - "Auto" is not used as a name, because it gets confused with auto render.
+- Start job keeps all of today's pre-job selections (filters and so on). Ed's flow (2026-12-16):
+  1. Select the stuff (filters).
+  2. Select a mode: Normal, Quick check, or I'm feeling lucky. This replaces the separate lucky and auto-render checkboxes.
+  3. Select one video **or several videos**.
+  4. Set some notes.
+  5. Hit Go.
+  Several videos per job and notes per job are new and need building. Each video still gets its own project, report and gallery.
