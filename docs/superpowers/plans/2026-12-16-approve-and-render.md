@@ -53,7 +53,7 @@
 3. **The runner is killed during render or during the checks.** Expected:
    - it resumes at the same step;
    - a half-written file never carries a final name;
-   - a second "Clean 2" is never made for the same request;
+   - one request makes at most two files (the first render and its one fix);
    - a pending result is published first, as in draft.py.
 4. **Approval blockers:** an open S/N note, a B mark with no keyframes, a P mark with no edge or arrow, or a C/B/P mark that ends at or before it starts. Expected: Approve is disabled, every blocker is listed with its time (tap to jump), and the server refuses `/api/render` with 409 and the same list. The job never starts.
 5. **Sound stays in sync after the cuts.** This covers a source whose video starts after the audio (t0 > 0), and an AAC priming offset. Expected: the check step measures the audio and video stream lengths of the output, and they agree within 0.1 s. A wider gap fails the render's check with "sound out of sync by X s", not a silent pass.
@@ -227,6 +227,15 @@
   - The frames are deleted when the step ends.
   - It also runs the Whisper re-listen ±2 s around each join for ticked words.
 - **check_picture:** runs a whole-file NudeNet + ViT rescan of the output. The hits become report lines with output and source times, nothing else.
+- **Fix and re-render once (Ed, 2026-12-16):**
+  - If check_mutes, check_joins or check_picture fails, the job makes one fixed render and checks it again.
+  - Fixes applied:
+    - a mute still heard → widened by 0.15 s each side (Plan 2 WIDEN);
+    - a join with "leaked picture" or "flash of cut shot" → that cut extended by 0.5 s toward the leak;
+    - a picture hit outside cuts → a C mark over the hit range ±0.5 s, unsure, reason "Nudity: possible nudity left in".
+  - The fixed marks are a new snapshot recorded in the run (`fix-1.json`), never written to Ed's live marks. The fixed render gets the next number (Clean 2); the first file is kept.
+  - Then the checks run again. Whatever still fails is reported, with no second fix. "sound out of sync" and "join: jump in look or size" are reported only, never auto-fixed.
+  - The fix cap lives in the run's reruns record, so a resume never makes a third file.
 - **render_report:** writes `add_render` and a job state of `rendered`, or `needs you` when any check failed. Needs lines name the file, the length and each failed check, with times only. It adds the rev line from Review Focus 1, and an "Not checked" list (for example "music level not checked: Music tools off").
 
 - [ ] **Step 1: Write the failing tests:**
@@ -239,11 +248,13 @@
   - `test_check_joins_requires_every_join` (stub claude)
   - `test_join_frames_deleted`
   - `test_report_rendered_vs_needs_you`
+  - `test_failed_check_fixes_and_rerenders_once` (still-heard mute → widened snapshot, Clean 2, checks re-run; second failure reported, no Clean 3)
+  - `test_fix_never_touches_live_marks`
   - `test_queue_kind_render_accepted` (projects)
 - [ ] **Step 2: Run.** Expected: fail.
 - [ ] **Step 3: Implement.** Render requests carry their snapshot. The runner never reads live marks for a render. While a render request is queued or running, Retry (Plan 2 I5) works on it the same way.
 - [ ] **Step 4: Run** all jobrun and marker suites. Expected: pass.
-- [ ] **Step 5: Commit** `jobrun: render job - approved snapshot, final file, file/mute/join/picture checks`.
+- [ ] **Step 5: Commit** `jobrun: render job - approved snapshot, final file, checks, one fix re-render`.
 
 ### Task 7: Approve & render in the mark tool
 
