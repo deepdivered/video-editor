@@ -200,6 +200,14 @@ class BriefTests(Base):
         self.assertEqual([r["ok"] for r in res], [False, True, True])
         self.assertEqual(res[0]["db"], -31.5)
 
+    def test_gain_mute_checked_by_whisper_only(self):
+        marks = [dict(M("a", 10.0, 10.5), gain_db=-12), dict(M("b", 20.0, 20.4), gain_db=-12),
+                 M("c", 30.0, 30.4)]
+        found = V.heard([word("fuck", 20.1, 20.3)], ["fuck"])
+        res = V.mute_results(marks, found, [-31.5, -31.5, -31.5])
+        self.assertEqual([r["ok"] for r in res], [True, False, False])
+        self.assertEqual(res[0]["db"], -31.5)
+
     def test_widen_once_then_flag(self):
         self.write_project(marks=[M("a", 10.0, 10.5), M("b", 20.0, 20.4)])
         self.words = [word("fuck", 10.1, 10.3)]

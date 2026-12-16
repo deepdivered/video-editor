@@ -11,7 +11,8 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         draft over each mark +-0.5 s (overlapping windows merged); a mark fails
         when a ticked form (words.forms_regex) is heard with p >= 0.3
         overlapping the mark, or when its RMS inside [start, end] is above
-        -50 dBFS (verify_draft.py). Every mark gets its own result; repeats
+        -50 dBFS (verify_draft.py); an M mark with gain_db (lowered, not
+        silenced; ruling R32) is checked by Whisper only. Every mark gets its own result; repeats
         are never merged. Only Claude's own untouched mutes are widened (ruling
         R30); Ed's or touched ones that fail get the S mark and need at once,
         without unsure on Ed's mark. Failed Claude mutes are widened by 0.15 s
@@ -144,7 +145,7 @@ def mute_results(marks, matches, dbs, db_max=DB_MAX):
     for m, db in zip(marks, dbs):
         a, b = _span(m)
         forms = [h["form"] for h in matches if h["t0"] < b and h["t1"] > a]
-        loud = db is not None and db > db_max
+        loud = db is not None and db > db_max and sd.mute_gain(m) is None  # gain: Whisper only
         out.append({"id": m["id"], "start": a, "end": b, "heard": forms, "db": db,
                     "ok": not forms and not loud})
     return out

@@ -31,7 +31,9 @@ blur    (heavy) Claude B marks without shapes (untouched, no keyframes):
         Output {ok, blurs:[{id,start,end,hits,keyframes}], no_hits, needs}.
 draft   (heavy) Render plan from the project's current marks (scratch/
         draft-plan.json), then tools/draft.py in the container: 640 wide,
-        -preset veryfast; silent ranges (M and C marks) faded over 25 ms;
+        -preset veryfast; silent ranges (M and C marks) faded over 25 ms
+        (an M mark with gain_db, clamped to -60..0, is lowered by that much
+        instead of silenced, same fades; ruling R32);
         blurs (B keyframes) and pans (P dots, cropped like the mark tool's pan
         preview inside the picture area) baked in; C ranges 85% black with a
         red "CUT m:ss" label. A blur with no shape or a pan with no edge gets
@@ -167,9 +169,27 @@ def unset_cover(m):
     return None
 
 
+GAIN_MIN, GAIN_MAX = -60.0, 0.0   # dB: an M mark's gain_db is clamped to this
+
+
+def mute_gain(m):
+    """An M mark's gain_db clamped to [-60, 0] (ruling R32), or None: silence as usual."""
+    if isinstance(m, dict) and m.get("mode") == "M" and _num(m.get("gain_db")):
+        return min(GAIN_MAX, max(GAIN_MIN, float(m["gain_db"])))
+    return None
+
+
+def gain_ranges(marks):
+    """[start, end, gain_db] of M marks that lower the volume instead of silencing."""
+    return sorted([sp[0], sp[1], g] for m in marks for g in [mute_gain(m)] if g is not None
+                  for sp in [_span(m)] if sp and sp[1] > sp[0])
+
+
 def silent_ranges(marks, fade=FADE):
-    """Merged [start, end] of M and C marks (cuts are silent in the draft)."""
+    """Merged [start, end] of M and C marks (cuts are silent in the draft); an M mark with
+    gain_db is lowered, not silenced (gain_ranges)."""
     spans = sorted(sp for m in marks if isinstance(m, dict) and m.get("mode") in ("M", "C")
+                   and mute_gain(m) is None
                    for sp in [_span(m)] if sp and sp[1] > sp[0])
     out = []
     for a, b in spans:
@@ -180,17 +200,23 @@ def silent_ranges(marks, fade=FADE):
     return out
 
 
-def mute_filter(ranges, fade=FADE):
-    """ffmpeg -af: each range faded to 0 volume over `fade` s before it and back after it.
+def mute_filter(ranges, fade=FADE, gains=()):
+    """ffmpeg -af: each range faded to 0 volume over `fade` s before it and back after it;
+    each gains [start, end, dB] range faded the same way down to 10^(dB/20) instead.
 
     asetnsamples keeps audio frames at 64 samples so eval=frame follows the fade."""
-    if not ranges:
+    if not ranges and not gains:
         return ""
     parts = ["asetnsamples=n=64:p=0"]
     for a, b in ranges:
         parts.append("volume=volume='clip(max((%.3f-t)/%g,(t-%.3f)/%g),0,1)'"
                      ":eval=frame:enable='between(t,%.3f,%.3f)'"
                      % (a, fade, b, fade, a - fade, b + fade))
+    for a, b, db in gains:
+        low = 10 ** (db / 20.0)
+        parts.append("volume=volume='%.6f+%.6f*clip(max((%.3f-t)/%g,(t-%.3f)/%g),0,1)'"
+                     ":eval=frame:enable='between(t,%.3f,%.3f)'"
+                     % (low, 1 - low, a, fade, b, fade, a - fade, b + fade))
     return ",".join(parts)
 
 
@@ -615,7 +641,7 @@ def build_plan(proj, movie, src, area, result_file, tag):
             "result": claude_step.container_path(result_file),
             "width": W, "height": H, "src_width": src["w"], "fps": src["fps"],
             "start_time": src.get("start", 0.0), "t0": t0, "dim": DIM,
-            "af": mute_filter(silent_ranges(marks)), "overlays": cut_overlays(marks),
+            "af": mute_filter(silent_ranges(marks), gains=gain_ranges(marks)), "overlays": cut_overlays(marks),
             "blurs": {str(k): v for k, v in sorted(blur_frames(marks, fps, t0).items())},
             "pans": {str(k): v for k, v in sorted(pan_frames(marks, fps, area, t0).items())},
             "area": area, "rev": proj.get("rev", 0)}

@@ -156,6 +156,25 @@ def update_marks(root, slug, fn):
         return _update(root, slug, {'marks': after})['rev']
 
 
+NOTE_SNAPSHOT_KEYS = ('id', 'mode', 'start', 'end', 'status', 'note')
+
+
+def notes_snapshot(root, slug):
+    """Send notes: [{id, mode, start, end, status, note}] of the open marks (status "open").
+
+    Under the lock, id-less marks get an id first (update_marks); that writes and bumps rev
+    once only when some mark had no id (Ed's tool then reloads on its next save and gets the
+    ids). With every id present nothing is written."""
+    got = []
+
+    def fn(marks):
+        got[:] = [{k: m.get(k) for k in NOTE_SNAPSHOT_KEYS} for m in marks
+                  if isinstance(m, dict) and m.get('status') == 'open']
+        return marks
+    update_marks(root, slug, fn)
+    return got
+
+
 def merge_claude_marks(root, slug, new_marks, ids=None):
     """Replace untouched open/missing claude marks with new_marks (forced by:"claude"); keep all else.
 

@@ -123,6 +123,29 @@ class Jobs(unittest.TestCase):
             self.assertIn(self.post('/api/notes-job?slug=' + bad, {})[0], (400, 404))
         self.assertEqual(len([x for x in self.queue() if x.endswith('-notes.json')]), 1)
 
+    def test_notes_job_request_holds_snapshot(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        marks = [{'id': 'm1', 'mode': 'C', 'start': 1.0, 'end': 2.0, 'by': 'ed', 'status': 'open',
+                  'note': 'earlier', 'pins': [{'n': 1, 't': 1.5, 'x': 0.5, 'y': 0.5}]},
+                 {'mode': 'N', 'start': 5.0, 'end': 5.0, 'pts': [], 'by': 'ed', 'status': 'open'},
+                 {'id': 'm3', 'mode': 'M', 'start': 7.0, 'end': 8.0, 'by': 'claude', 'status': 'done',
+                  'reply': 'ok'},
+                 {'mode': 'C', 'start': 9.0, 'end': 10.0, 'by': 'claude'}]
+        self.projects.save_marks(self.PROJ, slug, marks, 0)          # rev 1
+        s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
+        q = [x for x in self.queue() if x.endswith('-notes.json')]
+        snap = self.rj(os.path.join(self.PROJ, 'queue', q[0]))['snapshot']
+        P = self.projects.load(self.PROJ, slug)
+        self.assertEqual(P['rev'], 2)                                # ids given: one bump
+        ids = [m['id'] for m in P['marks']]
+        self.assertTrue(all(ids)); self.assertEqual(ids[0], 'm1')
+        self.assertEqual(snap, [{'id': 'm1', 'mode': 'C', 'start': 1.0, 'end': 2.0, 'status': 'open',
+                                 'note': 'earlier'},
+                                {'id': ids[1], 'mode': 'N', 'start': 5.0, 'end': 5.0, 'status': 'open',
+                                 'note': None}])
+        s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
+        self.assertEqual(self.projects.load(self.PROJ, slug)['rev'], 2)   # all have ids: no write
+
     def test_notes_job_refused_while_running(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
         self.projects.job_update(self.PROJ, slug, state='running')

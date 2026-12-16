@@ -211,7 +211,7 @@ def _job_post(self,path,q):
             return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
         slug=q.get('slug',[''])[0]; projects.load(PROJ,slug)
         if (projects.load(PROJ,slug).get('job') or {}).get('state')=='running': return self.send(409,b'{"error":"a job is running"}')
-        projects.queue_request(PROJ,'notes',slug,{}); projects.set_job_state(PROJ,slug,'notes queued')
+        projects.queue_request(PROJ,'notes',slug,{'snapshot':projects.notes_snapshot(PROJ,slug)}); projects.set_job_state(PROJ,slug,'notes queued')
         return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
     except ValueError as e:
         return bad(str(e)) if path!='/api/notes-job' else self.send(404,b'no')

@@ -197,6 +197,43 @@ class TestNotes(Base):
         self.assertIn("Mark changed since notes were sent: 2:05", self.proj()["job"]["needs"])
         self.assertEqual(got["e2"]["status"], "done")
 
+    def send(self):
+        """What server.py does at Send notes (ruling R31)."""
+        self.req["snapshot"] = projects.notes_snapshot(self.root, self.slug)
+
+    def test_edit_between_send_and_step_start_is_protected(self):
+        self.write_proj([ed_note("e1", 125.0, "widen this"), ed_note("e2", 200.0, "start earlier"),
+                         ed_note("e3", 300.0, "why?")])
+        self.send()
+        def ed_saves(marks):                          # after Send, before the job starts
+            marks[0]["end"] = 140.0
+            marks[1]["status"] = "ok"
+            return marks[:2]                          # and deletes e3
+        projects.update_marks(self.root, self.slug, ed_saves)
+        self.set_plan({"write": {"answers": [
+            ans("e1", "Widened to 2:15.", {"end": 135.0}),
+            ans("e2", "Moved.", {"start": 198.0})]}})
+        data = self.run_notes()
+        got = self.marks()
+        self.assertEqual((got["e1"]["end"], got["e1"]["status"]), (140.0, "done"))
+        self.assertEqual((got["e2"]["start"], got["e2"]["status"]), (200.0, "ok"))
+        self.assertEqual(got["e2"]["reply"], "Moved.")
+        self.assertEqual(data["needs"], ["Mark changed since notes were sent: 2:05",
+                                         "Mark changed since notes were sent: 3:20"])
+        self.assertEqual(data["dropped"], ["e3"])
+        self.assertTrue(any("e3" in l for l in self.proj()["job"]["log"]))
+
+    def test_request_snapshot_untouched_mark_is_changed(self):
+        self.write_proj([ed_note("e1", 100.0, "start earlier"),
+                         ed_note("e9", 400.0, "sent later", status="ok")])
+        self.send()
+        self.set_plan({"answer_all": True, "id_only": True,
+                       "answer": {"status": "done", "reply": "Moved.", "change": {"start": 98.0}}})
+        data = self.run_notes()
+        self.assertEqual([a["id"] for a in data["answers"]], ["e1"])   # only what was sent
+        self.assertEqual(self.marks()["e1"]["start"], 98.0)
+        self.assertEqual(data["needs"], [])
+
     def test_note_claude_cannot_act_on_stays_open(self):
         self.write_proj([ed_note("e1", 61.0, "is the music too loud here?")])
         self.set_plan({"write": {"answers": [
