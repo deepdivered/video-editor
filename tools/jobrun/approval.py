@@ -2,8 +2,8 @@
 time map (Plan 3, Task 4). Pure functions, stdlib and sibling modules only: the mark tool
 server imports this file by path, so it also imports cleanly without the jobrun package.
 
-Ed never sees nudity: an item carries a category name, a fixed note, times, and at most a
-cleaned story note (reasons.clean_story). A mark's own free text is never copied."""
+An item carries a category name, a fixed note, times, and at most a
+cleaned story note (reasons.clean_story; it may describe what is seen). A mark's own free text is never copied."""
 import math
 import re
 

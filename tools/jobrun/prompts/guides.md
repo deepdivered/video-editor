@@ -9,7 +9,7 @@ File name: {movie_file}
 
 Task: look the movie up in the parents-guide sites listed in content-guide-lookup, in that order, using WebSearch and WebFetch only. Text only: no screenshots, no browser or screen tools, and do not open the movie's frames. If a site cannot be read or does not have the title, still list it in sites_tried and move on. Try at least 4 sites.
 
-Collect every item that matters for Ed's rules: nudity, seen sex, sex sounds, hot and heavy scenes (grinding, heavy petting, lead-in to sex), plus kissing and same-sex romance for context. Write each item in plain, short words, in story order, with any time or story position the guide gives ("about 40 min in", "after the wedding"). Name nudity only by its category ("nudity", "sex scene", "sex sounds", "heavy petting"); never describe bodies or what is seen beyond that.
+Collect every item that matters for Ed's rules: nudity, seen sex, sex sounds, hot and heavy scenes (grinding, heavy petting, lead-in to sex), plus kissing and same-sex romance for context. Write each item in plain, short words, in story order, with any time or story position the guide gives ("about 40 min in", "after the wedding"). Name each item by its category ("nudity", "sex scene", "sex sounds", "heavy petting"); you may say plainly and briefly what is on screen when it helps Ed decide.
 
 Output file: {out_file}
 Write exactly one JSON object to that file, with this shape:

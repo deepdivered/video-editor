@@ -397,7 +397,7 @@ if __name__ == '__main__': unittest.main()
 
 
 SRC = {'fps': '24/1', 'vstart': 0.0, 'start': 0.0, 'duration': 600.0}
-BAD = ('naked', 'shower', 'thrust', 'topless', 'moan', 'bare', 'kissing', 'woman')
+BAD = ('thrust', 'topless', 'moan', 'bare', 'kissing', 'woman')  # a Claude story note may describe (Ed 2026-12-16)
 
 
 class Render(unittest.TestCase):

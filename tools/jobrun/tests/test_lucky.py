@@ -183,16 +183,14 @@ class Apply(unittest.TestCase):
         self.assertEqual(lines, ["Lucky: kept cut 0:50–1:00: they talk at the door"])
         _, lines = self.one([leave("l", 50, 60)], id="l", decision="keep",
                             note="a naked figure")
+        self.assertEqual(lines, ["Lucky: kept cut 0:50–1:00: a naked figure"])  # may describe
+        _, lines = self.one([leave("l", 50, 60)], id="l", decision="keep", note="x" * 121)
         self.assertEqual(lines, ["Lucky: kept cut 0:50–1:00"])
 
     def test_input_not_mutated(self):
         marks = [flag("f", 5, 6)]
         lucky.apply_lucky(marks, lucky.lucky_items(marks), [{"id": "f", "decision": "cut"}])
         self.assertEqual(marks, [flag("f", 5, 6)])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def sexcut(i, s, e, **kw):
@@ -276,3 +274,7 @@ class Edges(unittest.TestCase):
                                        [{"id": "a", "decision": "spans", "spans": [[105, 110]]}],
                                        recheck=True)
         self.assertEqual(new, [m])
+
+
+if __name__ == "__main__":
+    unittest.main()

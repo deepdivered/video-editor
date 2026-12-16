@@ -18,7 +18,7 @@ Answer: {"still_shows": [101.5, 102.0]}
 
 Rules:
 - Times must be the frame times given (between {lo} - 0.5 and {hi} + 0.5 s). At most 40 entries.
-- Report times and box numbers only. Never describe what is in a frame, in the answer, in chat or anywhere else.
+- Report times and box numbers; a note may say plainly and briefly what is on screen when it helps Ed decide.
 - Do not copy, move or make any image. Do not write, edit or delete anything except the output file.
 - Do not change the project, the marks, the movie or anything under /videos. Do not run commands.
 

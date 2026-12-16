@@ -16,7 +16,7 @@ Write exactly one JSON object to that file, with one answer per id in the batch,
 - nudity: exactly one of "yes", "no", "unsure".
 
 Rules for this step:
-- Answer only yes, no or unsure per id. Never describe what is in a frame, in the answer, in chat or anywhere else.
+- Answer only yes, no or unsure per id. Notes may say plainly and briefly what is on screen when it helps Ed decide, but the answer shape stays yes, no or unsure per id.
 - Do not copy, move or make any image. Do not write, edit or delete anything except the output file.
 - Do not run commands. Do not change the project, the marks, the movie or anything under /videos.
 

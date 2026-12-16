@@ -226,10 +226,6 @@ class StepsTest(Base):
         self.assertIn("/m.mkv", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ValidatorEdges(unittest.TestCase):
     def test_validator_edges_spans(self):
         it = {"id": "e", "kind": "edges", "start": 100, "end": 130, "category": "Sex scene"}
@@ -267,3 +263,7 @@ class EdgesStep(Base):
         self.asked.clear()
         data = self.run_step("lucky_recheck")
         self.assertEqual((self.asked, data["items"]), ([], 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,11 +27,11 @@ Write exactly one JSON object to that file, with one answer per id in the batch,
 - note: exactly one of "detector hit", "guide lists it", "Claude unsure", "check the edges", "story matters", "short", "heard, not seen" (any other value is rejected and asked again). It is shown to Ed after the category name, so pick the one that fits and add nothing. Do not write a "reason" key.
 - conf: 0 to 1, how sure you are.
 - unsure: true or false. It must be true for "blur" and "pan", and true whenever you could not check the scene on frames.
-- story_note: optional, at most 120 characters. It names the dialogue or plot that would be lost ("loses the line about the job offer") and nothing else. Never describe bodies, nudity, sex or what is seen: a note with such a word is thrown away. Leave it out when nothing is lost.
+- story_note: optional, at most 120 characters. It names the dialogue or plot that would be lost ("loses the line about the job offer") and may say plainly and briefly what is on screen when it helps Ed decide. Leave it out when nothing is lost.
 - guide_item: optional; the guide item this answer matches (its text as written in the guide file). Leave it out when there is none.
 
 Rules for this step:
-- Report times and categories only. Never describe nudity in words beyond "nudity" or the category.
+- Notes may say plainly and briefly what is on screen when it helps Ed decide.
 - Frame images and contact sheets go only in {scratch} ({container_scratch} inside the container). Never anywhere else, never in the output file.
 - You may delete only files you made in {scratch}. Do not write, edit or delete anything else except the output file.
 - Only run "docker exec video-editor ..." commands, and only light ones (ffmpeg contact sheets). No renders, scans or Whisper.

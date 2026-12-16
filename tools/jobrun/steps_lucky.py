@@ -13,7 +13,7 @@ lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would 
 lucky_recheck the same over only the flags whose ids lucky_review did not ask about
         (flags made since, by the marks and blur steps), recheck "yes", apply_lucky(recheck=True)
         (no split), no redraft.
-Times only: no line or note describes what is seen.
+Lines and notes may say plainly what is seen (Ed 2026-12-16); Ed is never shown unblurred nude frames.
 """
 import json
 import os

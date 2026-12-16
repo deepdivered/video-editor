@@ -329,19 +329,11 @@ class TestNotes(Base):
         self.assertEqual(data["open"], ["e1"])
         self.assertEqual(data["needs"], ["Note at 1:01: answered"])   # ruling P7: no reply text
 
-    def test_describing_reply_is_refused_and_needs_line_has_no_reply(self):
-        self.write_proj([ed_note("e1", 61.0, "what is here?"), ed_note("e2", 200.0, "end sooner")])
-        # a live answer with such a reply is invalid (the batch is asked again)
-        self.set_plan({"write": {"answers": [
-            ans("e1", "She undresses here.", needs_ed=True),
-            ans("e2", "A shower scene, ends at 3:00.", {"end": 90.0})]}})
-        with self.assertRaises(cl.Invalid):
-            self.run_notes()
-        # defence in depth: answered() still drops such a reply (e.g. a recorded old answer)
-        snap = ed_note("e1", 61.0, "what is here?")
-        m, _, need = ss.answered(snap, ans("e1", "She undresses here.", needs_ed=True))
-        self.assertEqual(m["reply"], "reply left out")
-        self.assertEqual(need, "Note at 1:01: answered")
+    def test_describing_reply_is_kept(self):
+        self.write_proj([ed_note("e1", 61.0, "what is here?")])
+        self.set_plan({"write": {"answers": [ans("e1", "She undresses here.", needs_ed=True)]}})
+        self.run_notes()
+        self.assertEqual(self.marks()["e1"]["reply"], "She undresses here.")
 
     def test_bad_change_is_not_applied(self):
         self.write_proj([ed_note("e1", 100.0, "end it sooner")])

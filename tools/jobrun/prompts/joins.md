@@ -20,7 +20,7 @@ Write exactly one JSON object to that file, with one answer per id in the batch,
 - conf: 0 to 1, how sure you are.
 
 Rules for this step:
-- Report ids, issues and numbers only. Never describe what is in a frame, in the answer, in chat or anywhere else.
+- Report ids, issues and numbers; notes may say plainly and briefly what is on screen when it helps Ed decide.
 - Do not copy, move or make any image. Do not write, edit or delete anything except the output file.
 - Do not run commands. Do not change the project, the marks, the movie or anything under /videos.
 

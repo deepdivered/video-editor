@@ -362,13 +362,13 @@ class ValidatorTest(Base):
                 {"id": "m1", "status": "done", "reply": "ok",
                  "change": {"start": 1, "end": 2, "mode": "mute", "gain_db": -6}},
                 {"id": "m1", "status": "done", "reply": "Please check.", "change": None,
-                 "needs_ed": True}]
+                 "needs_ed": True},
+                {"id": "m1", "status": "done", "reply": "She undresses.", "change": None}]
         for a in good:
             cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [a]})
         bad = [{"id": "m1"},
                {"id": "m1", "status": "open", "reply": "x", "change": None},
                {"id": "m1", "status": "done", "reply": "", "change": None},
-               {"id": "m1", "status": "done", "reply": "She undresses.", "change": None},
                {"id": "m1", "status": "done", "reply": "x" * 121, "change": None},
                {"id": "m1", "status": "done", "reply": "x"},
                {"id": "m1", "status": "done", "reply": "x", "change": {"by": "claude"}},

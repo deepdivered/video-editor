@@ -222,12 +222,13 @@ class ListTest(unittest.TestCase):
         out = A.approval_list(self.proj(marks, job={"needs": [
             "Swear still heard at 1:01", "Possible nudity left in 0:31–0:35: check",
             "Possible nudity left in at 2:03: check", "Blur at 0:20: she is naked", "Guide lists Nudity near 0:10: not found, check"]}))
-        okay = set(R.CATEGORY.values()) | set(R.REASON_NOTES) | {None, "Reply scene is lost"}
+        okay = set(R.CATEGORY.values()) | set(R.REASON_NOTES) | {None, "Reply scene is lost",
+                                                           "she is naked in the shower"}
         for it in out["items"]:
             self.assertIn(it["category"], okay)
             self.assertIn(it["note"], okay)
             self.assertIn(it["story"], okay)
-        self.assertEqual([i["story"] for i in out["items"]][:2], ["Reply scene is lost", None])
+        self.assertEqual([i["story"] for i in out["items"]][:2], ["Reply scene is lost", "she is naked in the shower"])
         self.assertEqual(out["unchecked"], [
             "Swear still heard at 1:01", "Possible nudity left in 0:31–0:35",
             "Possible nudity left in at 2:03"])

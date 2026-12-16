@@ -1,28 +1,17 @@
-"""Reasons and Needs lines that never describe what is shown (Ed decision 1, 2026-12-15).
+"""Reasons and Needs lines. Notes may say plainly what is on screen (Ed, 2026-12-16).
 
 A Claude mark's reason is "<Category>: <note>": the category name and one fixed note.
 Claude's own words reach a mark, a Needs line or the approval list only as a story
 note (what dialogue or plot is lost), and only when clean_story lets it through.
 Pure; stdlib only (the mark tool server imports it too)."""
-import re
 
 CATEGORY = {"nudity": "Nudity", "sex_seen": "Sex scene", "hot_heavy": "Heavy petting",
             "sex_heard": "Sex heard", "word": "Swear word", "pan": "Pan", "blur": "Blur"}
 REASON_NOTES = ["detector hit", "guide lists it", "Claude unsure", "Claude would leave",
                 "check the edges", "story matters", "short", "heard, not seen",
                 "still heard in draft", "possible nudity left in"]
-DESCRIBE_WORDS = ["naked", "nude", "nudity", "breast", "breasts", "topless", "undress",
-                  "undressing", "bare", "sex", "sexual", "thrust", "moan", "genital", "butt",
-                  "buttocks", "lingerie", "bra", "panties", "strip", "stripping", "kissing",
-                  "bed", "shower"]
 STORY_MAX = 120
 STORY_LEFT_OUT = "story note left out"
-
-# a whole word, or the word with a plain ending ("undresses", "moaned") or an irregular
-# form ("bared", "stripped", "stripper"); not "bedside", "Brad" or "sexist"
-_FORMS = ["bared", "stripped", "stripper", "strippers"]
-_DESCRIBE = re.compile(r"\b(?:(?:%s)(?:s|es|ed|ing)?|%s)\b"
-                       % ("|".join(map(re.escape, DESCRIBE_WORDS)), "|".join(_FORMS)), re.I)
 
 
 def reason(category_key, note):
@@ -35,12 +24,12 @@ def reason(category_key, note):
 
 
 def clean_story(text):
-    """The trimmed story note, or None when it is empty, longer than STORY_MAX characters
-    or holds a DESCRIBE_WORDS word (whole word with an optional plain ending, any case)."""
+    """The trimmed story note (it may describe what is seen), or None when it is empty or
+    longer than STORY_MAX characters."""
     if not isinstance(text, str):
         return None
     text = text.strip()
-    if not text or len(text) > STORY_MAX or _DESCRIBE.search(text):
+    if not text or len(text) > STORY_MAX:
         return None
     return text
 
@@ -53,7 +42,7 @@ def _clock(t):
 
 
 def guide_need(category_key, t=None):
-    """Needs line for a parents-guide item no mark was found for: times only."""
+    """Needs line for a parents-guide item no mark was found for."""
     if category_key not in CATEGORY:
         raise ValueError("unknown reason category %r" % (category_key,))
     cat = CATEGORY[category_key]

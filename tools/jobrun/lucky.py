@@ -8,7 +8,7 @@ A lucky job never changes a mark that is not by "claude", that Ed touched, or wh
 ok/done/open.
 Unsure = cut: unsure forces flag -> cut, leave_cut -> keep, story_cut -> keep, edges -> keep.
 edges: a Claude nudity/sex cut gets its start and stop checked: Claude returns the real spans.
-Times only: lines name m:ss spans; a Claude note goes through reasons.clean_story.
+Lines name m:ss spans; a Claude note (it may say what is on screen) goes through reasons.clean_story.
 """
 
 import copy

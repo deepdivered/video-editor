@@ -367,7 +367,7 @@ def _check_note(a, legacy=False):
     if not _text(a.get("reply")):
         e.append("reply must be a non-empty string")
     elif not legacy and reasons.clean_story(a["reply"]) is None:
-        e.append("reply must be at most %d characters and not describe what is shown"
+        e.append("reply must be at most %d characters"
                  % reasons.STORY_MAX)
     ch = a.get("change", "missing")
     if ch is not None:

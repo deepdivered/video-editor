@@ -33,9 +33,9 @@ class ReasonsTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=(key, note)):
                 R.reason(key, note)
 
-    def test_clean_story_refuses_describe_words(self):
-        self.assertIsNone(R.clean_story("she undresses"))
-        self.assertIsNone(R.clean_story("then SHE is Nude"))
+    def test_clean_story_keeps_description(self):
+        self.assertEqual(R.clean_story("she undresses"), "she undresses")
+        self.assertEqual(R.clean_story("then SHE is Nude"), "then SHE is Nude")
         self.assertIsNone(R.clean_story("x" * 121))
         self.assertIsNone(R.clean_story("   "))
         self.assertIsNone(R.clean_story(None))
@@ -48,9 +48,8 @@ class ReasonsTest(unittest.TestCase):
         for ok in ("loses Brad's phone call", "Brad quits", "a bedside lamp", "barely there",
                    "a sexist remark", "breastfeeding talk", "Abraham leaves"):
             self.assertEqual(R.clean_story(ok), ok, ok)
-        for bad in ("he stripped", "she bared it", "a stripper", "two strippers", "moaned",
-                    "bras", "beds", "showers", "undressed", "thrusting"):
-            self.assertIsNone(R.clean_story(bad), bad)
+        for ok in ("he stripped", "she bared it", "two strippers", "moaned", "thrusting"):
+            self.assertEqual(R.clean_story(ok), ok, ok)
 
     def test_guide_need_times_only(self):
         self.assertEqual(R.guide_need("nudity", 3730),
@@ -70,10 +69,10 @@ class MarkReasonTest(unittest.TestCase):
         self.assertEqual(marks[0]["reason"], "Sex scene: check the edges")
         self.assertEqual(marks[0]["note"], "loses the job offer line")
 
-    def test_story_note_with_describe_word_is_left_out(self):
+    def test_story_note_with_describe_word_is_kept(self):
         a = dict(ANS, note="short", story_note="they undress")
         marks, _ = sd.review_marks([a], {"sex_seen": "cut"})
-        self.assertEqual(marks[0]["note"], "story note left out")
+        self.assertEqual(marks[0]["note"], "they undress")
 
     def test_old_answer_without_note_uses_fixed_note(self):
         a = dict(ANS, reason="a free text from an older run")

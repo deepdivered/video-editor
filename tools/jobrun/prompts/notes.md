@@ -22,12 +22,12 @@ Output file: {out_file}
 Write exactly one JSON object to that file, with one answer per id in the batch, no more and no fewer:
 {"answers": [{"id": "m1a2b3c4d", "status": "done", "reply": "Moved the end to 1:02:14 so the next shot stays.", "change": {"start": 3720.5, "end": 3734.0}}, {"id": "m5e6f7a8b", "status": "done", "reply": "That one is kissing only, so it stays in.", "change": null}]}
 - status: always "done".
-- reply: one short plain sentence to Ed, at most 120 characters, with no words that describe what is shown (a longer or describing reply is rejected and asked again).
+- reply: one short plain sentence to Ed, at most 120 characters (a longer reply is rejected and asked again). You may say plainly and briefly what is on screen when it helps Ed decide.
 - change: null, or an object with only the fields that change: start, end (seconds), mode ("cut", "mute", "blur" or "pan"), gain_db (a negative number, -60 to -1, on a mute that is not a swear mute). A cut, mute, blur or pan needs end after start.
 - needs_ed: leave it out, or true when you could not act on the note (then change is null).
 
 Rules for this step:
-- Report times and categories only. Never describe nudity in words beyond "nudity" or the category, in reply or anywhere else.
+- Notes may say plainly and briefly what is on screen when it helps Ed decide.
 - Frame images and contact sheets go only in {scratch} ({container_scratch} inside the container). Never anywhere else, never in the output file.
 - You may delete only files you made in {scratch}. Do not write, edit or delete anything else except the output file.
 - Only run "docker exec video-editor ..." commands, and only light ones (ffmpeg contact sheets). No renders, scans or Whisper.
