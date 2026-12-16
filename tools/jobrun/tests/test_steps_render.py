@@ -388,6 +388,74 @@ class BriefTests(Base):
         self.assertEqual(self.run_job(), "done")
         self.assertNotIn("Film (2001) - Clean 3.mp4", self.clean_files())
 
+    HEARD = {(20.0, 21.0): -20.0, (19.85, 21.15): -20.0, (19.7, 21.3): -20.0,
+             (19.55, 21.45): -20.0}     # m1 heard in the file after each widening
+
+    def read_json(self, *parts):
+        with open(os.path.join(self.projdir, *parts)) as f:
+            return json.load(f)
+
+    def test_lucky_render_second_fix_round(self):
+        self.req["lucky"] = True
+        self.dbs = {k: v for k, v in self.HEARD.items() if k[0] > 19.7}   # round 3 is clean
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(self.clean_files(), ["Film (2001) - Clean 2.mp4",
+                         "Film (2001) - Clean 3.mp4", "Film (2001) - Clean.mp4"])
+        self.assertEqual(len(self.plans), 3)
+        m1 = next(m for m in self.read_json("fix-2.json")["marks"] if m["id"] == "m1")
+        self.assertEqual((m1["start"], m1["end"]), (29.7, 31.3))   # builds on fix-1's marks
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "fix-3.json")))
+        self.assertEqual(self.read_json("steps", "reruns.json"), {"fix": 1, "fix2": 1})
+        proj = self.project()
+        self.assertEqual(proj["job"]["state"], "rendered")
+        self.assertEqual([r["n"] for r in proj["renders"]], [1, 2, 3])
+        self.assertEqual(proj["job"]["needs"][0], "File: Film (2001) - Clean 3.mp4, 9:50")
+        self.assertIn("First file Film (2001) - Clean.mp4 had 1 problem; fixed and made again "
+                      "as Film (2001) - Clean 2.mp4", proj["job"]["needs"])
+        self.assertIn("Earlier file Film (2001) - Clean 2.mp4 had 1 problem; fixed and made again "
+                      "as Film (2001) - Clean 3.mp4", proj["job"]["needs"])
+
+    def test_lucky_render_stops_after_three(self):
+        self.req["lucky"] = True
+        self.dbs = dict(self.HEARD)
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(len(self.clean_files()), 4)
+        self.assertEqual(len(self.plans), 4)
+        for n in (1, 2, 3):
+            self.assertTrue(os.path.exists(os.path.join(self.projdir, "fix-%d.json" % n)))
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "fix-4.json")))
+        self.assertEqual(self.read_json("steps", "reruns.json"),
+                         {"fix": 1, "fix2": 1, "fix3": 1})
+        proj = self.project()
+        self.assertEqual(proj["job"]["state"], "needs you")
+        self.assertEqual([r["n"] for r in proj["renders"]], [1, 2, 3, 4])
+        self.assertEqual(proj["job"]["needs"][0], "File: Film (2001) - Clean 4.mp4, 9:50")
+        self.assertIn("Mute at 0:29 (file 0:19): still heard", proj["job"]["needs"][1:])
+        self.assertIn("Clean 4: mute at 0:29 widened", proj["job"]["needs"])
+        # a resume makes no Clean 5, and the count is read back from the run folder
+        self.assertEqual(R._context(self.projdir, self.req)["attempt"], 4)
+        for s in cl.RENDER_STEPS:
+            os.unlink(cl.out_path(self.projdir, s))
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(len(self.clean_files()), 4)
+
+    def test_lucky_no_new_fix_stops_early(self):
+        self.req["lucky"] = True
+        self.dbs = {(20.0, 21.0): -20.0}
+        self.info = None
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(len(self.clean_files()), 2)      # round 2 is clean: no third file
+        self.assertEqual(self.project()["job"]["state"], "rendered")
+
+    def test_plain_render_one_fix_only(self):
+        self.dbs = dict(self.HEARD)
+        self.assertEqual(self.run_job(), "done")
+        self.assertEqual(len(self.clean_files()), 2)
+        self.assertEqual(len(self.plans), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "fix-2.json")))
+        self.assertEqual(self.read_json("steps", "reruns.json"), {"fix": 1})
+        self.assertEqual(self.project()["job"]["state"], "needs you")
+
     def test_killed_after_fix_written_asks_for_the_same_rerun(self):
         self.dbs = {(20.0, 21.0): -20.0}
         self.steps_to("check_picture")

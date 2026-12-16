@@ -64,10 +64,11 @@ check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_h
         over the range +-0.5 s, at most HIT_FRAMES): "yes" or "unsure" is the problem and fix
         above; "no" is no fix and a "Detector only at ...: Claude saw none" line in
         detector_only (shown in the report's needs, not a failed check).
-render_report  Fixes from the checks of the first file -> fix-1.json (the snapshot with
-        the fixes applied) and one Rerun("render", keys=["fix"]): the runner's reruns
-        record caps it, so a request makes at most two files (Clean, then Clean 2; the
-        first is kept). Problems that have no fix (sync, jump in look, swear at a join)
+render_report  Fixes from the checks of a file -> fix-N.json (the snapshot with
+        the fixes applied) and one Rerun("render", keys=["fix"|"fix2"|"fix3"], one per
+        round, each usable once in the runner's reruns record). A plain request makes at
+        most two files (Clean, Clean 2); a lucky one (req["lucky"], the auto render) up to
+        four (three fix rounds). Every earlier file is kept. Problems that have no fix (sync, jump in look, swear at a join)
         never cause a re-render. Then projects.add_render for each file
         made, job.needs = the file and its length, each failed check, the first file's
         line, one "Clean 2: ..." line per fix with film times (ruling P20), the "<Blur> at m:ss
@@ -116,8 +117,12 @@ HIT_FRAMES = 12      # most frames of one hit range (a long range is spaced out 
 HIT_BATCH = 6        # hit ranges per Claude call
 DETECTOR_ONLY_NEEDS = 3   # detector-only lines listed in Needs; the rest are one summary line
 HITS = "hits"        # scratch folder for hit frames (deleted after the step)
-FIX_FILE = "fix-1.json"
-FIX_KEY = "fix"      # the runner's reruns budget: one fixed render per request
+FIX_FILE = "fix-%d.json"
+# the runner's reruns budget: one key per fix round, each used once. A plain request has
+# round 1 only; a lucky one (Auto render) may redo up to MAX_FIX_LUCKY times.
+FIX_KEYS = ("fix", "fix2", "fix3")
+MAX_FIX_PLAIN = 1
+MAX_FIX_LUCKY = len(FIX_KEYS)
 FIXABLE_JOIN = ("leaked picture", "flash of cut shot")
 CHECKS = (("file", "check_file"), ("mutes", "check_mutes"), ("joins", "check_joins"),
           ("picture", "check_picture"))
@@ -250,19 +255,19 @@ def kept_spans(marks, left_ranges):
     return out
 
 
-def fix_lines(fixes):
-    """One Needs line per fix in Clean 2, film times only (ruling P20)."""
+def fix_lines(fixes, n=2):
+    """One Needs line per fix in Clean n, film times only (ruling P20)."""
     out = []
     for f in fixes or []:
         if not isinstance(f, dict):
             continue
         if f.get("kind") == "widen" and _num(f.get("film")):
-            out.append("Clean 2: mute at %s widened" % sd.mmss(f["film"]))
+            out.append("Clean %d: mute at %s widened" % (n, sd.mmss(f["film"])))
         elif f.get("kind") == "extend" and _num(f.get("src")):
-            out.append("Clean 2: cut at %s extended %g s" % (sd.mmss(f["src"]), EXTEND))
+            out.append("Clean %d: cut at %s extended %g s" % (n, sd.mmss(f["src"]), EXTEND))
         elif f.get("kind") == "cut" and _num(f.get("start")) and _num(f.get("end")):
-            out.append("Clean 2: cut added %s\u2013%s (possible nudity)"
-                       % (sd.mmss(f["start"]), sd.mmss(f["end"])))
+            out.append("Clean %d: cut added %s\u2013%s (possible nudity)"
+                       % (n, sd.mmss(f["start"]), sd.mmss(f["end"])))
     return out
 
 
@@ -379,8 +384,20 @@ def _output(projdir, step_id):
     return data
 
 
-def fix_path(projdir):
-    return os.path.join(projdir, FIX_FILE)   # in the run folder: a rerun never resets it
+def fix_path(projdir, n=1):
+    # in the run folder: a rerun never resets it. fix-N.json = what made render N+1
+    return os.path.join(projdir, FIX_FILE % n)
+
+
+def _fix_count(projdir):
+    n = 0
+    while os.path.exists(fix_path(projdir, n + 1)):
+        n += 1
+    return n
+
+
+def _max_fix(req):
+    return MAX_FIX_LUCKY if req.get("lucky") is True else MAX_FIX_PLAIN
 
 
 def _snapshot(req):
@@ -401,20 +418,21 @@ def _words(req):
 
 
 def _attempt_marks(projdir, req, attempt):
-    if attempt == 2:
-        fix = ss._read_json(fix_path(projdir))
+    if attempt >= 2:
+        fix = ss._read_json(fix_path(projdir, attempt - 1))
         if not (isinstance(fix, dict) and isinstance(fix.get("marks"), list)):
-            raise cl.Invalid(["the fixed render's marks (%s) are gone" % FIX_FILE])
+            raise cl.Invalid(["the fixed render's marks (%s) are gone"
+                              % (FIX_FILE % (attempt - 1))])
         return fix["marks"]
     return _with_ids(_snapshot(req))
 
 
 def _context(projdir, req, attempt=None):
-    """Source, marks and cuts of one render. attempt None: the next render to make (2 once
-    fix-1.json is written); else the marks that render was made from."""
+    """Source, marks and cuts of one render. attempt None: the next render to make (1 + the
+    fix files written); else the marks that render was made from."""
     chk = _output(projdir, "render_check")
     if attempt is None:
-        attempt = 2 if os.path.exists(fix_path(projdir)) else 1
+        attempt = 1 + _fix_count(projdir)
     src = chk["source"]
     marks = _attempt_marks(projdir, req, attempt)
     return {"chk": chk, "src": src, "marks": marks, "attempt": attempt,
@@ -509,11 +527,14 @@ def render_impl(projdir, req):
     try:
         out = _render(projdir, req, ctx)
     except cl.Invalid as e:
-        if ctx["attempt"] != 2:
+        if ctx["attempt"] < 2:
             raise
-        first = (ss._read_json(fix_path(projdir)) or {}).get("first") or {}
-        raise e.__class__(["First file %s was made and kept; the fixed render failed: %s"
-                           % (first.get("name") or "?", "; ".join(map(str, e.errors)))])
+        first = (ss._read_json(fix_path(projdir, 1)) or {}).get("first") or {}
+        if ctx["attempt"] > 2:   # the last file that was made and kept
+            first = (ss._read_json(fix_path(projdir, ctx["attempt"] - 1)) or {}).get("first") or {}
+        raise e.__class__(["%s file %s was made and kept; the fixed render failed: %s"
+                           % ("First" if ctx["attempt"] == 2 else "Last",
+                              first.get("name") or "?", "; ".join(map(str, e.errors)))])
     # recorded at once: a later step that stops the job never leaves a Clean file unrecorded
     projects.add_render(req["root"], req["slug"],
                         _entry(out["n"], out["file"], out["path"], ctx["chk"]["approved_rev"],
@@ -795,41 +816,44 @@ def render_report_impl(projdir, req):
     fixes = [f for key, _ in CHECKS for f in outs[key].get("fixes") or []]
     length = _length(projdir, r)
     approved = ctx["chk"]["approved_rev"]
-    if fixes and r["attempt"] == 1 and not V._rerun_used(projdir, FIX_KEY):
-        fix = ss._read_json(fix_path(projdir))
+    rnd = r["attempt"]            # fix round this file would start; fix-<rnd>.json
+    if fixes and rnd <= _max_fix(req) and not V._rerun_used(projdir, FIX_KEYS[rnd - 1]):
+        fix = ss._read_json(fix_path(projdir, rnd))
         if not (isinstance(fix, dict) and isinstance(fix.get("marks"), list)):
             fix = {"marks": apply_fixes(ctx["marks"], fixes, ctx["dur"]), "fixes": fixes,
                    "first": _entry(r["n"], r["file"], r["path"], approved, length, checks)}
             fix["first"]["name"] = r["name"]
-            ss._write_json(fix_path(projdir), fix)
+            ss._write_json(fix_path(projdir, rnd), fix)
         first = fix["first"]
         projects.add_render(root, slug, {k: first.get(k) for k in (
             "n", "file", "made_at", "approved_rev", "length", "checks")})
         raise cl.Rerun("render", "%d problems with a fix in %s: rendering once more"
-                       % (len(fixes), r["name"]), keys=[FIX_KEY])
-    files, first_line, missed = [], None, []
-    if r["attempt"] == 2:
-        fix = ss._read_json(fix_path(projdir)) or {}
-        missed = fix_lines(fix.get("fixes")) + [
+                       % (len(fixes), r["name"]), keys=[FIX_KEYS[rnd - 1]])
+    files, first_lines, missed = [], [], []
+    for k in range(1, rnd):       # every earlier file of this request, oldest first
+        fix = ss._read_json(fix_path(projdir, k)) or {}
+        missed += fix_lines(fix.get("fixes"), k + 1) + [
             "%s at %s missed; cut instead" % (f["missed"], sd.mmss(f["film"]))
             for f in fix.get("fixes") or []
             if isinstance(f, dict) and f.get("missed") and _num(f.get("film"))]
         first = fix.get("first")
         if isinstance(first, dict) and sd._text(first.get("file")):
-            projects.add_render(root, slug, {k: first.get(k) for k in (
+            projects.add_render(root, slug, {x: first.get(x) for x in (
                 "n", "file", "made_at", "approved_rev", "length", "checks")})
             files.append(first.get("name") or os.path.basename(first["file"]))
             bad = sum(len(v) for v in (first.get("checks") or {}).values())
-            first_line = ("First file %s had %d problem%s; fixed and made again as %s"
-                          % (files[0], bad, "" if bad == 1 else "s", r["name"]))
+            nxt = (ss._read_json(fix_path(projdir, k + 1)) or {}).get("first") or {}
+            made = nxt.get("name") if k + 1 < rnd else r["name"]
+            first_lines.append("%s file %s had %d problem%s; fixed and made again as %s"
+                               % ("First" if k == 1 else "Earlier", files[-1], bad,
+                                  "" if bad == 1 else "s", made))
     projects.add_render(root, slug, _entry(r["n"], r["file"], r["path"], approved, length,
                                            checks))
     files.append(r["name"])
     failed = [x for key, _ in CHECKS for x in checks[key]]
     proj = projects.load(root, slug)
     needs = ["File: %s, %s" % (r["name"], clock(length))] + failed
-    if first_line:
-        needs.append(first_line)
+    needs += first_lines
     needs += missed
     only = [x for x in outs["picture"].get("detector_only") or [] if isinstance(x, str)]
     needs += only[:DETECTOR_ONLY_NEEDS]
@@ -880,7 +904,7 @@ def validate_render(data, projdir, live=True):
     e = sd._ok(data)
     if e:
         return e
-    if not (data.get("attempt") in (1, 2) and sd._text(data.get("name"))
+    if not (data.get("attempt") in (1, 2, 3, 4) and sd._text(data.get("name"))
             and isinstance(data.get("n"), int) and sd._text(data.get("file"))
             and sd._text(data.get("path")) and sd._text(data.get("hash"))):
         return ["render needs {attempt, name, n, file, path, hash}"]
