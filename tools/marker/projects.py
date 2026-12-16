@@ -438,6 +438,54 @@ def music_folders(library):
     return out + ['music/' + n for n in names]
 
 
+class RetryRefused(Exception):
+    """retry_request cannot go ahead; .code is the HTTP status (404 / 409)."""
+
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def _requests_for(folder, slug):
+    """Names of the request files in folder whose body names this slug (oldest first)."""
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith('.json') and not n.startswith('.'))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        try:
+            with open(os.path.join(folder, n)) as f:
+                body = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(body, dict) and body.get('slug') == slug:
+            out.append(n)
+    return out
+
+
+def retry_request(root, slug):
+    """Move this project's newest request in queue/failed/ back to queue/ (same name, so the
+    runner resumes the same run folder) and set job state "queued". Refused (RetryRefused)
+    when a request for it is already queued or running, or none failed. Returns the name."""
+    qd = os.path.join(root, 'queue')
+    with _lock(root, slug):
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        if job.get('state') == 'running' or _requests_for(qd, slug):
+            raise RetryRefused(409, 'a job for this film is already queued or running')
+        failed = _requests_for(os.path.join(qd, 'failed'), slug)
+        if not failed:
+            raise RetryRefused(404, 'no failed job to retry')
+        name = failed[-1]
+        job['state'] = 'queued'
+        job['updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        proj['job'] = job
+        _write(root, slug, proj)  # before the move: the runner's "running" always comes later
+        os.replace(os.path.join(qd, 'failed', name), os.path.join(qd, name))
+        return name
+
+
 def queue_request(root, kind, slug, extra):
     """Write root/queue/<UTC stamp>-<slug>-<kind>.json (mode 0664, appears complete or not at all)."""
     if kind not in ('clean', 'notes'):

@@ -43,6 +43,9 @@ class Base(unittest.TestCase):
         quiet.start()
         self.addCleanup(quiet.stop)
         self.addCleanup(cl.restore, cl.snapshot())
+        wait = mock.patch.object(runner, "CLAUDE_RETRY_WAIT", 0)
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def queue(self, kind="notes"):
         return projects.queue_request(self.root, kind, self.slug, {})
@@ -144,6 +147,34 @@ class RunnerTest(Base):
         self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")
         self.assertEqual(len(n), 2)
         self.assertIn("claude -p timed out", self.job()["needs"][0])
+
+    def test_claude_step_waits_before_second_try(self):
+        # I5: a Claude step's second try waits CLAUDE_RETRY_WAIT s; a script step does not
+        self.queue()
+        n = []
+
+        def flaky(projdir, req):
+            n.append(1)
+            return {"ok": len(n) > 1}
+        impl = ok_impl([], NOTES_IDS)
+        impl["notes"] = flaky   # kind claude
+        with mock.patch.object(runner, "CLAUDE_RETRY_WAIT", 180):
+            self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "done")
+        self.assertEqual(self.sleeps, [180])
+        self.assertTrue(any("after waiting 3 min" in l for l in self.job()["log"]))
+
+    def test_script_step_retries_at_once(self):
+        self.queue()
+        tries = []
+
+        def flaky(projdir, req):
+            tries.append(1)
+            return {"ok": len(tries) > 1}
+        impl = ok_impl([], NOTES_IDS)
+        impl["marks"] = flaky
+        with mock.patch.object(runner, "CLAUDE_RETRY_WAIT", 180):
+            self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "done")
+        self.assertEqual(self.sleeps, [])
 
     def test_missing_impl_needs_you(self):
         self.queue()

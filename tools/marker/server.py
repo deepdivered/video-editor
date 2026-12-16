@@ -157,7 +157,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError: return 400,None
     def do_POST(self):
         u=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(u.query)
-        if u.path in('/api/filters','/api/job','/api/notes-job'):
+        if u.path in('/api/filters','/api/job','/api/notes-job','/api/job-retry'):
             if not trusted(self): return self.send(403,json.dumps({'error':'Use the Tailscale address to start jobs'}).encode())
             e=csrf_error(self)
             if e: return self.send(e[0],json.dumps({'error':e[1]}).encode())
@@ -210,13 +210,17 @@ def _job_post(self,path,q):
                 return self.send(500,b'{"error":"could not queue job"}')
             return self.send(200,json.dumps({'ok':True,'slug':slug}).encode())
         slug=q.get('slug',[''])[0]; projects.load(PROJ,slug)
+        if path=='/api/job-retry':
+            try: name=projects.retry_request(PROJ,slug)
+            except projects.RetryRefused as e: return self.send(e.code,json.dumps({'error':str(e)}).encode())
+            return self.send(200,json.dumps({'ok':True,'slug':slug,'request':name}).encode())
         if (projects.load(PROJ,slug).get('job') or {}).get('state')=='running': return self.send(409,b'{"error":"a job is running"}')
         snap=projects.notes_snapshot(PROJ,slug)
         projects.queue_request(PROJ,'notes',slug,{'snapshot':snap['snapshot']}); projects.set_job_state(PROJ,slug,'notes queued')
         # rev, ids and marks: when its marks equal these (ids aside) the mark tool takes the ids and rev
         return self.send(200,json.dumps({'ok':True,'slug':slug,'rev':snap['rev'],'ids':snap['ids'],'marks':snap['marks']}).encode())
     except ValueError as e:
-        return bad(str(e)) if path!='/api/notes-job' else self.send(404,b'no')
+        return bad(str(e)) if path not in('/api/notes-job','/api/job-retry') else self.send(404,b'no')
     except OSError: return self.send(404,b'no')
 H.job_post=_job_post
 def make_server(host,port):

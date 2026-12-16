@@ -561,3 +561,8 @@ test('reapply refuses an edit of a mark the job removed or changed too', () => {
   assert.equal(r.ok, true); assert.deepEqual(r.marks, [C('m2', 1, 2)]);
 });
 
+test('canRetry: only a job that needs you gets the Retry button (I5)', () => {
+  assert.equal(RV.canRetry({state: 'needs you'}), true);
+  for (const s of ['running', 'queued', 'ready', 'notes queued', '', undefined]) assert.equal(RV.canRetry({state: s}), false, s);
+  assert.equal(RV.canRetry(null), false);
+});

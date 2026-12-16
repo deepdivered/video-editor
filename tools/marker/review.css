@@ -23,7 +23,7 @@
 /* Start job (full screen), job status, Needs you, Send notes, Words found */
 #startjob{flex:0 0 auto}
 #jobst{flex:1 1 100%;min-width:0;font-size:13px;color:#9aa3af;overflow-wrap:anywhere}#jobst:empty{display:none}
-#jobst.rv-js-queued,#jobst.rv-js-notesqueued{color:#ffd23f}#jobst.rv-js-running{color:#4dd0e1}#jobst.rv-js-failed,#jobst.rv-js-error{color:#ff6b6b}
+#jobst.rv-js-queued,#jobst.rv-js-notesqueued{color:#ffd23f}#jobst.rv-js-running{color:#4dd0e1}#jobst.rv-js-failed,#jobst.rv-js-error,#jobst.rv-js-needsyou{color:#ff6b6b}#jobst .rv-retry{font-size:13px;padding:2px 10px;margin-left:4px}
 body.rvj-on{overflow:hidden}
 .rvj{position:fixed;inset:0;z-index:60;background:#14161a;display:flex;flex-direction:column;box-sizing:border-box}
 .rvj[hidden]{display:none}

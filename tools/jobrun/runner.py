@@ -71,6 +71,7 @@ BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting
 QUEUE_POLL = 10         # seconds between queue checks in --loop
 MAX_NEEDS_TEXT = 600
+CLAUDE_RETRY_WAIT = 180  # seconds before a Claude step's second try (a busy/limited API)
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 
 IMPLS = {}
@@ -394,8 +395,13 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             except Exception as e:  # a crashing impl counts as an invalid attempt
                 errors = ["%s: %s" % (type(e).__name__, e)]
             if attempt == 1:
-                log("%d/%d %s: try 1 failed, running once more: %s"
-                    % (step.n, total, step.id, "; ".join(map(str, errors))[:MAX_NEEDS_TEXT]))
+                wait = CLAUDE_RETRY_WAIT if step.kind in ("claude", "batch") else 0
+                log("%d/%d %s: try 1 failed, running once more%s: %s"
+                    % (step.n, total, step.id,
+                       " after waiting %g min" % (wait / 60.0) if wait else "",
+                       "; ".join(map(str, errors))[:MAX_NEEDS_TEXT]))
+                if wait:
+                    sleep(wait)
         if rerun is not None:
             reruns = _load_reruns(projdir)
             keys = rerun.keys or [step.id]

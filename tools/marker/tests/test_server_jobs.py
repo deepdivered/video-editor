@@ -95,7 +95,7 @@ class Jobs(unittest.TestCase):
 
     def test_job_refused_without_header(self):
         for path, body in (('/api/job', {'movie': 'b.MP4', 'filters': self.defaults}), ('/api/filters', self.defaults),
-                           ('/api/notes-job?slug=x', {})):
+                           ('/api/notes-job?slug=x', {}), ('/api/job-retry?slug=x', {})):
             for hdr in ({'Host': 'testhost'}, {'Tailscale-User-Login': '', 'Host': 'testhost'}):
                 s, _, b = self.post(path, body, hdr)
                 self.assertEqual(s, 403); self.assertEqual(json.loads(b), {'error': 'Use the Tailscale address to start jobs'})
@@ -159,6 +159,52 @@ class Jobs(unittest.TestCase):
         self.assertEqual(s, 409); self.assertEqual(json.loads(b), {'error': 'a job is running'})
         self.assertEqual([x for x in self.queue() if x.endswith('-notes.json')], [])
         self.assertEqual(self.projects.load(self.PROJ, slug)['job']['state'], 'running')
+
+    # ---- I5: Retry a job that needs you ----
+    def failed_req(self, slug, kind='clean', stamp='20261215T100000'):
+        fd = os.path.join(self.PROJ, 'queue', 'failed'); os.makedirs(fd, exist_ok=True)
+        name = '%s-%s-%s.json' % (stamp, slug, kind)
+        with open(os.path.join(fd, name), 'w') as f: json.dump({'kind': kind, 'slug': slug}, f)
+        return name
+
+    def test_retry_moves_newest_failed_request_back(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        other = self.projects.new_project(self.PROJ, 'c.m4v', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='needs you', needs=['marks: failed'])
+        old = self.failed_req(slug, stamp='20261214T100000')
+        new = self.failed_req(slug, stamp='20261215T100000')
+        self.failed_req(other, stamp='20261216T100000')      # another film's, newer
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {}); self.assertEqual(s, 200, b)
+        self.assertEqual(json.loads(b), {'ok': True, 'slug': slug, 'request': new})
+        self.assertEqual([x for x in self.queue() if x.endswith('.json')], [new])  # same name: resumes
+        self.assertIn(old, os.listdir(os.path.join(self.PROJ, 'queue', 'failed')))
+        P = self.projects.load(self.PROJ, slug)
+        self.assertEqual(P['job']['state'], 'queued'); self.assertEqual(P['rev'], 0)
+
+    def test_retry_refused_when_queued_running_or_nothing_failed(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {})
+        self.assertEqual(s, 404); self.assertIn('no failed job', json.loads(b)['error'])
+        name = self.failed_req(slug)
+        self.projects.queue_request(self.PROJ, 'notes', slug, {})   # already queued (or running)
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {})
+        self.assertEqual(s, 409); self.assertIn('already queued', json.loads(b)['error'])
+        for x in self.queue():
+            if x.endswith('.json'): os.unlink(os.path.join(self.PROJ, 'queue', x))
+        self.projects.job_update(self.PROJ, slug, state='running')
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {})
+        self.assertEqual(s, 409)
+        self.assertIn(name, os.listdir(os.path.join(self.PROJ, 'queue', 'failed')))
+        for bad in ('nope', '../x', ''):
+            self.assertIn(self.post('/api/job-retry?slug=' + bad, {})[0], (400, 404))
+
+    def test_retry_has_the_trusted_post_checks(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.failed_req(slug)
+        h = dict(TS, Origin='https://evil.example', **{'Content-Type': 'application/json'})
+        s, _, _ = req(self.base + '/api/job-retry?slug=' + slug, b'{}', h, 'POST')
+        self.assertEqual(s, 403)
+        self.assertEqual([x for x in self.queue() if x.endswith('.json')], [])
 
     def csrf(self, hdr, ctype='application/json'):
         h = dict(TS, **hdr)

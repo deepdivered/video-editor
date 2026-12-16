@@ -639,6 +639,27 @@ var RVUI = (function () {
     if (log && typeof log !== 'string') log = log.msg || log.text || JSON.stringify(log);
     s.textContent = 'Job: ' + (j.state || '?') + (j.step ? ' · ' + j.step : '') + (log ? ' — ' + log : '');
     s.className = 'rv-js-' + String(j.state || '').replace(/[^a-z]/g, '');
+    if (window.RV.canRetry(j)) {
+      var b = el('button', 'rv-retry', retrying ? 'Retrying…' : 'Retry');
+      b.disabled = retrying;
+      b.onclick = retryJob;
+      s.appendChild(document.createTextNode(' '));
+      s.appendChild(b);
+    }
+  }
+  // Retry: the server moves this film's newest failed request back to the queue (same run folder: it resumes).
+  var retrying = false;
+  function retryJob() {
+    if (!isProj() || retrying) return;
+    var f = PROJ.file;
+    retrying = true; renderJob();
+    postJSON('/api/job-retry?slug=' + encodeURIComponent(f.slice(5)), {}).then(function (r) {
+      retrying = false;
+      if (!r.ok) { say(errText(r)); renderJob(); return; }
+      if (isProj() && PROJ.file === f) PROJ.job = Object.assign({}, PROJ.job, {state: 'queued'});
+      say('Job queued again: it carries on from the step that stopped');
+      renderReview();
+    });
   }
   function busyState(j) { return window.RV.jobBusy(j); }
   // Every 10 s while the job runs: refresh job / words / guide_items; when the job wrote marks (newer rev) or just
