@@ -216,6 +216,97 @@ class RunnerTest(Base):
         self.assertEqual(runner.run_once(self.root, {}, **self.opts()), "failed")
         self.assertTrue(os.path.exists(os.path.join(self.qd, "failed", os.path.basename(p))))
 
+    def test_finished_job_does_not_flip_back_to_running(self):
+        path = self.queue()
+        stem = os.path.basename(path)[:-5]
+        pd = os.path.join(self.root, self.slug, "runs", stem)
+        for st in cl.NOTES_STEPS:
+            cl.record(pd, st, {"ok": True})
+        projects.job_update(self.root, self.slug, state="ready", needs=["keep me"])
+        self.assertEqual(runner.run_once(self.root, {}, **self.opts()), "done")
+        self.assertEqual(self.job()["state"], "ready")
+        self.assertEqual(self.job()["needs"], ["keep me"])
+
+    def test_rerun_count_written_before_reset(self):
+        path = self.queue()
+        pd = self.projdir(path)
+        seen = []
+        real = cl.reset_from
+
+        def spy(projdir, steps, sid):
+            seen.append(os.path.exists(os.path.join(projdir, "steps", "reruns.json")))
+            return real(projdir, steps, sid)
+        impl = ok_impl([], NOTES_IDS)
+        n = []
+
+        def vm(projdir, req):
+            n.append(1)
+            if len(n) == 1:
+                raise cl.Rerun("draft", "x")
+            return {"ok": True}
+        impl["verify_mutes"] = vm
+        with mock.patch.object(cl, "reset_from", spy):
+            self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "done")
+        self.assertEqual(seen, [True])
+        self.assertTrue(os.path.isdir(pd))
+
+    def test_bad_kind_with_project_sets_needs(self):
+        os.makedirs(self.qd, exist_ok=True)
+        name = "20261215T000000-test-movie-bogus.json"
+        with open(os.path.join(self.qd, name), "w") as f:
+            json.dump({"kind": "bogus", "slug": self.slug}, f)
+        self.assertEqual(runner.run_once(self.root, {}, **self.opts()), "failed")
+        job = self.job()
+        self.assertEqual(job["state"], "needs you")
+        self.assertTrue(job["needs"][0].startswith("request %s: " % name))
+        self.assertIn("bogus", job["needs"][0])
+
+    def test_valid_kind_without_project_goes_to_failed(self):
+        os.makedirs(self.qd, exist_ok=True)
+        for i, slug in enumerate(["no-such-movie", 42, None]):
+            p = os.path.join(self.qd, "2026121%dT000000-x-notes.json" % i)
+            with open(p, "w") as f:
+                json.dump({"kind": "notes", "slug": slug}, f)
+            self.assertEqual(runner.run_once(self.root, {}, **self.opts()), "failed")
+            self.assertTrue(os.path.exists(os.path.join(self.qd, "failed",
+                                                        os.path.basename(p))))
+
+    def test_setup_error_files_request_in_failed(self):
+        path = self.queue()
+
+        def boom(p, obj):
+            raise PermissionError(13, "Permission denied", p)
+        with mock.patch.object(runner, "_write_json", boom):
+            self.assertEqual(runner.run_once(self.root, ok_impl([], NOTES_IDS),
+                                             **self.opts()), "failed")
+        self.assertTrue(os.path.exists(os.path.join(self.qd, "failed", os.path.basename(path))))
+        job = self.job()
+        self.assertEqual(job["state"], "needs you")
+        self.assertIn("Permission denied", job["needs"][0])
+
+    def test_sigterm_releases_lock_and_keeps_request(self):
+        path = self.queue()
+        started = os.path.join(self._tmp.name, "started")
+        driver = os.path.join(self._tmp.name, "driver.py")
+        with open(driver, "w") as f:
+            f.write(DRIVER)
+        proc = subprocess.Popen([sys.executable, driver, os.path.join(HERE, "..", ".."),
+                                 self.root, started],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.addCleanup(proc.wait)
+        for _ in range(500):
+            if os.path.exists(started):
+                break
+            time.sleep(0.01)
+        self.assertTrue(os.path.exists(started))
+        self.assertTrue(os.path.exists(os.path.join(self.qd, ".running")))
+        proc.terminate()
+        _, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 128 + 15, err)
+        self.assertFalse(os.path.exists(os.path.join(self.qd, ".running")))
+        self.assertTrue(os.path.exists(path))  # left in queue for resume
+        self.assertEqual(self.job()["state"], "running")
+
     def test_heavy_step_waits_while_busy(self):
         self.queue()
         answers = ["harvest-books", "harvest-books", None, None, None, None, None]
@@ -243,6 +334,21 @@ class RunnerTest(Base):
         self.assertEqual(self.sleeps, [60, 60, 60])
         waits = [l for l in self.job()["log"] if l.startswith("waiting")]
         self.assertEqual(len(waits), 1)
+
+
+DRIVER = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from jobrun import runner
+root, started = sys.argv[2], sys.argv[3]
+
+def slow(projdir, req):
+    open(started, "w").close()
+    time.sleep(30)
+
+runner.register_impl("notes", slow)
+sys.exit(runner.main(["--once", "--root", root]))
+"""
 
 
 class PickTest(Base):
@@ -334,21 +440,63 @@ class LockTest(Base):
         self.assertEqual(runner.run_once(self.root, ok_impl([], NOTES_IDS), **self.opts()),
                          "done")
 
+    def runner_child(self):
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                                  "runner.py"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        for _ in range(200):  # wait until the child has exec'd
+            with open("/proc/%d/cmdline" % other.pid, "rb") as f:
+                if b"runner.py" in f.read():
+                    break
+            time.sleep(0.01)
+        return other
+
+    def test_lock_held_by_own_pid_is_stale(self):
+        # SIGTERM skipped finally, and after a reboot the service got the same pid
+        self.queue()
+        self.lock_with(os.getpid())
+        # make our own process look exactly like the service
+        p = mock.patch.object(runner, "_cmdline", lambda pid: b"python3\0runner.py\0--loop")
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertEqual(runner.run_once(self.root, ok_impl([], NOTES_IDS), **self.opts()),
+                         "done")
+
+    def test_lock_from_another_boot_is_stale(self):
+        boot = os.path.join(self._tmp.name, "boot_id")
+        with open(boot, "w") as f:
+            f.write("boot-now\n")
+        p = mock.patch.object(runner, "BOOT_ID_PATH", boot)
+        p.start()
+        self.addCleanup(p.stop)
+        self.queue()
+        other = self.runner_child()
+        self.lock_with("%d\nboot-now" % other.pid)
+        self.assertEqual(runner.run_once(self.root, ok_impl([], NOTES_IDS), **self.opts()),
+                         "locked")
+        self.lock_with("%d\nboot-before" % other.pid)
+        self.assertEqual(runner.run_once(self.root, ok_impl([], NOTES_IDS), **self.opts()),
+                         "done")
+
     def test_lock_excludes_second_holder(self):
         os.makedirs(self.qd)
         self.assertTrue(runner.acquire_lock(self.qd))
         with open(os.path.join(self.qd, ".running")) as f:
-            self.assertEqual(f.read().strip(), str(os.getpid()))
+            parts = f.read().split()
+        self.assertEqual(parts[0], str(os.getpid()))
+        self.assertEqual(parts[1], runner._boot_id())
         runner.release_lock(self.qd)
         self.assertFalse(os.path.exists(os.path.join(self.qd, ".running")))
 
 
 class GuardTest(unittest.TestCase):
     def test_heavy_busy_names(self):
-        self.assertIsNone(guard.heavy_busy(names=lambda: ["video-editor", "jellyfin"]))
+        self.assertIsNone(guard.heavy_busy(names=lambda: ["video-editor", "jellyfin"],
+                                           extra=[]))
         for n in ("harvest-books", "grid-3", "bakeoff-a", "stems", "stems-run"):
-            self.assertEqual(guard.heavy_busy(names=lambda: ["caddy", n]), n)
-        self.assertIsNone(guard.heavy_busy(names=lambda: ["my-harvest-x"]))
+            self.assertEqual(guard.heavy_busy(names=lambda: ["caddy", n], extra=[]), n)
+        self.assertIsNone(guard.heavy_busy(names=lambda: ["my-harvest-x"], extra=[]))
 
     def test_heavy_busy_docker_failure_counts_as_busy(self):
         def fail():
@@ -359,6 +507,20 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(guard.heavy_busy(names=lambda: [], extra=[lambda: None,
                                                                    lambda: "render x"]),
                          "render x")
+
+    def test_editor_busy(self):
+        self.assertIn(guard.editor_busy, guard.EXTRA_CHECKS)
+        self.assertEqual(
+            guard.editor_busy(ps=lambda: "123 ffmpeg -i /videos/in/a.mkv out.mp4\n9 whisper\n"),
+            "video-editor: 123 ffmpeg -i /videos/in/a.mkv out.mp4")
+        self.assertIsNone(guard.editor_busy(ps=lambda: ""))
+
+        def down():
+            raise subprocess.TimeoutExpired("docker", 60)
+        self.assertIsNone(guard.editor_busy(ps=down))
+        self.assertEqual(guard.heavy_busy(names=lambda: [], extra=[
+            lambda: guard.editor_busy(ps=lambda: "7 python3 scenefind.py\n")]),
+            "video-editor: 7 python3 scenefind.py")
 
     def test_ram_ok(self):
         with tempfile.NamedTemporaryFile("w", suffix="meminfo", delete=False) as f:

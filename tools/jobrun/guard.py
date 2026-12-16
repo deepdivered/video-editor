@@ -2,14 +2,46 @@
 
 heavy_busy() names the heavy work already running (or None); ram_ok() says
 whether enough RAM is free. The runner waits on both before a heavy step.
+
+Busy means: a container named harvest-*, grid-*, bakeoff-* or stems* runs,
+or a render/scan process runs inside the video-editor container
+(editor_busy). The runner's own steps run one at a time and the guard is
+asked before a step starts, so editor_busy only sees work started outside
+the runner (a manual render or scan).
 """
 import subprocess
 
 # docker container names that mean "a heavy job is running"
 HEAVY_PREFIXES = ("harvest-", "grid-", "bakeoff-", "stems")
 
-# optional extra checks: callables () -> str|None (what is running, or None)
-EXTRA_CHECKS = []
+EDITOR_CONTAINER = "video-editor"
+EDITOR_PATTERN = "ffmpeg|nude_scan|auto_blur|scenefind|whisper"
+
+
+def _editor_ps():
+    """pgrep -fa output inside the editor container ('' if none or container down)."""
+    out = subprocess.run(["docker", "exec", EDITOR_CONTAINER, "pgrep", "-fa", EDITOR_PATTERN],
+                         capture_output=True, text=True, timeout=60)
+    return out.stdout if out.returncode == 0 else ""
+
+
+def editor_busy(ps=_editor_ps):
+    """'video-editor: <first process line>' if a render/scan runs there, else None.
+
+    A failing docker exec (container down, pgrep found nothing) is not busy.
+    """
+    try:
+        text = ps()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    if not lines:
+        return None
+    return "%s: %s" % (EDITOR_CONTAINER, lines[0][:120])
+
+
+# extra checks: callables () -> str|None (what is running, or None)
+EXTRA_CHECKS = [editor_busy]
 
 
 def docker_names():

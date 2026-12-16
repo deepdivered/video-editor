@@ -32,12 +32,22 @@ per run (counted in projdir/steps/reruns.json); a second Rerun from the same
 step stops the job as 'needs you'. The runner sets 'running' and the current
 step; it never sets 'ready' (the report step does).
 
+The try count is not kept across restarts: if the runner is killed during
+a step's second try, that step gets two fresh tries after the restart.
+
+Lock: queue/.running holds "<pid>\n<boot id>\n". It is stale (taken over)
+when its pid is dead, is our own pid, is a live process that is not a
+runner, or when it was written in another boot. SIGTERM (systemctl stop)
+raises SystemExit, so the lock is released and the request stays in queue/
+for resume.
+
 Usage: python3 runner.py --once   (process at most one request, then exit)
        python3 runner.py --loop   (service: poll the queue every 10 s)
 """
 import argparse
 import json
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -58,6 +68,7 @@ BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting
 QUEUE_POLL = 10         # seconds between queue checks in --loop
 MAX_NEEDS_TEXT = 600
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 
 IMPLS = {}
 
@@ -142,8 +153,18 @@ def pick(queue_dir, sleep=time.sleep, clock=time.monotonic, wait=BAD_FILE_WAIT):
 
 # ---- lock ----
 
+def _boot_id():
+    try:
+        with open(BOOT_ID_PATH) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def _runner_alive(pid):
-    """True if pid is a live process that looks like a runner (pids get reused)."""
+    """True if pid is another live process that looks like a runner (pids get reused)."""
+    if pid == os.getpid():
+        return False  # a leftover from an earlier life of this same pid
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -151,16 +172,32 @@ def _runner_alive(pid):
     except PermissionError:
         pass
     try:
-        with open("/proc/%d/cmdline" % pid, "rb") as f:
-            return b"runner.py" in f.read()
+        return b"runner.py" in _cmdline(pid)
     except FileNotFoundError:
         return False
     except OSError:
         return True
 
 
+def _cmdline(pid):
+    with open("/proc/%d/cmdline" % pid, "rb") as f:
+        return f.read()
+
+
+def _lock_held(text, age):
+    """Is a lock with this content (and age in s) held by a live runner?"""
+    parts = text.split()
+    if not parts or not parts[0].isdigit():
+        return age < 10  # just created, pid not written yet
+    if len(parts) > 1:
+        boot = _boot_id()
+        if boot and parts[1] != boot:
+            return False  # written before a reboot
+    return _runner_alive(int(parts[0]))
+
+
 def acquire_lock(queue_dir):
-    """Create queue/.running (O_EXCL) holding our pid. Takes over a stale lock."""
+    """Create queue/.running (O_EXCL) holding our pid and boot id. Takes over a stale lock."""
     path = os.path.join(queue_dir, LOCK)
     for _ in range(2):
         try:
@@ -168,23 +205,20 @@ def acquire_lock(queue_dir):
         except FileExistsError:
             try:
                 with open(path) as f:
-                    held = f.read().strip()
+                    held = f.read()
                 age = time.time() - os.path.getmtime(path)
             except FileNotFoundError:
                 continue
-            if held.isdigit():
-                if _runner_alive(int(held)):
-                    return False
-            elif age < 10:  # just created, pid not written yet
+            if _lock_held(held, age):
                 return False
-            _say("taking over stale lock (pid %s)" % (held or "?"))
+            _say("taking over stale lock (%s)" % (" ".join(held.split()) or "empty"))
             try:
                 os.unlink(path)
             except FileNotFoundError:
                 pass
             continue
         with os.fdopen(fd, "w") as f:
-            f.write("%d\n" % os.getpid())
+            f.write("%d\n%s\n" % (os.getpid(), _boot_id()))
         return True
     return False
 
@@ -193,7 +227,8 @@ def release_lock(queue_dir):
     path = os.path.join(queue_dir, LOCK)
     try:
         with open(path) as f:
-            if f.read().strip() != str(os.getpid()):
+            parts = f.read().split()
+            if not parts or parts[0] != str(os.getpid()):
                 return
         os.unlink(path)
     except FileNotFoundError:
@@ -286,12 +321,16 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                             % (step.n, total, step.id, text))
         return "needs you"
 
-    projects.job_update(root, slug, state="running", needs=[])
+    started = False
     while True:
         step = cl.next_step(projdir, steps)
         if step is None:
             return "done"
-        projects.job_update(root, slug, state="running", step=step.id)
+        if started:
+            projects.job_update(root, slug, state="running", step=step.id)
+        else:  # clear old needs only when there is work to do
+            projects.job_update(root, slug, state="running", step=step.id, needs=[])
+            started = True
         fn = impl.get(step.id)
         if fn is None:
             return stop(step, ["no implementation for %s" % step.id])
@@ -320,13 +359,13 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             if reruns.get(step.id, 0) >= 1:
                 return stop(step, ["asked for a second rerun from %s: %s"
                                    % (rerun.from_step, rerun.reason)])
-            try:
-                cl.reset_from(projdir, steps, rerun.from_step)
-            except KeyError:
+            if rerun.from_step not in [s.id for s in steps]:
                 return stop(step, ["asked to rerun from unknown step %r: %s"
                                    % (rerun.from_step, rerun.reason)])
+            # count first: a crash between the two must not allow a second rerun
             reruns[step.id] = reruns.get(step.id, 0) + 1
             _write_json(_reruns_path(projdir), reruns)
+            cl.reset_from(projdir, steps, rerun.from_step)
             log("%d/%d %s: rerun from %s: %s"
                 % (step.n, total, step.id, rerun.from_step, rerun.reason))
             continue
@@ -340,6 +379,20 @@ def _project_exists(root, slug):
         return os.path.isfile(projects._path(root, slug))
     except ValueError:
         return False
+
+
+def _file_failed(root, path, slug, why):
+    """Move a request that cannot run to failed/; tell the project if there is one."""
+    name = os.path.basename(path)
+    _say("request %s: %s: moved to failed/" % (name, why))
+    if _project_exists(root, slug):
+        try:
+            projects.job_update(root, slug, state="needs you",
+                                needs=["request %s: %s" % (name, why)])
+        except Exception:
+            _say(traceback.format_exc())
+    _move(path, "failed")
+    return "failed"
 
 
 def run_once(root, impl=None, **opts):
@@ -365,14 +418,16 @@ def run_once(root, impl=None, **opts):
         name = os.path.basename(path)
         slug = body.get("slug") if body else None
         kind = body.get("kind") if body else None
-        if kind not in STEPS or not _project_exists(root, slug):
-            _say("request %s: bad kind %r or no project %r: moved to failed/"
-                 % (name, kind, slug))
-            _move(path, "failed")
-            return "failed"
+        if not _project_exists(root, slug):
+            return _file_failed(root, path, slug, "no project %r" % (slug,))
+        if kind not in STEPS:
+            return _file_failed(root, path, slug, "unknown job kind %r" % (kind,))
         stem = name[:-len(".json")]
         projdir = os.path.join(root, slug, "runs", stem)
-        _write_json(os.path.join(projdir, "request.json"), body)
+        try:
+            _write_json(os.path.join(projdir, "request.json"), body)
+        except OSError as e:
+            return _file_failed(root, path, slug, "cannot set up run folder: %s" % (e,))
         req = dict(body, root=root, slug=slug, projdir=projdir, request_id=stem)
         _say("[%s] start %s job (%s)" % (slug, kind, stem))
         try:
@@ -392,6 +447,15 @@ def run_once(root, impl=None, **opts):
         release_lock(qd)
 
 
+def _on_sigterm(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+def install_sigterm():
+    """systemctl stop sends SIGTERM: exit through finally blocks (lock released)."""
+    signal.signal(signal.SIGTERM, _on_sigterm)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     g = ap.add_mutually_exclusive_group(required=True)
@@ -405,6 +469,7 @@ def main(argv=None):
         if not work:
             ap.error("set JOB_WORK or pass --root")
         root = os.path.join(work, "projects")
+    install_sigterm()
     _load_impls()
     if a.once:
         r = run_once(root)
