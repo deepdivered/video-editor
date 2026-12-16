@@ -84,6 +84,7 @@ class Base(unittest.TestCase):
         self.words = []
         self.rescan, self.vit = [], []
         self.render_rc = 0
+        self.render_fail_from = None   # render call number (1-based) from which it fails
         stubs = (("run_render", self.fake_render), ("file_info", self.fake_info),
                  ("loudness", self.fake_loudness), ("heard_words", self.fake_words),
                  ("grab_frames", self.fake_frames), ("rescan_hits", self.fake_rescan),
@@ -137,8 +138,9 @@ class Base(unittest.TestCase):
         with open(plan_file) as f:
             plan = json.load(f)
         self.plans.append(plan)
-        if self.render_rc:
-            return self.render_rc, "ffmpeg failed"
+        if self.render_rc or (self.render_fail_from is not None
+                              and len(self.plans) >= self.render_fail_from):
+            return self.render_rc or 1, "ffmpeg failed"
         out = self.host(plan["out_dir"])
         n = render_final.next_render_number(os.listdir(out), plan["title"])
         name = render_final.render_name(plan["title"], n)
@@ -386,6 +388,74 @@ class BriefTests(Base):
         self.assertEqual(first["first"]["name"], "Film (2001) - Clean.mp4")
         self.assertEqual(first["fixes"], [{"kind": "widen", "id": "m1"}])
 
+    def test_published_file_is_recorded_before_the_checks(self):
+        self.steps_to("render")
+        r = self.project()["renders"]
+        self.assertEqual([(x["n"], x["file"], x["checks"]) for x in r],
+                         [(1, "/videos/out/Film (2001) - Clean.mp4", None)])
+        self.step("render")                               # a resume adds nothing
+        self.assertEqual(len(self.project()["renders"]), 1)
+
+    def test_fix_render_fails_twice_first_file_kept_and_named(self):
+        self.dbs = {(20.0, 21.0): -20.0}
+        self.render_fail_from = 2                         # every render after the first fails
+        self.assertEqual(self.run_job(), "needs you")
+        proj = self.project()
+        self.assertEqual([x["file"] for x in proj["renders"]],
+                         ["/videos/out/Film (2001) - Clean.mp4"])
+        self.assertEqual(proj["renders"][0]["checks"]["mutes"],
+                         ["Mute at 0:30 (file 0:20): still heard"])
+        self.assertTrue(proj["job"]["needs"][0].startswith(
+            "render: First file Film (2001) - Clean.mp4 was made and kept; "
+            "the fixed render failed: "), proj["job"]["needs"])
+        self.assertEqual(self.clean_files(), ["Film (2001) - Clean.mp4"])
+
+    def test_render_timeout_is_not_retried(self):
+        n = []
+
+        def timed_out(projdir, plan_file):
+            n.append(plan_file)
+            raise R.claude_step.StepTimeout(["render_final.py: no result within 43200 s"])
+        self.step("render_check")
+        with mock.patch.object(R, "run_render", timed_out):
+            self.assertEqual(self.run_job(), "needs you")
+        self.assertEqual(len(n), 1)
+        self.assertEqual(self.project()["job"]["needs"],
+                         ["render: render stopped after 12 h; nothing was published"])
+
+    def test_steps_run_timeout_is_a_step_timeout(self):
+        from jobrun import steps_scene as ss
+        log = os.path.join(self.projdir, "scratch", "t.log")
+        with self.assertRaises(R.claude_step.StepTimeout):
+            ss._run("sleep", ["sleep", "5"], 0.2, log)
+
+    def test_guard_sees_render_final(self):
+        from jobrun import guard
+        self.assertIn("render_final", guard.EDITOR_PATTERN)
+
+    def test_movie_must_be_under_videos_in(self):
+        for movie in ("../out/Film (2001) - Clean.mp4", "/videos/out/x.mkv", "/etc/passwd"):
+            self.req["movie"] = movie
+            with self.assertRaises(cl.Invalid) as e:
+                runner.IMPLS["render_check"](self.projdir, dict(self.req))
+            self.assertIn("not in /videos/in", str(e.exception))
+        os.makedirs(os.path.join(self.videos, "in"))
+        os.symlink("/etc", os.path.join(self.videos, "in", "link"))
+        self.req["movie"] = "link/passwd"
+        with self.assertRaises(cl.Invalid):
+            runner.IMPLS["render_check"](self.projdir, dict(self.req))
+        self.req["movie"] = "/videos/in/" + MOVIE
+        self.assertEqual(runner.IMPLS["render_check"](self.projdir, dict(self.req))["movie"],
+                         "/videos/in/" + MOVIE)
+
+    def test_request_filters_win_over_the_live_project(self):
+        prof = projects.defaults()
+        for c in prof["words"].values():
+            c["words"] = {w: False for w in c["words"]}
+        self.req["filters"] = prof                        # Ed approved with no ticked words
+        self.steps_to("check_joins")
+        self.assertEqual([c for c in self.calls if c[0] == "whisper"], [])
+
     def test_fix_never_touches_live_marks(self):
         self.dbs = {(20.0, 21.0): -20.0}
         before = self.project()
@@ -486,7 +556,8 @@ class CheckTest(Base):
         scans = [c for c in self.calls if c[0] in ("rescan", "vit")]
         self.assertEqual(scans[0][2], [[0.0, 590.0]])
 
-    def test_picture_hit_in_a_blur_is_reported_only(self):
+    def test_picture_hit_in_a_blur_is_cut_instead(self):
+        # ruling P21: Ed never sees nudity; a missed blur is cut in the fixed render
         self.req["marks"] = self.req["marks"] + [
             {"id": "b1", "mode": "B", "start": 60.0, "end": 70.0, "by": "ed",
              "pts": [{"t": 60.0, "id": 0, "x": .5, "y": .5, "w": .2, "h": .2, "a": 0}]}]
@@ -494,7 +565,41 @@ class CheckTest(Base):
         self.vit = [[52.0, 0.9], [53.0, 0.1]]            # file 52 = film 62, in the blur
         data = self.step("check_picture")
         self.assertEqual(data["failed"], ["Blur may miss at file 0:52 (film 1:02)"])
-        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["fixes"], [{"kind": "cut", "start": 61.5, "end": 63.0,
+                                          "missed": "Blur", "film": 62.0}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        self.assertEqual(fixed[-1]["reason"], "Nudity: possible nudity left in")
+
+    def test_report_says_blur_missed_cut_instead(self):
+        self.req["marks"] = self.req["marks"] + [
+            {"id": "b1", "mode": "B", "start": 60.0, "end": 70.0, "by": "ed",
+             "pts": [{"t": 60.0, "id": 0, "x": .5, "y": .5, "w": .2, "h": .2, "a": 0}]}]
+        self.vit = [[52.0, 0.9]]
+        calls = []
+        real = self.fake_vit
+
+        def vit(projdir, path, ranges=None):   # the fixed render no longer shows it
+            calls.append(path)
+            return real(projdir, path, ranges) if len(calls) == 1 else []
+        with mock.patch.object(R, "vit_scores", vit):
+            self.assertEqual(self.run_job(), "done")
+        needs = self.project()["job"]["needs"]
+        self.assertIn("Blur at 1:02 missed; cut instead", needs)
+        self.assertEqual(self.project()["job"]["state"], "rendered")
+        self.assertEqual(self.plans[1]["cuts"], [[10.0, 20.0], [61.52, 63.0]])
+
+    def test_join_fix_reason_names_the_cut_category(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0, by="claude", reason="Sex scene: detector hit")]
+        self.steps_to("check_mutes")
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "flash of cut shot", "conf": 0.8}}])
+        data = self.step("check_joins")
+        self.assertEqual(data["fixes"], [{"kind": "extend", "src": 20.0, "category": "sex_seen"}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        self.assertEqual(fixed[-1]["reason"], "Sex scene: check the edges")
+        # a cut with no category of its own (Ed's) counts as nudity
+        fixed = R.apply_fixes([], [{"kind": "extend", "src": 20.0}], DUR)
+        self.assertEqual(fixed[-1]["reason"], "Nudity: check the edges")
 
     def test_outputs_have_times_only(self):
         self.dbs = {(20.0, 21.0): -20.0}

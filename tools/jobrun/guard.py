@@ -16,7 +16,7 @@ import subprocess
 HEAVY_PREFIXES = ("harvest-", "grid-", "bakeoff-", "stems")
 
 EDITOR_CONTAINER = "video-editor"
-EDITOR_PATTERN = "ffmpeg|nude_scan|auto_blur|scenefind|whisper|word_times|scan2|draft.py|verify_draft"
+EDITOR_PATTERN = "ffmpeg|nude_scan|auto_blur|scenefind|whisper|word_times|scan2|draft.py|render_final|verify_draft"
 
 
 def _editor_ps():

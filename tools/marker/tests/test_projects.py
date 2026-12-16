@@ -58,6 +58,13 @@ class T(unittest.TestCase):
         proj = P.load(self.root, slug)
         self.assertEqual([r['n'] for r in proj['renders']], [1, 2])
         self.assertEqual(proj['rev'], rev)
+        # the same file recorded early (checks not run yet) is completed, not repeated
+        early = dict(e, n=3, file='/videos/out/A - Clean 3.mp4', checks=None)
+        self.assertTrue(P.add_render(self.root, slug, early))
+        self.assertTrue(P.add_render(self.root, slug, dict(early, checks={'file': []})))
+        proj = P.load(self.root, slug)
+        self.assertEqual([(r['n'], r['checks']) for r in proj['renders']][-1], (3, {'file': []}))
+        self.assertEqual(len(proj['renders']), 3)
 
     def test_slugify_brackets(self):
         self.assertEqual(P.slugify('Halloween (2007) [Bluray-1080p]'), 'halloween-2007-bluray-1080p')

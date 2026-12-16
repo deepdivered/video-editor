@@ -26,6 +26,10 @@ class Invalid(Exception):
         super().__init__("; ".join(self.errors))
 
 
+class Stop(Invalid):
+    """A failure the runner does not try again (e.g. a 12 h render that timed out)."""
+
+
 class Rerun(Exception):
     """Raised by a step to ask the runner to apply reset_from(from_step).
 

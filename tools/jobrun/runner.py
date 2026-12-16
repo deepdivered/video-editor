@@ -24,7 +24,7 @@ ruling R6) branches on req['kind']. Register impls in IMPLS with register_impl
 (main() imports the impl modules in _load_impls()).
 
 Per step: wait on the guard if the step is heavy, call the impl, record().
-An invalid result or an exception gets one more try; a second failure sets
+An invalid result or an exception gets one more try (checklist.Stop gets none); a second failure sets
 job.state 'needs you' with needs ['<id>: <errors>'] and stops. A step with no
 impl stops the same way. An impl may raise checklist.Rerun(from_step, reason, keys):
 the runner applies reset_from and carries on, at most once per budget key
@@ -392,6 +392,9 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                 break
             except cl.Rerun as r:
                 rerun = r
+                break
+            except cl.Stop as e:  # trying again would not help (e.g. a 12 h render timed out)
+                errors = e.errors or ["stopped"]
                 break
             except cl.Invalid as e:
                 errors = e.errors or ["invalid output"]

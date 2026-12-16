@@ -318,15 +318,21 @@ def add_draft(root, slug, entry):
 
 def add_render(root, slug, entry):
     """Append entry {n, file, made_at, approved_rev, length, checks} to renders[] under the
-    project lock unless that file with that made_at is there. Never changes rev. Returns
-    True when it was added."""
+    project lock. The same file with the same made_at is one render: a record of it is
+    replaced by the entry (a file recorded as soon as it is made, checks null, gets its
+    checks later). Never changes rev. Returns True when renders[] changed."""
     with _lock(root, slug):
         proj = load(root, slug)
         renders = list(proj.get('renders') or [])
-        if any(isinstance(r, dict) and r.get('file') == entry.get('file')
-               and r.get('made_at') == entry.get('made_at') for r in renders):
-            return False
-        proj['renders'] = renders + [dict(entry)]
+        same = [i for i, r in enumerate(renders) if isinstance(r, dict)
+                and r.get('file') == entry.get('file') and r.get('made_at') == entry.get('made_at')]
+        if same:
+            if renders[same[0]] == entry:
+                return False
+            renders[same[0]] = dict(entry)
+            proj['renders'] = renders
+        else:
+            proj['renders'] = renders + [dict(entry)]
         _write(root, slug, proj)
         return True
 

@@ -297,8 +297,8 @@ def add_needs(root, slug, lines):
 def _run(name, argv, timeout, log_path, cwd=None, on_kill=None):
     """Run argv, output to log_path (text). Returns (exit code, last log lines).
 
-    Timeout -> kill the process group, call on_kill, raise Invalid. Any other
-    exception while waiting (SIGTERM) also kills it, then re-raises."""
+    Timeout -> kill the process group, call on_kill, raise claude_step.StepTimeout (an
+    Invalid). Any other exception while waiting (SIGTERM) also kills it, then re-raises."""
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "wb") as log:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
@@ -309,7 +309,7 @@ def _run(name, argv, timeout, log_path, cwd=None, on_kill=None):
             claude_step._kill_group(proc)
             if on_kill:
                 on_kill()
-            raise cl.Invalid(["%s: no result within %d s" % (name, timeout)])
+            raise claude_step.StepTimeout(["%s: no result within %d s" % (name, timeout)])
         except BaseException:
             claude_step._kill_group(proc)
             if on_kill:

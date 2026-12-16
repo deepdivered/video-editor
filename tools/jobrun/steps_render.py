@@ -13,7 +13,8 @@ word and times (file time and film time).
 render_check  Re-checks approval.blockers on the snapshot: any blocker stops the job
         ("needs you", one line per blocker with its time). Probes the movie
         (steps_draft.probe, rulings P11/P18) and records the source, the snapshot's
-        hash, the merged cuts and the expected length. Render jobs have no draft step
+        hash, the merged cuts and the expected length. The request's movie (else the
+        project's source file) must resolve, links followed, inside /videos/in. Render jobs have no draft step
         and a render never reads a draft, so a stale, missing or deleted draft does not
         stop it; a job already queued or running is refused by the server (Task 7) and
         the runner runs one job at a time.
@@ -24,7 +25,11 @@ render  (heavy) The plan is steps_draft.build_plan's from the snapshot (same mut
         python3 render_final.py <plan> (12 h timeout; killed in the container on
         timeout or stop). scratch/render-result-<attempt>.json keeps the result: a
         published result with the same plan hash is reused (a resume makes no new
-        number); a pending one is left for render_final.py to finish first.
+        number); a pending one is left for render_final.py to finish first. The
+        published file goes into projects renders[] at once (checks null), so a later
+        step that stops the job never leaves a Clean file unrecorded. A 12 h timeout
+        is not tried again (checklist.Stop). When the fixed render fails, the error
+        says the first file was made and kept.
 check_file  (heavy) ffprobe of the output: h264 picture, aac sound, length = expected
         +-0.5 s, picture and sound stream lengths within 0.1 s ("sound out of sync by
         X s"). Reported only, never fixed.
@@ -39,18 +44,21 @@ check_joins  (batch, heavy) One join per cut end (approval.joins). Frames at out
         frames are deleted when the step ends, however it ends. Whisper re-hears +-2 s
         around each join for ticked words (reported only). "leaked picture" and
         "flash of cut shot" are fixes: the cut is extended by 0.5 s past the join
-        (the frames looked at are after the join, so the leak is there).
+        (the frames looked at are after the join, so the leak is there, ruling P22),
+        reason "<the cut's category>: check the edges" (Nudity when it has none).
 check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_hits,
         vit_scores, same thresholds). Hits merge within 5 s (verify.hit_ranges). A hit
-        range inside a blur or pan is reported only; any other is a fix: a C mark over
-        the film range +-0.5 s (by claude, unsure, "Nudity: possible nudity left in").
+        range is a fix: a C mark over the film range +-0.5 s (by claude, unsure,
+        "Nudity: possible nudity left in"); one inside a blur or pan too (ruling P21:
+        Ed never sees nudity), and the report then says "Blur at m:ss missed; cut
+        instead".
 render_report  Fixes from the checks of the first file -> fix-1.json (the snapshot with
         the fixes applied) and one Rerun("render", keys=["fix"]): the runner's reruns
         record caps it, so a request makes at most two files (Clean, then Clean 2; the
-        first is kept). Problems that have no fix (sync, jump in look, swear at a join,
-        blur may miss) never cause a re-render. Then projects.add_render for each file
+        first is kept). Problems that have no fix (sync, jump in look, swear at a join)
+        never cause a re-render. Then projects.add_render for each file
         made, job.needs = the file and its length, each failed check, the first file's
-        line, the "Not checked" line and the rev line ("Marks changed after you
+        line, the "<Blur> at m:ss missed; cut instead" lines, the "Not checked" line and the rev line ("Marks changed after you
         approved (rev A -> B) ..." when the live rev moved on), and job state "rendered"
         (no failed check) or "needs you" (ruling P4).
 """
@@ -75,6 +83,7 @@ projects = ss.projects
 
 RENDER_SCRIPT = os.environ.get("JOB_RENDER", "/work/tools/render_final.py")
 OUT_DIR = sd.CONTAINER_VIDEOS + "/out"
+IN_DIR = sd.CONTAINER_VIDEOS + "/in"
 RENDER_TIMEOUT = 12 * 3600
 PROBE_TIMEOUT = 120
 
@@ -173,6 +182,21 @@ def file_problems(info, expected):
     return out
 
 
+KEY_OF = {name: key for key, name in reasons.CATEGORY.items()}
+
+
+def cut_category(marks, a, b):
+    """Category key of the first C mark over a..b whose reason names one, else None."""
+    for m in marks:
+        sp = sd._span(m) if m.get("mode") == "C" else None
+        reason = m.get("reason")
+        if sp and sp[0] < b and sp[1] > a and isinstance(reason, str) and ": " in reason:
+            key = KEY_OF.get(reason.split(": ", 1)[0])
+            if key:
+                return key
+    return None
+
+
 def apply_fixes(marks, fixes, dur):
     """A new snapshot: the marks with the fixes applied (never the live marks)."""
     out = [dict(m) for m in marks]
@@ -184,7 +208,9 @@ def apply_fixes(marks, fixes, dur):
         if f.get("kind") == "extend":
             out.append({"id": "fix-%d" % k, "mode": "C", "start": f["src"],
                         "end": round(min(dur, f["src"] + EXTEND), 3), "by": "claude",
-                        "unsure": True, "fix": "join"})
+                        "unsure": True, "conf": 0.5, "fix": "join",
+                        "reason": reasons.reason(f.get("category") or "nudity",
+                                                 "check the edges")})
         elif f.get("kind") == "cut":
             out.append({"id": "fix-%d" % k, "mode": "C", "start": f["start"], "end": f["end"],
                         "by": "claude", "unsure": True, "conf": 0.5, "fix": "picture",
@@ -207,14 +233,6 @@ def run_render(projdir, plan_file):
                    on_kill=lambda: sd._pkill("render_final.py", plan_file))
 
 
-def _float(v):
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if _num(f) else None
-
-
 def file_info(path):
     """{video, audio (codec names or None), vdur, adur, dur} of a container path (ffprobe)."""
     r = subprocess.run(["docker", "exec", ss.EDITOR, "ffprobe", "-v", "error", "-show_entries",
@@ -227,8 +245,8 @@ def file_info(path):
     v = next((s for s in streams if s.get("codec_type") == "video"), {})
     a = next((s for s in streams if s.get("codec_type") == "audio"), {})
     return {"video": v.get("codec_name"), "audio": a.get("codec_name"),
-            "vdur": _float(v.get("duration")), "adur": _float(a.get("duration")),
-            "dur": _float((j.get("format") or {}).get("duration"))}
+            "vdur": sd._float(v.get("duration"), None), "adur": sd._float(a.get("duration"), None),
+            "dur": sd._float((j.get("format") or {}).get("duration"), None)}
 
 
 def loudness(projdir, path, ranges):
@@ -320,6 +338,22 @@ def _ticked(req):
 
 # ---- impls ----
 
+def request_movie(req, proj):
+    """Container path of the request's movie (else the project's source file). It must
+    resolve, links followed, to a file inside /videos/in; anything else is refused."""
+    m = req.get("movie")
+    if not sd._text(m):
+        m = (proj.get("source") or {}).get("file")
+    if not sd._text(m):
+        raise cl.Invalid(["the render request names no movie"])
+    path = m if m.startswith("/") else IN_DIR + "/" + m
+    host_in = os.path.realpath(sd.host_path(IN_DIR))
+    real = os.path.realpath(sd.host_path(path))
+    if real == host_in or os.path.commonpath([real, host_in]) != host_in:
+        raise cl.Invalid(["movie %s is not in %s: not rendered" % (m, IN_DIR)])
+    return IN_DIR + "/" + os.path.relpath(real, host_in)
+
+
 def render_check_impl(projdir, req):
     marks = _snapshot(req)
     if not isinstance(req.get("approved_rev"), int):
@@ -328,7 +362,7 @@ def render_check_impl(projdir, req):
     if found:
         raise cl.Invalid(["%s at %s" % (b["why"], sd.mmss(b["t"])) for b in found])
     proj = projects.load(req["root"], req["slug"])
-    movie = sd._movie(req, proj)
+    movie = request_movie(req, proj)
     src = sd.probe(movie)
     if not (src["dur"] > 0 and src["w"] > 0 and src["h"] > 0):
         raise cl.Invalid(["ffprobe gave no duration/size for %s" % movie])
@@ -372,6 +406,22 @@ def _render_output(res, attempt, plan):
 
 def render_impl(projdir, req):
     ctx = _context(projdir, req)
+    try:
+        out = _render(projdir, req, ctx)
+    except cl.Invalid as e:
+        if ctx["attempt"] != 2:
+            raise
+        first = (ss._read_json(fix_path(projdir)) or {}).get("first") or {}
+        raise e.__class__(["First file %s was made and kept; the fixed render failed: %s"
+                           % (first.get("name") or "?", "; ".join(map(str, e.errors)))])
+    # recorded at once: a later step that stops the job never leaves a Clean file unrecorded
+    projects.add_render(req["root"], req["slug"],
+                        _entry(out["n"], out["file"], out["path"], ctx["chk"]["approved_rev"],
+                               out.get("length"), None))
+    return out
+
+
+def _render(projdir, req, ctx):
     chk, src, marks, attempt = ctx["chk"], ctx["src"], ctx["marks"], ctx["attempt"]
     area = (sd.picture_area(projdir, chk["movie"], src) if sd.has_pan(marks)
             else dict(sd.pan.FULL))
@@ -389,7 +439,11 @@ def render_impl(projdir, req):
     # a pending result (render_final.py stopped while publishing) is finished by render_final.py
     plan_file = ss._scratch(projdir, "render-plan-%d.json" % attempt)
     ss._write_json(plan_file, plan)
-    rc, tail = run_render(projdir, plan_file)
+    try:
+        rc, tail = run_render(projdir, plan_file)
+    except claude_step.StepTimeout:  # a second 12 h try would not finish either
+        raise cl.Stop(["render stopped after %d h; nothing was published"
+                       % (RENDER_TIMEOUT // 3600)])
     res = ss._read_json(result_file)
     if rc != 0 or not (isinstance(res, dict) and sd._text(res.get("path"))
                        and sd._text(res.get("name")) and isinstance(res.get("n"), int)
@@ -470,6 +524,7 @@ def _check_joins(projdir, req):
     length = _length(projdir, r)
     js = [{"id": "j%d" % i, "src": round(j["src"], 3), "out": round(j["out"], 3)}
           for i, j in enumerate(approval.joins(ctx["cuts"], ctx["dur"]), 1)]
+    cut_of = {round(b, 3): (a, b) for a, b in ctx["cuts"]}
     base = {"ok": True, "file": r["name"], "joins": js}
     if not js:
         return dict(base, asked=[], answers=[], failed=[], fixes=[], summary="no joins")
@@ -498,7 +553,11 @@ def _check_joins(projdir, req):
         elif not a["ok"]:
             failed.append("%s: %s" % (at, a["issue"]))
             if a["issue"] in FIXABLE_JOIN:
-                fixes.append({"kind": "extend", "src": j["src"]})
+                fix = {"kind": "extend", "src": j["src"]}
+                cat = cut_category(ctx["marks"], *cut_of.get(j["src"], (j["src"], j["src"])))
+                if cat:
+                    fix["category"] = cat
+                fixes.append(fix)
         if any(h["t0"] < j["out"] + JOIN_PAD and h["t1"] > j["out"] - JOIN_PAD for h in hits):
             failed.append("%s: swear heard" % at)
     keep = ("id", "ok", "issue", "conf")
@@ -530,14 +589,20 @@ def check_picture_impl(projdir, req):
               ("Pan may miss", [t for t in times if not inside(t, "B") and inside(t, "P")]))
     left = [t for t in times if not inside(t, "B") and not inside(t, "P")]
     lines, fixes = [], []
-    for label, ts in groups:  # Ed chose a blur or pan there: reported, never cut
+
+    def fix_cut(rg, **extra):
+        a, b = approval.src_time(rg["start"], cuts), approval.src_time(rg["end"], cuts)
+        fixes.append(dict({"kind": "cut", "start": round(max(0.0, a - HIT_PAD), 3),
+                           "end": round(min(dur, b + HIT_PAD), 3)}, **extra))
+    # ruling P21: Ed never sees nudity, so a missed blur or pan is cut in the fixed render
+    for label, ts in groups:
         for rg in V.hit_ranges(ts, length):
             lines.append((rg["start"], "%s at %s" % (label, where(rg, cuts))))
+            fix_cut(rg, missed=label.split()[0],
+                    film=round(approval.src_time(rg["start"], cuts), 3))
     for rg in V.hit_ranges(left, length):
         lines.append((rg["start"], "Possible nudity left in at %s" % where(rg, cuts)))
-        a, b = approval.src_time(rg["start"], cuts), approval.src_time(rg["end"], cuts)
-        fixes.append({"kind": "cut", "start": round(max(0.0, a - HIT_PAD), 3),
-                      "end": round(min(dur, b + HIT_PAD), 3)})
+        fix_cut(rg)
     failed = [line for _, line in sorted(lines, key=lambda x: x[0])]
     return {"ok": True, "file": r["name"], "step": step, "hits": len(times), "failed": failed,
             "fixes": fixes,
@@ -570,11 +635,18 @@ def render_report_impl(projdir, req):
                    "first": _entry(r["n"], r["file"], r["path"], approved, length, checks)}
             fix["first"]["name"] = r["name"]
             ss._write_json(fix_path(projdir), fix)
+        first = fix["first"]
+        projects.add_render(root, slug, {k: first.get(k) for k in (
+            "n", "file", "made_at", "approved_rev", "length", "checks")})
         raise cl.Rerun("render", "%d problems with a fix in %s: rendering once more"
                        % (len(fixes), r["name"]), keys=[FIX_KEY])
-    files, first_line = [], None
+    files, first_line, missed = [], None, []
     if r["attempt"] == 2:
-        first = (ss._read_json(fix_path(projdir)) or {}).get("first")
+        fix = ss._read_json(fix_path(projdir)) or {}
+        missed = ["%s at %s missed; cut instead" % (f["missed"], sd.mmss(f["film"]))
+                  for f in fix.get("fixes") or []
+                  if isinstance(f, dict) and f.get("missed") and _num(f.get("film"))]
+        first = fix.get("first")
         if isinstance(first, dict) and sd._text(first.get("file")):
             projects.add_render(root, slug, {k: first.get(k) for k in (
                 "n", "file", "made_at", "approved_rev", "length", "checks")})
@@ -590,6 +662,7 @@ def render_report_impl(projdir, req):
     needs = ["File: %s, %s" % (r["name"], clock(length))] + failed
     if first_line:
         needs.append(first_line)
+    needs += missed
     needs.append(MUSIC_ON if proj.get("music_tools") else MUSIC_OFF)
     if proj.get("rev") != approved:
         needs.append(REV_LINE % (approved, proj.get("rev")))
