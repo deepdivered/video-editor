@@ -28,7 +28,7 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
 
 ## Ed's decisions after talking it through (2026-12-16, later; NOT approved to build yet)
 - There are three job modes. Claude's scanning and checking always run in all of them:
-  1. **Normal**: when the job is done, Ed goes through it in the mark tool and starts the render himself. Open question: does Normal come with Claude's calls already set, or left open?
+  1. **Normal**: when the job is done, Ed goes through it in the mark tool and starts the render himself. Claude's calls come already set, and Ed fine-tunes them as needed (Ed).
   2. **Quick check**: Claude makes the calls, and Ed gets the gallery (cut edges plus unsure spots, blurred). The gallery has a Render button.
   3. **I'm feeling lucky**: Claude makes all calls, and it renders by itself.
 - The mark tool gets a **Gallery** button on each cut. It opens blurred frames around that cut's start and end every 0.5 s (blurring takes a minute or two). Keep/Skip moves the edge. The drag handles stay for the last frame or two.
