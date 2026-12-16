@@ -4,10 +4,11 @@ heavy_busy() names the heavy work already running (or None); ram_ok() says
 whether enough RAM is free. The runner waits on both before a heavy step.
 
 Busy means: a container named harvest-*, grid-*, bakeoff-* or stems* runs,
-or a render/scan process runs inside the video-editor container
+or a render/scan/Whisper process runs inside the video-editor container
 (editor_busy). The runner's own steps run one at a time and the guard is
 asked before a step starts, so editor_busy only sees work started outside
-the runner (a manual render or scan).
+the runner (a manual render or scan) or a runner script (word_times, scan2,
+draft, verify_draft) orphaned by a killed run.
 """
 import subprocess
 
@@ -15,7 +16,7 @@ import subprocess
 HEAVY_PREFIXES = ("harvest-", "grid-", "bakeoff-", "stems")
 
 EDITOR_CONTAINER = "video-editor"
-EDITOR_PATTERN = "ffmpeg|nude_scan|auto_blur|scenefind|whisper"
+EDITOR_PATTERN = "ffmpeg|nude_scan|auto_blur|scenefind|whisper|word_times|scan2|draft.py|verify_draft"
 
 
 def _editor_ps():

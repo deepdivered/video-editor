@@ -562,6 +562,16 @@ class GuardTest(unittest.TestCase):
             lambda: guard.editor_busy(ps=lambda: "7 python3 scenefind.py\n")]),
             "video-editor: 7 python3 scenefind.py")
 
+    def test_editor_pattern_covers_runner_scripts(self):
+        # M2: an orphaned Whisper/scan/draft process from a killed run must be waited for
+        import re
+        for cmd in ("python3 /work/tools/word_times.py --in a.mkv",
+                    "python3 /work/tools/scan2.py a.mkv",
+                    "python3 /work/tools/draft.py --project x",
+                    "python3 /work/tools/verify_draft.py x"):
+            self.assertTrue(re.search(guard.EDITOR_PATTERN, cmd), cmd)
+        self.assertFalse(re.search(guard.EDITOR_PATTERN, "bash -l"))
+
     def test_ram_ok(self):
         with tempfile.NamedTemporaryFile("w", suffix="meminfo", delete=False) as f:
             f.write("MemTotal:       32000000 kB\nMemFree:  100 kB\n"
