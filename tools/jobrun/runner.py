@@ -41,6 +41,19 @@ A gallery job (kind "gallery", ruling R3) never changes job.step, job.request or
 not add: the runner sets only "running", and a stop appends "Gallery not made: <why>" and puts
 back the state from before (the request's prev_state); publishing does the same on success.
 
+Pause (Task 5): a step that raises checklist.Paused(gallery id) (ask_ed in Normal and Quick
+check) parks the request in queue/waiting/ (the body gets waiting_for: <gallery id>), keeps the
+run folder, sets "waiting for you" with the Needs line "Gallery ready: <url>", and the lock is
+released. Before picking, every run checks (watch):
+  queue/waiting/  answer.json in the gallery folder -> back to queue/ (resumes at the paused
+                  step, which applies it); gallery or run folder gone -> failed/, "needs you",
+                  "Gallery gone: start the job again" (once: the request has left waiting/).
+  review galleries  job.gallery kind "review", not applied, answer.json there and no apply request
+                  for it in queue/, waiting/ or failed/ -> an "apply" request {gallery, prev_state}.
+                  APPLY_STEPS end in report ("ready"); render: true in the answer (Ed's Render
+                  click) then queues the render like the lucky auto render, extra {gallery: id}.
+  late answers    answer-late-*.json not yet in the gallery's .late-seen -> one Needs line.
+
 The try count is not kept across restarts: if the runner is killed during
 a step's second try, that step gets two fresh tries after the restart.
 
@@ -72,7 +85,8 @@ from jobrun import approval, guard  # noqa: E402
 import projects  # noqa: E402
 
 STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS,
-         "lucky": cl.LUCKY_STEPS, "render": cl.RENDER_STEPS, "gallery": cl.GALLERY_STEPS}
+         "lucky": cl.LUCKY_STEPS, "render": cl.RENDER_STEPS, "gallery": cl.GALLERY_STEPS,
+         "apply": cl.APPLY_STEPS}
 LOCK = ".running"
 BAD_FILE_WAIT = 30      # seconds an empty/unparseable request is retried
 GUARD_POLL = 60         # seconds between guard checks while waiting
@@ -80,6 +94,9 @@ QUEUE_POLL = 10         # seconds between queue checks in --loop
 MAX_NEEDS_TEXT = 600
 CLAUDE_RETRY_WAIT = 180  # seconds before a Claude step's second try (a busy/limited API)
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+WAITING = "waiting for you"
+GONE = "Gallery gone: start the job again"
+LATE_SEEN = ".late-seen"
 
 IMPLS = {}
 
@@ -137,13 +154,14 @@ def _move(path, sub):
     return dest
 
 
-def _auto_render(root, slug):
-    """After a lucky job: queue the render for the current marks, the way Approve & render
-    does (the runner is the only caller; never the page). A refusal or any error leaves the
-    job as it is plus one Needs line."""
+def _auto_render(root, slug, extra=None):
+    """After a lucky job (or an apply job whose answer has Ed's Render click): queue the render
+    for the current marks, the way Approve & render does (the runner is the only caller; never
+    the page). A refusal or any error leaves the job as it is plus one Needs line."""
     try:
         rev = projects.load(root, slug).get("rev", 0)
-        projects.queue_render(root, slug, rev, approval.blockers, extra={"lucky": True})
+        projects.queue_render(root, slug, rev, approval.blockers,
+                              extra={"lucky": True} if extra is None else extra)
         _say("[%s] auto render queued" % slug)
     except Exception as e:
         body = getattr(e, "body", None)
@@ -381,7 +399,8 @@ def _wait_guard(log, busy, ram_ok, sleep, poll):
 
 def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             sleep=time.sleep, poll=GUARD_POLL):
-    """Walk `steps` for one request. Returns 'done' or 'needs you'."""
+    """Walk `steps` for one request. Returns 'done', 'needs you' or 'waiting' (a step raised
+    checklist.Paused; req['waiting_for'] is then its gallery id)."""
     root, slug, projdir = req["root"], req["slug"], req["projdir"]
     total = len(steps)
 
@@ -421,7 +440,7 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             projects.job_update(root, slug, state="running")
         elif started:
             projects.job_update(root, slug, state="running", step=step.id)
-        elif req.get("kind") == "lucky":  # Lucky's report adds to the clean job's open needs
+        elif req.get("kind") in ("lucky", "apply"):  # their report adds to the open needs
             projects.job_update(root, slug, state="running", step=step.id)
             started = True
         else:  # clear old needs only when there is work to do
@@ -432,6 +451,7 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             return stop(step, ["no implementation for %s" % step.id])
         errors = None
         rerun = None
+        paused = None
         for attempt in (1, 2):
             if step.heavy:
                 _wait_guard(log, busy, ram_ok, sleep, poll)
@@ -442,6 +462,9 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                 break
             except cl.Rerun as r:
                 rerun = r
+                break
+            except cl.Paused as p:   # waits for Ed's gallery answer; nothing recorded
+                paused = p
                 break
             except cl.Stop as e:  # trying again would not help (e.g. a 12 h render timed out)
                 errors = e.errors or ["stopped"]
@@ -458,6 +481,14 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
                        "; ".join(map(str, errors))[:MAX_NEEDS_TEXT]))
                 if wait:
                     sleep(wait)
+        if paused is not None:
+            from jobrun import steps_gallery
+            url = steps_gallery.url_of(paused.gallery_id)
+            projects.add_needs(root, slug, [steps_gallery.READY + url])
+            projects.job_update(root, slug, state=WAITING, step=step.id,
+                                log="%d/%d %s: waiting for you: %s" % (step.n, total, step.id, url))
+            req["waiting_for"] = paused.gallery_id
+            return "waiting"
         if rerun is not None:
             reruns = _load_reruns(projdir)
             keys = rerun.keys or [step.id]
@@ -507,11 +538,169 @@ def _file_failed(root, path, slug, why):
     return "failed"
 
 
+# ---- waiting requests, review answers and late answers (Task 5) ----
+
+def _park(qd, path, body, gid):
+    """queue/<name> -> queue/waiting/<name> with waiting_for: gid. The new file is written
+    before the old one goes, so the film never looks idle (stale_busy)."""
+    dest = os.path.join(qd, "waiting", os.path.basename(path))
+    _write_json(dest, dict(body, waiting_for=gid))
+    os.unlink(path)
+
+
+def _gallery_dir(gid):
+    from jobrun import steps_gallery
+    if not (isinstance(gid, str) and gid and "/" not in gid and gid not in (".", "..")):
+        return None
+    return os.path.join(steps_gallery.SHOW_ROOT, gid)
+
+
+def _gallery_gone(root, path, slug, gid):
+    from jobrun import steps_gallery
+    name = os.path.basename(path)
+    _move(path, os.path.join("..", "failed"))   # queue/waiting/<name> -> queue/failed/<name>
+    _say("[%s] waiting request %s: gallery or run folder gone: moved to failed/" % (slug, name))
+    if _project_exists(root, slug):
+        if isinstance(gid, str) and gid:
+            projects.remove_needs(root, slug, [steps_gallery.READY + steps_gallery.url_of(gid)])
+        projects.add_needs(root, slug, [GONE])
+        projects.job_update(root, slug, state="needs you", request=name, log=GONE)
+
+
+def check_waiting(root):
+    """Each waiting request: answered -> back to queue/; gallery or run folder gone -> failed/."""
+    qd = os.path.join(root, "queue")
+    wd = os.path.join(qd, "waiting")
+    try:
+        names = sorted(n for n in os.listdir(wd) if n.endswith(".json") and not n.startswith("."))
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(wd, name)
+        try:
+            body = _read_request(path)
+        except FileNotFoundError:
+            continue
+        slug = body.get("slug") if body else None
+        gid = body.get("waiting_for") if body else None
+        gdir = _gallery_dir(gid)
+        try:
+            projdir = os.path.join(root, slug, "runs", name[:-len(".json")])
+        except TypeError:
+            projdir = None
+        if not (gdir and os.path.isdir(gdir) and projdir and os.path.isdir(projdir)):
+            _gallery_gone(root, path, slug, gid)
+        elif os.path.isfile(os.path.join(gdir, "answer.json")):
+            os.replace(path, os.path.join(qd, name))
+            _say("[%s] gallery answered: %s queued again" % (slug, name))
+            projects.job_update(root, slug, state="queued",
+                                log="gallery answered: the job goes on")
+
+
+def _project_slugs(root):
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    return [n for n in names if n != "queue" and not n.startswith(".")
+            and os.path.isfile(os.path.join(root, n, "project.json"))]
+
+
+def _apply_requested(qd, slug, gid):
+    for folder in (qd, os.path.join(qd, "waiting"), os.path.join(qd, "failed")):
+        for n in projects._requests_for(folder, slug):
+            if not n.endswith("-apply.json"):
+                continue
+            try:
+                body = _read_request(os.path.join(folder, n))
+            except FileNotFoundError:
+                continue
+            if body and body.get("gallery") == gid:
+                return True
+    return False
+
+
+def check_review(root, slug):
+    """A review gallery Ed answered -> one apply request (R3: the state never changes here)."""
+    job = projects.load(root, slug).get("job") or {}
+    g = job.get("gallery") if isinstance(job, dict) else None
+    if not (isinstance(g, dict) and g.get("kind") == "review" and g.get("applied") is False):
+        return
+    gdir = _gallery_dir(g.get("id"))
+    if not gdir or not os.path.isfile(os.path.join(gdir, "answer.json")):
+        return
+    qd = os.path.join(root, "queue")
+    if _apply_requested(qd, slug, g["id"]):
+        return
+    projects.queue_request(root, "apply", slug, {"gallery": g["id"], "prev_state": job.get("state")})
+    _say("[%s] gallery %s answered: apply queued" % (slug, g["id"]))
+
+
+def _late_seen(gdir):
+    try:
+        with open(os.path.join(gdir, LATE_SEEN), encoding="utf-8") as f:
+            return set(f.read().split())
+    except OSError:
+        return set()
+
+
+def check_late(root, slug, shows):
+    """One Needs line per late answer file not reported before (kept in <gallery>/.late-seen)."""
+    from jobrun import steps_gallery
+    for gid in shows:
+        if not gid.startswith(slug + "-"):
+            continue
+        gdir = os.path.join(steps_gallery.SHOW_ROOT, gid)
+        try:
+            late = sorted(n for n in os.listdir(gdir)
+                          if n.startswith("answer-late-") and n.endswith(".json"))
+        except OSError:
+            continue
+        new = [n for n in late if n not in _late_seen(gdir)]
+        if not new or (steps_gallery._read_dict(os.path.join(gdir, "gallery.json")) or {}).get(
+                "slug") != slug:
+            continue
+        projects.add_needs(root, slug, [steps_gallery.LATE])
+        projects.job_update(root, slug, log="%s (%s)" % (steps_gallery.LATE, ", ".join(new)))
+        with open(os.path.join(gdir, LATE_SEEN), "a", encoding="utf-8") as f:
+            f.write("".join(n + "\n" for n in new))
+
+
+def watch(root):
+    """The checks run before each pick; one that fails is logged and never stops the runner."""
+    from jobrun import steps_gallery
+    try:
+        check_waiting(root)
+    except Exception:
+        _say(traceback.format_exc())
+    try:
+        shows = sorted(os.listdir(steps_gallery.SHOW_ROOT))
+    except OSError:
+        shows = []
+    for slug in _project_slugs(root):
+        for fn in (lambda: check_review(root, slug), lambda: check_late(root, slug, shows)):
+            try:
+                fn()
+            except Exception:
+                _say(traceback.format_exc())
+
+
+def _applied_render(projdir):
+    """The apply job's gallery id when Ed's answer asked to render, else None."""
+    try:
+        with open(cl.out_path(projdir, cl.APPLY_STEPS[0]), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data.get("gallery") if isinstance(data, dict) and data.get("render") is True else None
+
+
 def run_once(root, impl=None, **opts):
     """Process at most one request.
 
     Returns None (queue empty), 'locked' (another runner holds the lock),
-    'done', 'needs you' or 'failed' (bad request or runner error).
+    'done', 'needs you', 'waiting' (parked for Ed's gallery answer) or 'failed' (bad request
+    or runner error).
     """
     impl = IMPLS if impl is None else impl
     qd = os.path.join(root, "queue")
@@ -520,6 +709,7 @@ def run_once(root, impl=None, **opts):
     if not acquire_lock(qd):
         return "locked"
     try:
+        watch(root)
         path = pick(qd)
         if path is None:
             return None
@@ -555,8 +745,16 @@ def run_once(root, impl=None, **opts):
             except Exception:
                 pass
             result = "failed"
+        if result == "waiting":
+            _park(qd, path, body, req["waiting_for"])
+            _say("[%s] waiting for Ed's gallery answer" % slug)
+            return result
         _move(path, "done" if result == "done" else "failed")
         _say("[%s] %s" % (slug, result))
+        if result == "done" and kind == "apply":
+            gid = _applied_render(projdir)
+            if gid:
+                _auto_render(root, slug, extra={"gallery": gid})
         if result == "done" and kind == "lucky":
             mode = cl.mode_of(body)
             if mode == "lucky":

@@ -535,6 +535,13 @@ def _requests_for(folder, slug):
     return out
 
 
+def _active_requests(root, slug):
+    """This film's requests that are queued, running (queue/) or waiting for Ed (queue/waiting/,
+    a job paused behind an ask gallery): while there is one, no new job for the film starts."""
+    qd = os.path.join(root, 'queue')
+    return _requests_for(qd, slug) + _requests_for(os.path.join(qd, 'waiting'), slug)
+
+
 def retry_request(root, slug):
     """Move the request of the job that needs you (job.request; the newest of this project's
     in queue/failed/ for a job that names none) back to queue/ (same name, so the runner
@@ -546,7 +553,7 @@ def retry_request(root, slug):
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
-        if _requests_for(qd, slug):
+        if _active_requests(root, slug):
             raise RetryRefused(409, 'a job for this film is already queued or running')
         if job.get('state') != 'needs you':
             raise RetryRefused(409, 'only a job that needs you can be retried')
@@ -579,18 +586,19 @@ class RenderRefused(Exception):
         self.code, self.body = code, body
 
 
-BUSY_STATES = ('running', 'queued', 'notes queued', 'render queued')
+BUSY_STATES = ('running', 'queued', 'notes queued', 'render queued', 'waiting for you')
 APPROVE_STATES = ('ready', 'rendered')
 JobRefused = RenderRefused   # the same answer for Send notes
 
 
 def stale_busy(root, slug, job):
-    """A busy job state with no request of this film in queue/ is left over (M3). The runner
+    """A busy job state with no request of this film in queue/ (or queue/waiting/, a job paused
+    for Ed's gallery answer) is left over (M3). The runner
     keeps a request in queue/ from before it sets "running" until after the job's last
     write, and every queueing writes the file before or with the state, under the project
     lock: so no file means nothing is queued or running for the film."""
     return (isinstance(job, dict) and job.get('state') in BUSY_STATES
-            and not _requests_for(os.path.join(root, 'queue'), slug))
+            and not _active_requests(root, slug))
 
 
 def job_view(root, slug, job):
@@ -616,7 +624,7 @@ def queue_notes(root, slug):
     request and job state "notes queued". Returns dict(snapshot, rev, ids, marks, request)."""
     with _lock(root, slug):
         job = dict(load(root, slug).get('job') or {})
-        if _requests_for(os.path.join(root, 'queue'), slug):
+        if _active_requests(root, slug):
             raise JobRefused(409, {'error': 'a job is running' if job.get('state') == 'running'
                                    else 'a job for this film is already queued or running'})
         snap = _notes_snapshot(root, slug)
@@ -641,7 +649,7 @@ def queue_render(root, slug, rev, blockers, extra=None):
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
-        if _requests_for(os.path.join(root, 'queue'), slug):  # a busy state alone may be left over (M3)
+        if _active_requests(root, slug):  # a busy state alone may be left over (M3)
             raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
         if not can_approve(root, slug, job):  # the page's canApprove
             raise RenderRefused(409, {'error': 'only a finished job (ready or rendered) can be approved'})
@@ -669,10 +677,9 @@ def queue_gallery(root, slug, mark=None, render_button=False):
     unknown or a left-over busy state); the gallery job puts it back when it publishes (R3), so
     the state is not changed here. Refused (RenderRefused) 409 when a request for the film is
     queued, running or waiting for Ed, 404 when mark names no cut. Returns the file name."""
-    qd = os.path.join(root, 'queue')
     with _lock(root, slug):
         proj = load(root, slug)
-        if _requests_for(qd, slug) or _requests_for(os.path.join(qd, 'waiting'), slug):
+        if _active_requests(root, slug):
             raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
         if mark is not None and not any(isinstance(m, dict) and m.get('id') == mark and m.get('mode') == 'C'
                                         for m in proj.get('marks') or []):

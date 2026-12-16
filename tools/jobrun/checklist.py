@@ -45,6 +45,16 @@ class Stop(Invalid):
     """A failure the runner does not try again (e.g. a 12 h render that timed out)."""
 
 
+class Paused(Exception):
+    """Raised by a step that waits for Ed's gallery answer (ask_ed). The runner parks the
+    request in queue/waiting/ and resumes the same step when the gallery's answer.json
+    appears; nothing is recorded for the step until then."""
+
+    def __init__(self, gallery_id):
+        self.gallery_id = gallery_id
+        super().__init__("waiting for Ed's answer in gallery %s" % gallery_id)
+
+
 class Rerun(Exception):
     """Raised by a step to ask the runner to apply reset_from(from_step).
 
@@ -151,12 +161,25 @@ NOTES_STEPS = _build([
 
 LUCKY_STEPS = _build([
     ("lucky_review", "batch", False),
+    ("ask_ed", "script", False),
     ("marks", "script", False),
     ("blur", "script", True),
     ("draft", "script", True),
     ("verify_mutes", "script", True),
     ("verify_picture", "script", True),
     ("lucky_recheck", "batch", False),
+    ("ask_ed2", "script", False),
+    ("report", "script", False),
+])
+
+# Ed's answer to a review gallery: applied, then a new draft and its checks; report sets ready
+APPLY_STEPS = _build([
+    ("gallery_apply", "script", False),
+    ("marks", "script", False),
+    ("blur", "script", True),
+    ("draft", "script", True),
+    ("verify_mutes", "script", True),
+    ("verify_picture", "script", True),
     ("report", "script", False),
 ])
 

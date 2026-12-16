@@ -46,6 +46,12 @@ class Base(unittest.TestCase):
         wait = mock.patch.object(runner, "CLAUDE_RETRY_WAIT", 0)
         wait.start()
         self.addCleanup(wait.stop)
+        from jobrun import steps_gallery
+        self.show = os.path.join(self._tmp.name, "show")
+        os.makedirs(self.show)
+        show = mock.patch.object(steps_gallery, "SHOW_ROOT", self.show)
+        show.start()
+        self.addCleanup(show.stop)
 
     def queue(self, kind="notes"):
         return projects.queue_request(self.root, kind, self.slug, {})
@@ -424,8 +430,12 @@ sys.exit(runner.main(["--once", "--root", root]))
 class LuckyStepsTest(unittest.TestCase):
     def test_lucky_steps_order(self):
         self.assertEqual([s.id for s in cl.LUCKY_STEPS],
-                         ["lucky_review", "marks", "blur", "draft", "verify_mutes",
-                          "verify_picture", "lucky_recheck", "report"])
+                         ["lucky_review", "ask_ed", "marks", "blur", "draft", "verify_mutes",
+                          "verify_picture", "lucky_recheck", "ask_ed2", "report"])
+        self.assertEqual([s.id for s in cl.APPLY_STEPS],
+                         ["gallery_apply", "marks", "blur", "draft", "verify_mutes",
+                          "verify_picture", "report"])
+        self.assertIs(runner.STEPS["apply"], cl.APPLY_STEPS)
         self.assertIs(runner.STEPS["lucky"], cl.LUCKY_STEPS)
         by = {s.id: s for s in cl.LUCKY_STEPS}
         self.assertEqual((by["lucky_review"].kind, by["lucky_recheck"].kind), ("batch", "batch"))
@@ -436,6 +446,7 @@ class LuckyStepsTest(unittest.TestCase):
     def test_verify_knows_lucky(self):
         from jobrun import verify
         self.assertIs(verify._steps("lucky"), cl.LUCKY_STEPS)
+        self.assertIs(verify._steps("apply"), cl.APPLY_STEPS)
 
 
 class LuckyNeedsTest(Base):
@@ -565,6 +576,259 @@ class AutoRenderTest(Base):
         impl["blur"] = lambda projdir, req: (_ for _ in ()).throw(RuntimeError("boom"))
         self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")
         self.assertEqual(self.renders(), [])
+
+
+LUCKY_IDS = [s.id for s in cl.LUCKY_STEPS]
+APPLY_IDS = [s.id for s in cl.APPLY_STEPS]
+
+
+class WaitingTest(Base):
+    """Task 5: an ask pause parks the request in queue/waiting/ until Ed answers."""
+
+    GID = "test-movie-ask-20261216T120000Z"
+
+    def gallery(self, gid=None, kind="ask", frames=()):
+        gid = gid or self.GID
+        d = os.path.join(self.show, gid)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "gallery.json"), "w") as f:
+            json.dump({"id": gid, "kind": kind, "slug": self.slug, "frames": list(frames)}, f)
+        return d
+
+    def answer(self, gid=None, name="answer.json", **body):
+        with open(os.path.join(self.show, gid or self.GID, name), "w") as f:
+            json.dump(dict({"render": False, "frames": []}, **body), f)
+
+    def pausing_impl(self, calls):
+        impl = ok_impl(calls, LUCKY_IDS)
+        answered = os.path.join(self.show, self.GID, "answer.json")
+
+        def ask_ed(projdir, req):
+            calls.append("ask_ed")
+            if not os.path.exists(answered):
+                self.gallery()
+                raise cl.Paused(self.GID)
+            return {"ok": True, "asked": 1, "lines": [], "needs": []}
+        impl["ask_ed"] = ask_ed
+        return impl
+
+    def waiting(self):
+        return sorted(os.listdir(os.path.join(self.qd, "waiting")))
+
+    def in_queue(self):
+        if not os.path.isdir(self.qd):
+            return []
+        return sorted(n for n in os.listdir(self.qd) if n.endswith(".json"))
+
+    def pause(self, calls=None):
+        calls = [] if calls is None else calls
+        path = projects.queue_request(self.root, "lucky", self.slug, {"mode": "quick"})
+        res = runner.run_once(self.root, self.pausing_impl(calls), **self.opts())
+        return path, res
+
+    def test_ask_pause_parks_request(self):
+        calls = []
+        path, res = self.pause(calls)
+        self.assertEqual(res, "waiting")
+        self.assertEqual(calls, ["lucky_review", "ask_ed"])
+        self.assertEqual(self.waiting(), [os.path.basename(path)])
+        self.assertEqual(self.in_queue(), [])
+        job = self.job()
+        self.assertEqual(job["state"], "waiting for you")
+        from jobrun import steps_gallery
+        self.assertIn("Gallery ready: " + steps_gallery.url_of(self.GID), job["needs"])
+        self.assertFalse(os.path.exists(os.path.join(self.qd, runner.LOCK)))  # lock released
+        self.assertTrue(os.path.isdir(self.projdir(path)))                  # run folder kept
+        # no quick-check gallery yet: the lucky job is not done
+        self.assertEqual([n for n in self.in_queue() if n.endswith("-gallery.json")], [])
+
+    def test_waiting_request_requeued_on_answer(self):
+        calls = []
+        path, _ = self.pause(calls)
+        name = os.path.basename(path)
+        self.assertIsNone(runner.run_once(self.root, self.pausing_impl(calls), **self.opts()))
+        self.assertEqual(self.waiting(), [name])                # no answer: stays parked
+        self.answer()
+        calls.clear()
+        res = runner.run_once(self.root, self.pausing_impl(calls), **self.opts())
+        self.assertEqual(res, "done")
+        self.assertEqual(calls, LUCKY_IDS[1:])                  # resumed at ask_ed
+        self.assertEqual(self.waiting(), [])
+        self.assertTrue(os.path.exists(os.path.join(self.qd, "done", name)))
+
+    def test_waiting_with_missing_gallery_fails_once(self):
+        import shutil
+        path, _ = self.pause()
+        name = os.path.basename(path)
+        shutil.rmtree(os.path.join(self.show, self.GID))
+        runner.watch(self.root)
+        self.assertEqual(self.waiting(), [])
+        self.assertTrue(os.path.exists(os.path.join(self.qd, "failed", name)))
+        job = self.job()
+        self.assertEqual(job["state"], "needs you")
+        self.assertEqual(job["needs"].count("Gallery gone: start the job again"), 1)
+        log = list(job["log"])
+        runner.watch(self.root)
+        runner.watch(self.root)
+        self.assertEqual(self.job()["log"], log)
+        self.assertEqual(self.job()["needs"].count("Gallery gone: start the job again"), 1)
+        # the run folder gone does the same
+        path2, _ = self.pause()
+        shutil.rmtree(self.projdir(path2))
+        runner.watch(self.root)
+        self.assertTrue(os.path.exists(os.path.join(self.qd, "failed", os.path.basename(path2))))
+
+    def test_other_jobs_run_while_waiting(self):
+        self.pause()
+        other = "other-film"
+        os.makedirs(os.path.join(self.root, other))
+        with open(os.path.join(self.root, other, "project.json"), "w") as f:
+            json.dump({"slug": other, "rev": 1, "marks": [], "job": {"state": "notes queued"}}, f)
+        projects.queue_request(self.root, "notes", other, {})
+        calls = []
+        self.assertEqual(runner.run_once(self.root, ok_impl(calls, NOTES_IDS), **self.opts()),
+                         "done")
+        self.assertEqual(calls, NOTES_IDS)
+        self.assertEqual(len(self.waiting()), 1)
+        # the waiting film refuses new work and is not a left-over busy state
+        job = self.job()
+        self.assertIn("waiting for you", projects.BUSY_STATES)
+        self.assertFalse(projects.stale_busy(self.root, self.slug, job))
+        for call in (lambda: projects.queue_notes(self.root, self.slug),
+                     lambda: projects.queue_render(self.root, self.slug, 3, lambda p: []),
+                     lambda: projects.queue_gallery(self.root, self.slug)):
+            with self.assertRaises(projects.RenderRefused) as cm:
+                call()
+            self.assertEqual(cm.exception.code, 409)
+        with self.assertRaises(projects.RetryRefused):
+            projects.retry_request(self.root, self.slug)
+
+    # ---- review galleries ----
+
+    RID = "test-movie-review-20261216T130000Z"
+
+    def review(self, answer=None, late=False, rid=None):
+        rid = rid or self.RID
+        path = projects._path(self.root, self.slug)
+        with open(path) as f:
+            proj = json.load(f)
+        proj["source"] = {"file": "/videos/in/Test Movie.mkv"}
+        with open(path, "w") as f:
+            json.dump(proj, f)
+        projects.save_marks(self.root, self.slug,
+                            [{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0}], None)
+        frames = [{"t": t, "label": "", "group": "g", "mark_id": "c1",
+                   "side": "start" if t < 102 else "end", "edge": 100.0 if t < 102 else 104.0,
+                   "file": "x.jpg", "hidden": None}
+                  for t in (99.0, 99.5, 100.0, 100.5, 103.5, 104.0, 104.5, 105.0)]
+        self.gallery(rid, kind="review", frames=frames)
+        from jobrun import steps_gallery
+        url = steps_gallery.url_of(rid)
+        projects.job_update(self.root, self.slug, state="ready", needs=["Gallery ready: " + url],
+                            gallery={"id": rid, "url": url, "kind": "review",
+                                     "made_at": "x", "applied": False})
+        if answer is not None:
+            self.answer(rid, **answer)
+        if late:
+            self.answer(rid, name="answer-late-20261216T1301.json",
+                        frames=[{"t": 99.0, "choice": "skip"}])
+
+    def apply_impl(self, calls):
+        from jobrun import steps_gallery
+        impl = ok_impl(calls, APPLY_IDS)
+        impl["gallery_apply"] = steps_gallery.gallery_apply_impl
+
+        def report(projdir, req):
+            calls.append("report")
+            projects.job_update(self.root, self.slug, state="ready", step="report")
+            return {"ok": True}
+        impl["report"] = report
+        return impl
+
+    def applies(self):
+        return [n for n in self.in_queue() if n.endswith("-apply.json")]
+
+    def renders(self):
+        return [n for n in self.in_queue() if n.endswith("-render.json")]
+
+    def run_apply(self):
+        from jobrun import steps_gallery
+        calls = []
+        with mock.patch.object(steps_gallery, "film_length", lambda movie: 600.0), \
+                mock.patch("jobrun.approval.blockers", lambda p: []):
+            res = runner.run_once(self.root, self.apply_impl(calls), **self.opts())
+        return res, calls
+
+    def test_review_answer_queues_apply_then_render_only_if_render_true(self):
+        self.review()
+        runner.watch(self.root)
+        self.assertEqual(self.applies(), [])                    # no answer yet
+        self.assertEqual(self.job()["state"], "ready")          # R3: a review never waits
+        self.answer(self.RID, frames=[{"t": 99.5, "choice": "skip"}, {"t": 100.0, "choice": "skip"}])
+        runner.watch(self.root)
+        runner.watch(self.root)
+        self.assertEqual(len(self.applies()), 1)
+        with open(os.path.join(self.qd, self.applies()[0])) as f:
+            body = json.load(f)
+        self.assertEqual((body["kind"], body["gallery"], body["prev_state"]),
+                         ("apply", self.RID, "ready"))
+        res, calls = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(calls, APPLY_IDS[1:])
+        marks = projects.load(self.root, self.slug)["marks"]
+        self.assertEqual([(m["start"], m["end"]) for m in marks], [(99.25, 104.0)])
+        job = self.job()
+        self.assertTrue(job["gallery"]["applied"])
+        self.assertEqual(job["state"], "ready")
+        self.assertFalse([n for n in job["needs"] if n.startswith("Gallery ready: ")])
+        names = os.listdir(os.path.join(self.show, self.RID))
+        self.assertNotIn("answer.json", names)
+        self.assertTrue([n for n in names if n.startswith("answer-applied-")])
+        self.assertEqual(self.renders(), [])                    # render false: no render
+        runner.watch(self.root)
+        self.assertEqual(self.applies(), [])                    # applied: never again
+
+        # the Render click (a new gallery): the same chain, then the render is queued with its id
+        rid2 = "test-movie-review-20261216T140000Z"
+        self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]}, rid=rid2)
+        import shutil   # both applies are stamped in the same second here: same run folder name
+        shutil.rmtree(os.path.join(self.root, self.slug, "runs"))
+        runner.watch(self.root)
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(len(self.renders()), 1)
+        with open(os.path.join(self.qd, self.renders()[0])) as f:
+            body = json.load(f)
+        self.assertEqual(body["gallery"], rid2)
+        self.assertEqual(self.job()["state"], "render queued")
+
+    def test_failed_apply_not_requeued(self):
+        self.review(answer={"frames": []})
+        runner.watch(self.root)
+        calls = []
+        impl = self.apply_impl(calls)
+        impl["marks"] = lambda projdir, req: {"ok": False}
+        from jobrun import steps_gallery
+        with mock.patch.object(steps_gallery, "film_length", lambda movie: 600.0):
+            self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "needs you")
+        runner.watch(self.root)
+        self.assertEqual(self.applies(), [])
+
+    def test_second_answer_not_applied(self):
+        self.review(answer={"frames": [{"t": 104.5, "choice": "skip"},
+                                       {"t": 105.0, "choice": "skip"}]}, late=True)
+        runner.watch(self.root)
+        line = "A later gallery answer was saved but not used"
+        self.assertEqual(self.job()["needs"].count(line), 1)
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        marks = projects.load(self.root, self.slug)["marks"]
+        self.assertEqual([(m["start"], m["end"]) for m in marks], [(100.0, 105.25)])  # 1st only
+        projects.remove_needs(self.root, self.slug, [line])
+        runner.watch(self.root)
+        self.assertNotIn(line, self.job()["needs"])             # once per file
+        self.assertTrue(os.path.exists(os.path.join(self.show, self.RID,
+                                                    "answer-late-20261216T1301.json")))
 
 
 class PickTest(Base):

@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved)))
         runner._load_impls()
         self.req = {"kind": "lucky", "slug": self.slug, "movie": MOVIE, "root": self.root,
-                    "projdir": self.projdir, "request_id": "req1"}
+                    "projdir": self.projdir, "request_id": "req1", "mode": "lucky"}
         self.asked = []
         self.replies = {}      # id -> answer fields (default: keep as is)
 
@@ -132,7 +132,7 @@ class StepsTest(Base):
         after = self.marks()
         n = len(self.asked)
         # a restart: the recorded output is valid, so the runner never runs the step again
-        self.assertEqual(cl.next_step(self.projdir, cl.LUCKY_STEPS).id, "marks")
+        self.assertEqual(cl.next_step(self.projdir, cl.LUCKY_STEPS).id, "ask_ed")
         self.assertEqual((self.marks(), len(self.asked)), (after, n))
 
     def test_cut_whose_edge_moved_while_queued_is_skipped(self):
@@ -224,6 +224,152 @@ class StepsTest(Base):
                                      recheck="yes", batch_file="/b.json", batch_ids="[]"))
         self.assertIn("Recheck: yes", text)
         self.assertIn("/m.mkv", text)
+
+
+class AskEd(Base):
+    """Normal and Quick check: Claude's unsure answers wait for Ed's gallery (Task 5)."""
+
+    def setUp(self):
+        super().setUp()
+        from jobrun import steps_gallery
+        self.G = steps_gallery
+        self.show = os.path.join(self._tmp.name, "show")
+        os.makedirs(self.show)
+        self.builds = []
+        for name, fn in (("SHOW_ROOT", self.show), ("build_gallery", self.fake_build),
+                         ("film_length", lambda movie: 600.0)):
+            p = mock.patch.object(steps_gallery, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+        self.req = dict(self.req, mode="quick")
+
+    def fake_build(self, projdir, req, frames, question, render_button, kind="review"):
+        gid = "%s-%s-2026121%dT000000Z" % (req["slug"], kind, len(self.builds))
+        self.builds.append({"frames": frames, "question": question,
+                            "render_button": render_button, "kind": kind})
+        d = os.path.join(self.show, gid)
+        os.makedirs(d)
+        shown = [dict(f, label="", file="x.jpg", hidden=None) for f in frames]
+        with open(os.path.join(d, "gallery.json"), "w") as f:
+            json.dump({"id": gid, "kind": kind, "slug": req["slug"], "frames": shown}, f)
+        return {"id": gid, "url": self.G.url_of(gid), "dir": d, "shown": len(frames), "hidden": 0}
+
+    def answer(self, gid, pick):
+        with open(os.path.join(self.show, gid, "gallery.json")) as f:
+            frames = json.load(f)["frames"]
+        rows = [{"t": fr["t"], "choice": pick(fr), "note": "", "dots": []} for fr in frames]
+        with open(os.path.join(self.show, gid, "answer.json"), "w") as f:
+            json.dump({"render": False, "frames": rows}, f)
+
+    def review_with_unsure(self):
+        self.put_marks([flag("f", 10, 12), leave("l", 50, 60)])
+        self.replies = {"f": {"decision": "cut", "unsure": True},
+                        "l": {"decision": "remove", "unsure": True}}
+        return self.run_step("lucky_review")
+
+    def test_quick_unsure_held_back_lucky_applied(self):
+        data = self.review_with_unsure()
+        self.assertEqual([i["id"] for i in data["ask"]], ["f", "l"])
+        self.assertEqual(data["needs"], [])
+        self.assertEqual(self.marks(), [flag("f", 10, 12), leave("l", 50, 60)])   # nothing yet
+        # normal holds back too
+        self.req = dict(self.req, mode="normal")
+        self.assertEqual(len(self.review_with_unsure()["ask"]), 2)
+        # lucky applies them as before: unsure = cut
+        self.req = dict(self.req, mode="lucky")
+        data = self.review_with_unsure()
+        self.assertEqual(data["ask"], [])
+        self.assertEqual(len(data["needs"]), 2)
+        self.assertTrue(any(m.get("unsure") for m in self.marks()))
+        self.assertIn("l", [m["id"] for m in self.marks()])
+
+    def test_ask_ed_no_items(self):
+        self.put_marks([flag("f", 10, 12)])
+        self.replies = {"f": {"decision": "cut"}}
+        self.run_step("lucky_review")
+        data = self.run_step("ask_ed")
+        self.assertEqual((data["ok"], data["asked"]), (True, 0))
+        self.assertEqual(self.builds, [])
+
+    def test_ask_ed_pauses_with_gallery(self):
+        self.review_with_unsure()
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        gid = cm.exception.gallery_id
+        self.assertIn("-ask-", gid)
+        b = self.builds[0]
+        self.assertEqual((b["kind"], b["render_button"], b["question"]),
+                         ("ask", False, "Claude is still unsure here: Keep or Skip?"))
+        self.assertEqual({f["mark_id"] for f in b["frames"]}, {"f", "l"})
+        with open(os.path.join(self.projdir, "scratch", "ask_ed.json")) as f:
+            self.assertEqual(json.load(f)["gallery_id"], gid)
+        # resumed with no answer yet: paused again, nothing rebuilt, nothing recorded
+        with self.assertRaises(cl.Paused) as cm2:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.assertEqual((cm2.exception.gallery_id, len(self.builds)), (gid, 1))
+        self.assertEqual(cl.next_step(self.projdir, cl.LUCKY_STEPS).id, "ask_ed")
+        # the gallery folder was cleaned away: a retry builds a new one
+        import shutil
+        shutil.rmtree(os.path.join(self.show, gid))
+        with self.assertRaises(cl.Paused):
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.assertEqual(len(self.builds), 2)
+
+    def test_ask_ed_applies_answer_on_resume(self):
+        self.review_with_unsure()
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        gid = cm.exception.gallery_id
+        projects.add_needs(self.root, self.slug, ["Gallery ready: " + self.G.url_of(gid)])
+        # Ed: the flag frames all Keep but one left blank; the cut all Skip
+        self.answer(gid, lambda fr: (None if fr["t"] == 12.5 else "keep") if fr["mark_id"] == "f"
+                    else "skip")
+        data = self.run_step("ask_ed")
+        self.assertEqual((data["ok"], data["asked"]), (True, 2))
+        self.assertTrue(data["lines"])
+        ms = {m["id"]: m for m in self.marks()}
+        # the cut Ed fully answered stays, decided by Ed: touched, so a later pass leaves it
+        self.assertTrue(ms["l"]["touched"])
+        self.assertLessEqual(ms["l"]["start"], 50.0)
+        # the flag was partly answered: Claude's unsure rule cuts it
+        self.assertEqual(ms["f"]["status"], "done")
+        self.assertTrue(any(m.get("unsure") and m["mode"] == "C" for m in ms.values()))
+        self.assertIn("Gallery: 0:10.0 not fully answered; Claude's unsure rule cut it",
+                      data["lines"])
+        job = projects.load(self.root, self.slug)["job"]
+        self.assertNotIn("Gallery ready: " + self.G.url_of(gid), job["needs"])
+        self.assertTrue(any("not fully answered" in l for l in job["log"]))
+        # the recorded output stands: a resume never applies it twice
+        self.assertEqual(cl.next_step(self.projdir, cl.LUCKY_STEPS).id, "marks")
+        again = runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.assertEqual(again, data)
+
+    def test_ask_ed_mark_changed_while_waiting(self):
+        self.review_with_unsure()
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        ms = self.marks()
+        ms[1]["start"] = 49.0                    # Ed dragged the cut while the job waited
+        self.put_marks(ms)
+        self.answer(cm.exception.gallery_id, lambda fr: "keep")
+        data = self.run_step("ask_ed")
+        self.assertIn("Gallery answer for 0:50.0 not applied: you changed this mark", data["lines"])
+        self.assertIn("Gallery answer for 0:50.0 not applied: you changed this mark", data["needs"])
+        self.assertEqual({m["id"]: m for m in self.marks()}["l"]["start"], 49.0)
+
+    def test_ask_ed2_after_recheck(self):
+        self.put_marks([flag("f1", 10, 12)])
+        self.run_step("lucky_review")
+        self.put_marks(self.marks() + [flag("f2", 200, 203)])
+        self.replies = {"f2": {"decision": "cut", "unsure": True}}
+        data = self.run_step("lucky_recheck")
+        self.assertEqual([i["id"] for i in data["ask"]], ["f2"])
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed2"](self.projdir, self.req)
+        self.answer(cm.exception.gallery_id, lambda fr: "keep")
+        out = self.run_step("ask_ed2")
+        self.assertEqual(out["asked"], 1)
+        self.assertEqual({m["id"]: m for m in self.marks()}["f2"]["status"], "ok")
 
 
 class ValidatorEdges(unittest.TestCase):

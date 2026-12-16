@@ -129,7 +129,7 @@ ORIG_W = 960          # px: original frames saved for Claude
 CLAUDE_TIMEOUT = 900
 FRAME_TIMEOUT = 120
 STEPS = {"clean": cl.CLEAN_STEPS, "notes": cl.NOTES_STEPS,
-         "lucky": cl.LUCKY_STEPS}
+         "lucky": cl.LUCKY_STEPS, "apply": cl.APPLY_STEPS}
 
 
 def _span(m):
@@ -956,7 +956,7 @@ def _rescan(projdir, proj, draft, step, dur, req, built=None):
     excluded = sd._merged([list(_span(m)) for m in pic if m["mode"] in ("C", "B")])
     full = outside(excluded, dur)
     stamp = _cache_stamp(req, proj) if built is not None else None
-    cache = _read_cache(req, stamp) if req.get("kind") in ("notes", "lucky") else None
+    cache = _read_cache(req, stamp) if req.get("kind") in ("notes", "lucky", "apply") else None
     times = []
     if cache:
         spans = changed_spans(cache["marks"], pic)

@@ -18,6 +18,9 @@ gallery_publish copies the shown frames to SHOW_ROOT/<id>/, writes gallery.json 
 
 build_gallery(projdir, req, frames, question, render_button) does grab, blur and publish of the
 files in one call (no project change) for callers outside the gallery job.
+gallery_apply   (the apply job, ruling R3) applies Ed's answer.json to a review gallery with
+        gallery.apply_answer in one update_marks, sets job.gallery.applied, keeps the answer as
+        answer-applied-<stamp>.json and drops the Ready line. render: the answer's Render click.
 Ed never sees an unblurred breast, butt, penis or vagina; only claude -p reads raw frames.
 """
 import datetime
@@ -400,6 +403,90 @@ def gallery_publish_impl(projdir, req):
             "summary": "%d shown, %d hidden: %s" % (res["shown"], res["hidden"], res["url"])}
 
 
+# ---- Ed's answer to a review gallery (the apply job's first step) ----
+
+LATE = "A later gallery answer was saved but not used"
+
+
+def _read_dict(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _finish_apply(root, slug, gid, out):
+    """job.gallery applied, answer.json kept as answer-applied-<stamp>.json, Ready line gone.
+    Safe to run again (a resume after a restart)."""
+    g = (projects.load(root, slug).get("job") or {}).get("gallery")
+    if isinstance(g, dict) and g.get("id") == gid and g.get("applied") is not True:
+        projects.job_update(root, slug, gallery=dict(g, applied=True))
+    ans = os.path.join(SHOW_ROOT, gid, "answer.json")
+    if os.path.exists(ans):
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        os.replace(ans, os.path.join(SHOW_ROOT, gid, "answer-applied-%s.json" % stamp))
+    projects.remove_needs(root, slug, [READY + url_of(gid)])
+    return out
+
+
+def gallery_apply_impl(projdir, req):
+    """apply_answer on the live marks in one update_marks; Ed-changed C marks get touched.
+    Output {ok, gallery, lines, needs, render}; kept in scratch/gallery/apply.json first, so a
+    resume never applies the answer twice."""
+    root, slug = req["root"], req["slug"]
+    gid = req.get("gallery")
+    if not (isinstance(gid, str) and gid and "/" not in gid and gid not in (".", "..")):
+        raise cl.Stop(["an apply request needs a gallery id"])
+    recp = _folder(projdir, "apply.json")
+    rec = _read_dict(recp)
+    if rec and isinstance(rec.get("out"), dict):
+        return _finish_apply(root, slug, gid, rec["out"])
+    gdir = os.path.join(SHOW_ROOT, gid)
+    shown = _read_dict(os.path.join(gdir, "gallery.json"))
+    answer = _read_dict(os.path.join(gdir, "answer.json"))
+    if shown is None or answer is None:
+        raise cl.Stop(["gallery %s or its answer is gone" % gid])
+    movie = _movie(projects.load(root, slug))
+    length = film_length(movie)
+    if not length:
+        raise cl.Invalid(["could not read the film's length: %s" % movie])
+    frames = [f for f in shown.get("frames") or [] if isinstance(f, dict)]
+    got = {"lines": []}
+
+    def fn(marks):
+        after, lines = gallery.apply_answer(marks, frames, answer, length)
+        got["lines"] = lines
+        return gallery.touch_changed(marks, after)
+    projects.update_marks(root, slug, fn)
+    lines = got["lines"]
+    needs = [l for l in lines if l.startswith("Marks changed")]
+    out = {"ok": True, "gallery": gid, "lines": lines, "needs": needs,
+           "render": answer.get("render") is True,
+           "summary": "%d change%s from the gallery" % (len(lines), "" if len(lines) == 1 else "s")}
+    os.makedirs(os.path.dirname(recp), exist_ok=True)
+    _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
+    if needs:
+        projects.add_needs(root, slug, needs)
+    if lines:
+        projects.job_update(root, slug, log=lines)
+    return _finish_apply(root, slug, gid, out)
+
+
+def validate_apply(data, projdir):
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ["output must have ok: true"]
+    e = []
+    for k in ("lines", "needs"):
+        v = data.get(k)
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            e.append("%s must be a list of strings" % k)
+    if not isinstance(data.get("render"), bool):
+        e.append("render must be true or false")
+    return e
+
+
 # ---- validators ----
 
 def _frames_ok(frames):
@@ -438,9 +525,9 @@ def validate_publish(data, projdir):
 
 
 IMPLS = {"gallery_frames": gallery_frames_impl, "gallery_blur": gallery_blur_impl,
-         "gallery_publish": gallery_publish_impl}
+         "gallery_publish": gallery_publish_impl, "gallery_apply": gallery_apply_impl}
 VALIDATORS = {"gallery_frames": validate_frames, "gallery_blur": validate_blur,
-              "gallery_publish": validate_publish}
+              "gallery_publish": validate_publish, "gallery_apply": validate_apply}
 
 
 def register(register_impl):

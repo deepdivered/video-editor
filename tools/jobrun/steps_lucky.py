@@ -13,6 +13,19 @@ lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would 
 lucky_recheck the same over only the flags whose ids lucky_review did not ask about
         (flags made since, by the marks and blur steps), recheck "yes", apply_lucky(recheck=True)
         (no split), no redraft.
+In mode "normal" and "quick" an answer with unsure: true is held back, not applied: its item goes
+in the output's "ask" list for the next step. Mode "lucky" applies it as before (unsure = cut).
+
+ask_ed / ask_ed2 (after lucky_review / lucky_recheck) ask Ed about the held-back items:
+        none -> {ok, asked: 0}. Else the first call builds an ask gallery
+        (steps_gallery.build_gallery, kind "ask", gallery.ask_frames, no Render button), keeps
+        {gallery_id} in scratch/<step>.json and raises checklist.Paused: the runner parks the
+        request until Ed answers. A resume with no answer.json raises Paused again (no rebuild;
+        a gallery folder that is gone is built again). With the answer: gallery.apply_ask and then
+        lucky.apply_lucky on its unsure answers (the partly answered items: unsure = cut), in ONE
+        projects.update_marks call. Every C mark Ed's cells changed or decided gets touched: true,
+        so a later lucky pass leaves it alone. Output {ok, asked, lines, needs}; the output is
+        also kept in the scratch record, so a resume never applies the answer twice.
 Lines and notes may say plainly what is seen (Ed 2026-12-16); Ed is never shown unblurred nude frames.
 """
 import json
@@ -21,6 +34,7 @@ import os
 from jobrun import approval
 from jobrun import checklist as cl
 from jobrun import claude_step
+from jobrun import gallery
 from jobrun import lucky
 from jobrun import steps_scene
 import projects
@@ -43,16 +57,20 @@ def _items(marks):
     return out
 
 
-def _reviewed_ids(projdir):
-    step = next(s for s in cl.LUCKY_STEPS if s.id == "lucky_review")
+def _recorded(projdir, step_id):
+    step = next(s for s in cl.LUCKY_STEPS if s.id == step_id)
     try:
         with open(cl.out_path(projdir, step), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         data = None
     if not isinstance(data, dict) or not isinstance(data.get("ids"), list):
-        raise cl.Invalid(["no recorded output from step lucky_review"])
-    return set(data["ids"])
+        raise cl.Invalid(["no recorded output from step %s" % step_id])
+    return data
+
+
+def _reviewed_ids(projdir):
+    return set(_recorded(projdir, "lucky_review")["ids"])
 
 
 def _key(i):
@@ -60,17 +78,23 @@ def _key(i):
     return (i["id"], i["kind"], round(float(i["start"]), 3), round(float(i["end"]), 3))
 
 
-def _apply(root, slug, items, answers, recheck, dur=None):
-    """Apply every answer in one locked update_marks; (lines, needs, changed)."""
-    res = {"lines": [], "needs": [], "changed": 0}
+def _apply(root, slug, items, answers, recheck, dur=None, hold=False):
+    """Apply every answer in one locked update_marks; (lines, needs, changed, ask).
+    hold: unsure answers are not applied; their (still live) items come back in ask."""
+    res = {"lines": [], "needs": [], "changed": 0, "ask": []}
 
     def fn(marks):
-        for k in ("lines", "needs"):
+        for k in ("lines", "needs", "ask"):
             del res[k][:]
         live = {_key(i) for i in lucky.lucky_items(marks)}
         asked = [i for i in items if _key(i) in live]
+        by_id = {i["id"]: i for i in asked}
         before = {m.get("id"): m for m in marks if isinstance(m, dict)}
         for a in answers:   # one at a time, so an unsure answer's own lines are known
+            if hold and a.get("unsure") is True:
+                if a.get("id") in by_id:
+                    res["ask"].append(by_id[a["id"]])
+                continue
             marks, ln = lucky.apply_lucky(marks, asked, [a], recheck=recheck, dur=dur)
             res["lines"] += ln
             if a.get("unsure") is True:
@@ -80,14 +104,18 @@ def _apply(root, slug, items, answers, recheck, dur=None):
         res["changed"] = sum(1 for i in ids if after.get(i) != before.get(i))
         return marks
     projects.update_marks(root, slug, fn)
-    return res["lines"], res["needs"], res["changed"]
+    return res["lines"], res["needs"], res["changed"], res["ask"]
+
+
+def _movie(req, proj):
+    src = (proj.get("source") or {}).get("file")
+    return src if _text(src) else CONTAINER_IN + "/" + str(req.get("movie"))
 
 
 def _run(step_id, projdir, req, recheck):
     root, slug = req["root"], req["slug"]
     proj = projects.load(root, slug)
-    src = (proj.get("source") or {}).get("file")
-    movie = src if _text(src) else CONTAINER_IN + "/" + str(req.get("movie"))
+    movie = _movie(req, proj)
     items = _items(proj.get("marks") or [])
     if recheck:
         seen = _reviewed_ids(projdir)
@@ -97,12 +125,15 @@ def _run(step_id, projdir, req, recheck):
                                    projdir)
     dur = (steps_scene.film_duration(movie)
            if any(i["kind"] == "edges" for i in items) else None)
-    lines, needs, changed = _apply(root, slug, items, data["answers"], recheck, dur)
+    hold = cl.mode_of(req) != "lucky"   # Normal and Quick check ask Ed instead
+    lines, needs, changed, ask = _apply(root, slug, items, data["answers"], recheck, dur, hold)
     if needs:
         projects.add_needs(root, slug, needs)
+    summary = "%d checked, %d changed" % (len(items), changed)
+    if ask:
+        summary += ", %d for Ed" % len(ask)
     return {"ok": True, "items": len(items), "ids": [i["id"] for i in items],
-            "lines": lines, "needs": needs,
-            "summary": "%d checked, %d changed" % (len(items), changed)}
+            "lines": lines, "needs": needs, "ask": ask, "summary": summary}
 
 
 def lucky_review_impl(projdir, req):
@@ -111,6 +142,113 @@ def lucky_review_impl(projdir, req):
 
 def lucky_recheck_impl(projdir, req):
     return _run("lucky_recheck", projdir, req, True)
+
+
+# ---- ask Ed (Normal and Quick check) ----
+
+QUESTION = "Claude is still unsure here: Keep or Skip?"
+ASK_FROM = {"ask_ed": ("lucky_review", False), "ask_ed2": ("lucky_recheck", True)}
+
+
+def _record_path(projdir, step_id):
+    return os.path.join(projdir, "scratch", step_id + ".json")
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _ask(step_id, projdir, req):
+    from jobrun import steps_gallery
+    root, slug = req["root"], req["slug"]
+    src, recheck = ASK_FROM[step_id]
+    items = [i for i in _recorded(projdir, src).get("ask") or [] if isinstance(i, dict)]
+    if not items:
+        return {"ok": True, "asked": 0, "lines": [], "needs": [], "summary": "nothing to ask"}
+    path = _record_path(projdir, step_id)
+    rec = _read(path) or {}
+    if isinstance(rec.get("out"), dict):        # applied before a restart: never twice
+        return rec["out"]
+    gid = rec.get("gallery_id")
+    gdir = os.path.join(steps_gallery.SHOW_ROOT, gid) if isinstance(gid, str) and gid else None
+    if gdir is None or not os.path.isdir(gdir):
+        movie = _movie(req, projects.load(root, slug))
+        length = steps_gallery.film_length(movie)
+        if not length:
+            raise cl.Invalid(["could not read the film's length: %s" % movie])
+        res = steps_gallery.build_gallery(projdir, req, gallery.ask_frames(items, length),
+                                          QUESTION, False, kind="ask")
+        _write(path, {"gallery_id": res["id"], "url": res["url"], "length": length})
+        raise cl.Paused(res["id"])
+    answer = _read(os.path.join(gdir, "answer.json"))
+    if answer is None:
+        raise cl.Paused(gid)
+    shown = _read(os.path.join(gdir, "gallery.json")) or {}
+    frames = [f for f in shown.get("frames") or [] if isinstance(f, dict)]
+    length = rec.get("length") or steps_gallery.film_length(_movie(req, projects.load(root, slug)))
+    got = {"lines": [], "needs": []}
+
+    def fn(marks):
+        # every item goes to apply_ask: one Ed changed while the job waited gets its own line
+        by_id = {m.get("id"): m for m in marks if isinstance(m, dict)}
+        after, lines, unsure = gallery.apply_ask(marks, items, frames, answer, length)
+        left = {a["id"] for a in unsure}
+        decided = {i["id"] for i in items if i["id"] not in left
+                   and gallery._unchanged(by_id.get(i["id"]), i)}
+        gallery.touch_changed(marks, after, decided)
+        after, more = lucky.apply_lucky(after, items, unsure, recheck=recheck, dur=length)
+        got["lines"] = lines + more
+        # for Ed to check: moved or not-applied marks, and Claude's unsure cuts (as in lucky)
+        got["needs"] = [l for l in lines if l.startswith(("Marks changed", "Gallery answer for"))
+                        or "not fully answered" in l] + more
+        return after
+    projects.update_marks(root, slug, fn)
+    out = {"ok": True, "asked": len(items), "gallery": gid, "lines": got["lines"],
+           "needs": got["needs"], "summary": "%d asked, answer applied" % len(items)}
+    _write(path, dict(rec, out=out))
+    ready = steps_gallery.READY + steps_gallery.url_of(gid)
+    projects.remove_needs(root, slug, [ready])
+    if got["needs"]:
+        projects.add_needs(root, slug, got["needs"])
+    if got["lines"]:
+        projects.job_update(root, slug, log=got["lines"])
+    return out
+
+
+def ask_ed_impl(projdir, req):
+    return _ask("ask_ed", projdir, req)
+
+
+def ask_ed2_impl(projdir, req):
+    return _ask("ask_ed2", projdir, req)
+
+
+def validate_ask(data, projdir):
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        return ["output must have ok: true"]
+    e = []
+    if not isinstance(data.get("asked"), int) or isinstance(data.get("asked"), bool):
+        e.append("asked must be a number")
+    for k in ("lines", "needs"):
+        v = data.get(k)
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            e.append("%s must be a list of strings" % k)
+    return e
 
 
 def validate_lucky(data, projdir):
@@ -126,10 +264,13 @@ def validate_lucky(data, projdir):
     return e
 
 
-IMPLS = {"lucky_review": lucky_review_impl, "lucky_recheck": lucky_recheck_impl}
+IMPLS = {"lucky_review": lucky_review_impl, "lucky_recheck": lucky_recheck_impl,
+         "ask_ed": ask_ed_impl, "ask_ed2": ask_ed2_impl}
+VALIDATORS = {"lucky_review": validate_lucky, "lucky_recheck": validate_lucky,
+              "ask_ed": validate_ask, "ask_ed2": validate_ask}
 
 
 def register(register_impl):
     for sid, fn in IMPLS.items():
         register_impl(sid, fn)
-        cl.register(sid, validate_lucky)
+        cl.register(sid, VALIDATORS[sid])

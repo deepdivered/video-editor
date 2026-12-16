@@ -5,8 +5,9 @@ ask_frames(items, length): frames over each unsure lucky item.
 cap(frames): at most MAX_GALLERY_FRAMES, thinned evenly per group.
 apply_answer(marks, frames, answer, length): Ed's Keep/Skip moves the cuts -> (marks, lines).
 apply_ask(marks, items, frames, answer, length): Ed's answer for a paused lucky step. A fully
-answered item gets Ed's exact cells; a partly answered one comes back as an unsure lucky answer
-for the caller's lucky.apply_lucky -> (marks, lines, answers).
+answered item gets Ed's exact cells; a partly answered one gets only its Skip cells and comes back
+as an unsure lucky answer for the caller's lucky.apply_lucky -> (marks, lines, answers).
+touch_changed(before, after, decided): touched: true on the C marks Ed's cells changed or decided.
 
 A frame dict: {"t", "group", "mark_id", "side": "start"|"end"|"spot", "edge"}; "edge" is the
 cut edge (or the spot's start) the frame was made from, so a later answer can tell when the
@@ -391,6 +392,20 @@ def _rebuild(marks, keep, skip):
     return out + extra, lines
 
 
+def touch_changed(before, after, decided=()):
+    """after with touched: true on every C mark that is new, has a new span, or whose id is in
+    decided (Ed's cells settled it), so a later lucky pass leaves Ed's answer alone. Changes
+    after in place and returns it."""
+    old = {m.get("id"): (m.get("start"), m.get("end")) for m in before or [] if isinstance(m, dict)}
+    for m in after:
+        if not (isinstance(m, dict) and m.get("mode") == "C"):
+            continue
+        mid = m.get("id")
+        if mid not in old or old[mid] != (m.get("start"), m.get("end")) or mid in decided:
+            m["touched"] = True
+    return after
+
+
 # ---- paused lucky step ----
 
 def _unchanged(m, item):
@@ -402,7 +417,8 @@ def _unchanged(m, item):
 
 def apply_ask(marks, items, frames, answer, length):
     """Fully answered items: Ed's cells applied exactly (Skip adds cut, Keep removes it; a flag
-    becomes status "ok"). Partly answered: an unsure lucky answer is returned instead."""
+    becomes status "ok"). Partly answered: its Skip cells are applied and an unsure lucky answer
+    is returned for the rest."""
     marks = copy.deepcopy(list(marks or []))
     rows = _choices(frames, answer)
     cells = _cells(frames, length)
@@ -422,6 +438,10 @@ def apply_ask(marks, items, frames, answer, length):
             continue
         mine = [t for t in cells if s - ASK_PAD - EPS <= t <= e + ASK_PAD + EPS]
         if not mine or any(t not in chosen for t in mine):
+            skip = [cells[t] for t in mine if chosen.get(t) == "skip"]
+            if skip:                      # Ed's explicit Skip cells still apply (safer)
+                marks, more = _rebuild(marks, [], skip)
+                lines += more
             answers.append({"id": it["id"], "decision": UNSURE[kind], "unsure": True})
             lines.append("Gallery: %s not fully answered; Claude's unsure rule cut it" % ts(s))
             continue

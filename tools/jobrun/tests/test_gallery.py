@@ -356,7 +356,12 @@ class ApplyAsk(unittest.TestCase):
                                    {"id": "l1", "decision": "keep", "unsure": True},
                                    {"id": "l2", "decision": "keep", "unsure": True},
                                    {"id": "e1", "decision": "keep", "unsure": True}])
-        self.assertEqual(marks, self.marks)                               # nothing applied yet
+        # only the explicit Skip cells are applied (safer); the rest waits for the unsure rule
+        ids0 = {m["id"]: m for m in marks}
+        self.assertEqual((ids0["l2"]["start"], ids0["l2"]["end"]), (69.75, 71.75))
+        self.assertEqual([m for m in marks if m["id"] != "l2"],
+                         [m for m in self.marks if m["id"] != "l2"])
+        self.assertIn("Gallery: cut 1:10.0–1:11.0 now 1:09.75–1:11.75", lines)
         self.assertIn("Gallery: 0:10.0 not fully answered; Claude's unsure rule cut it", lines)
         self.assertIn("Gallery: 1:10.0 not fully answered; Claude's unsure rule cut it", lines)
         # the caller's lucky step then cuts them the unsure way
