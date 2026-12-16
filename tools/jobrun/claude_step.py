@@ -376,6 +376,45 @@ def _check_note(a):
 # prompt / step name -> per-answer check (list of problems)
 ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
 
+BLURFIX_MAX = 40   # boxes in one blurfix answer
+
+
+def check_blurfix_boxes(data, lo, hi):
+    """Problems in a blurfix "boxes" answer for a mark span lo..hi (s).
+
+    {"boxes": [{t, x, y, w, h}]}: t within lo-0.5..hi+0.5, x/y in 0..1,
+    w/h in (0, 1], at most BLURFIX_MAX boxes; an empty list is valid."""
+    boxes = data.get("boxes") if isinstance(data, dict) else None
+    if not isinstance(boxes, list):
+        return ["boxes must be a list"]
+    if len(boxes) > BLURFIX_MAX:
+        return ["at most %d boxes" % BLURFIX_MAX]
+    e = []
+    for i, b in enumerate(boxes):
+        if not (isinstance(b, dict) and all(_num(b.get(k)) for k in "txywh")):
+            e.append("box %d needs numbers t, x, y, w, h" % i)
+            continue
+        if not lo - 0.5 <= b["t"] <= hi + 0.5:
+            e.append("box %d: t %.2f is outside the blur" % (i, b["t"]))
+        if not (0 <= b["x"] <= 1 and 0 <= b["y"] <= 1):
+            e.append("box %d: x and y must be fractions 0..1" % i)
+        if not (0 < b["w"] <= 1 and 0 < b["h"] <= 1):
+            e.append("box %d: w and h must be fractions in (0, 1]" % i)
+    return e
+
+
+def check_blurfix_still(data, lo, hi):
+    """Problems in a blurfix "still_shows" answer: {"still_shows": [t, ...]} within lo-0.5..hi+0.5."""
+    ts = data.get("still_shows") if isinstance(data, dict) else None
+    if not (isinstance(ts, list) and all(_num(t) for t in ts)):
+        return ["still_shows must be a list of times"]
+    if len(ts) > BLURFIX_MAX:
+        return ["at most %d times" % BLURFIX_MAX]
+    return ["time %.2f is outside the blur" % t for t in ts if not lo - 0.5 <= t <= hi + 0.5]
+
+
+BLURFIX_CHECKS = {"boxes": check_blurfix_boxes, "still_shows": check_blurfix_still}
+
 
 def answer_errors(answers, want_ids, kind):
     """id_errors plus the per-answer shape check for `kind` (review/notes)."""

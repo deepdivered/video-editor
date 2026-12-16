@@ -1,0 +1,633 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLS = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, TOOLS)
+sys.path.insert(0, os.path.join(TOOLS, "marker"))
+
+from jobrun import checklist as cl  # noqa: E402
+from jobrun import runner  # noqa: E402
+from jobrun import verify as V  # noqa: E402
+import projects  # noqa: E402
+
+STEP = {s.id: s for s in cl.CLEAN_STEPS}
+NSTEP = {s.id: s for s in cl.NOTES_STEPS}
+MOVIE = "Film (2001).mkv"
+STUB = os.path.join(HERE, "stub_claude.py")
+REAL = {n: getattr(V, n) for n in ("heard_words", "loudness", "picture_hits", "movie_hits")}
+
+
+def loose(step):
+    return cl.Step(id=step.id, n=step.n, kind=step.kind, validate=lambda d, p: [])
+
+
+def M(i, start, end, by="claude", **kw):
+    return dict({"id": i, "mode": "M", "start": start, "end": end, "by": by,
+                 "reason": "swear word", "conf": 0.9}, **kw)
+
+
+def B(i, start, end, **kw):
+    return dict({"id": i, "mode": "B", "start": start, "end": end, "by": "claude",
+                 "reason": "nudity", "conf": 0.7, "pts": []}, **kw)
+
+
+def word(w, t0, t1, p=0.9):
+    return {"w": w, "t0": t0, "t1": t1, "p": p}
+
+
+class Base(unittest.TestCase):
+    kind = "clean"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = os.path.join(self._tmp.name, "work")
+        self.videos = os.path.join(self._tmp.name, "videos")
+        self.root = os.path.join(self.work, "projects")
+        self.slug = "film-2001"
+        os.makedirs(os.path.join(self.root, self.slug))
+        self.projdir = os.path.join(self.root, self.slug, "runs", "req1")
+        os.makedirs(self.projdir)
+        p = mock.patch.dict(os.environ, {"JOB_WORK": self.work, "JOB_VIDEOS": self.videos})
+        p.start()
+        self.addCleanup(p.stop)
+        saved = dict(cl.VALIDATORS)
+        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(saved)))
+        saved_impls = dict(runner.IMPLS)
+        self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved_impls)))
+        runner._load_impls()
+        self.write_project(marks=[])
+        self.req = {"kind": self.kind, "slug": self.slug, "movie": MOVIE,
+                    "root": self.root, "projdir": self.projdir, "request_id": "req1"}
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({"kind": self.kind, "slug": self.slug, "movie": MOVIE}, f)
+        self.drafts_dir = os.path.join(self.videos, "out", "drafts")
+        os.makedirs(self.drafts_dir)
+        self.set_draft(1)
+        # container calls: Whisper words, loudness, detector hits
+        self.words, self.dbs, self.hits = [], {}, []
+        self.calls = []
+
+        def heard_words(projdir, draft, windows):
+            self.calls.append(("whisper", draft, windows))
+            return list(self.words)
+
+        def loudness(projdir, draft, ranges):
+            self.calls.append(("rms", draft, ranges))
+            return [self.dbs.get(tuple(r)) for r in ranges]
+
+        def picture_hits(projdir, draft, ranges, step):
+            self.calls.append(("scan", draft, ranges, step))
+            return list(self.hits)
+
+        self.movie_boxes = []
+
+        def movie_hits(projdir, movie, ranges, step):
+            self.calls.append(("fixscan", movie, ranges, step))
+            return list(self.movie_boxes)
+        def grab_frames(movie, times, folder, prefix, width):
+            self.calls.append(("frames", movie, prefix, list(times)))
+            os.makedirs(folder, exist_ok=True)
+            out = []
+            for t in times:
+                path = os.path.join(folder, "%s-%09.3f.jpg" % (prefix, t))
+                open(path, "wb").close()
+                out.append({"t": t, "file": path})
+            return out
+        # stub claude: one action per call, the last repeats
+        self.plan = os.path.join(self._tmp.name, "plan.json")
+        self.claude_calls = os.path.join(self._tmp.name, "claude-calls.json")
+        self.claude([{"write": {"still_shows": [101.0]}}])
+        p = mock.patch.dict(os.environ, {"CLAUDE_BIN": STUB, "STUB_PLAN": self.plan,
+                                         "STUB_CALLS": self.claude_calls})
+        p.start()
+        self.addCleanup(p.stop)
+        for name, fn in (("heard_words", heard_words), ("loudness", loudness),
+                         ("grab_frames", grab_frames),
+                         ("picture_hits", picture_hits), ("movie_hits", movie_hits),
+                         ("movie_info", lambda movie: (1920, 1080, 24000 / 1001, 5400.0)),
+                         ("draft_fps", lambda draft: 24000 / 1001)):
+            p = mock.patch.object(V, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def claude(self, plan):
+        with open(self.plan, "w") as f:
+            json.dump(plan, f)
+
+    def asked(self):
+        """Modes Claude was asked, in order."""
+        import re
+        if not os.path.exists(self.claude_calls):
+            return []
+        with open(self.claude_calls) as f:
+            calls = json.load(f)
+        return [re.search(r'mode "(\w+)"', c["argv"][c["argv"].index("-p") + 1]).group(1)
+                for c in calls]
+
+    def steps(self):
+        return STEP if self.kind == "clean" else NSTEP
+
+    def write_project(self, **fields):
+        proj = {"title": "Film (2001)", "slug": self.slug, "rev": 4, "marks": [],
+                "source": {"file": "/videos/in/" + MOVIE}, "filters": projects.defaults(),
+                "guide_items": [], "drafts": [],
+                "job": {"state": "running", "step": "", "log": [], "needs": []}}
+        proj.update(fields)
+        with open(os.path.join(self.root, self.slug, "project.json"), "w") as f:
+            json.dump(proj, f)
+
+    def project(self):
+        return projects.load(self.root, self.slug)
+
+    def set_draft(self, n):
+        name = "Film (2001) - draft %d (low-res).mp4" % n
+        path = os.path.join(self.drafts_dir, name)
+        open(path, "wb").close()
+        self.draft = {"ok": True, "draft": path, "name": name, "n": n,
+                      "movie": "/videos/in/" + MOVIE, "rev": self.project()["rev"]}
+        cl.record(self.projdir, loose(self.steps()["draft"]), self.draft)
+        return name
+
+    def record(self, sid, data):
+        cl.record(self.projdir, self.steps()[sid], data)
+
+    def marks(self):
+        return {m["id"]: m for m in self.project()["marks"]}
+
+
+# ---- the brief's tests ----
+
+class BriefTests(Base):
+    def test_mute_fails_when_word_heard(self):
+        marks = [M("a", 10.0, 10.5), M("b", 20.0, 20.4)]
+        found = V.heard([word("oh", 9.5, 9.8), word("fucking", 10.1, 10.4),
+                         word("hello", 20.0, 20.3)], ["fuck"])
+        res = V.mute_results(marks, found, [None, None])
+        self.assertEqual([(r["id"], r["ok"], r["heard"]) for r in res],
+                         [("a", False, ["fucking"]), ("b", True, [])])
+
+    def test_mute_fails_when_loud(self):
+        marks = [M("a", 10.0, 10.5), M("b", 20.0, 20.4), M("c", 30.0, 30.4)]
+        res = V.mute_results(marks, [], [-31.5, -72.0, None])
+        self.assertEqual([r["ok"] for r in res], [False, True, True])
+        self.assertEqual(res[0]["db"], -31.5)
+
+    def test_widen_once_then_flag(self):
+        self.write_project(marks=[M("a", 10.0, 10.5), M("b", 20.0, 20.4)])
+        self.words = [word("fuck", 10.1, 10.3)]
+        with self.assertRaises(cl.Rerun) as r:
+            V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(r.exception.from_step, "draft")
+        m = self.marks()
+        self.assertEqual((m["a"]["start"], m["a"]["end"]), (9.85, 10.65))
+        self.assertEqual((m["b"]["start"], m["b"]["end"]), (20.0, 20.4))
+        self.assertNotIn("unsure", m["a"])
+        # the draft is made again (new N) and the word is still heard
+        self.set_draft(2)
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        m = self.marks()
+        self.assertEqual((m["a"]["start"], m["a"]["end"]), (9.85, 10.65))  # not widened again
+        self.assertIs(m["a"]["unsure"], True)
+        self.assertEqual((data["attempt"], data["failed"], data["widened"], data["unsure"]),
+                         (2, ["a"], ["a"], ["a"]))
+        self.assertEqual(data["needs"], ["Swear still heard at 0:09"])
+        self.assertIn("Swear still heard at 0:09", self.project()["job"]["needs"])
+
+    def test_picture_hits_outside_cuts_only(self):
+        # only blurs are checked: a cut is dimmed in the draft and never scanned
+        self.write_project(marks=[
+            {"id": "c1", "mode": "C", "start": 50.0, "end": 80.0, "by": "claude"},
+            B("b1", 100.0, 105.0, by="ed"), B("b2", 200.0, 204.0)])
+        self.hits = [60.0, 60.5, 61.0,      # inside the cut: ignored
+                     101.0, 101.5,          # two samples in a row inside b1
+                     202.0]                 # one sample only inside b2
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.record("verify_picture", data)
+        scan = [c for c in self.calls if c[0] == "scan"]
+        self.assertEqual(len(scan), 1)
+        self.assertEqual(scan[0][2], [[100.0, 105.0], [200.0, 204.0]])
+        self.assertEqual(scan[0][1], "/videos/out/drafts/" + self.draft["name"])
+        self.assertEqual(scan[0][3], 12)  # every 0.5 s at 23.976 fps
+        self.assertEqual(data["flagged"], [{"id": "b1", "t": 101.0}])
+        self.assertEqual(data["fixed"], [])  # Ed's mark: flag only, never patched
+        self.assertFalse([c for c in self.calls if c[0] == "fixscan"])
+        self.assertEqual(data["needs"], ["Blur may miss at 1:41"])
+        m = self.marks()
+        self.assertIs(m["b1"]["unsure"], True)
+        self.assertEqual((m["b1"]["start"], m["b1"]["end"], m["b1"]["pts"]), (100.0, 105.0, []))
+        self.assertNotIn("unsure", m["b2"])
+        self.assertNotIn("unsure", m["c1"])
+
+    def test_report_lists_needs(self):
+        self.write_project(marks=[M("a", 10.0, 10.5), B("b1", 100.0, 105.0),
+                                  {"id": "c1", "mode": "C", "start": 50.0, "end": 80.0,
+                                   "by": "ed"}],
+                           job={"state": "running", "needs": ["subs: pick a subtitle"]})
+        cl.record(self.projdir, loose(STEP["guides"]),
+                  {"ok": True, "needs": ["no parents guide lists this film"]})
+        cl.record(self.projdir, loose(STEP["blur"]),
+                  {"ok": True, "needs": ["blur at 1:40: draw the blur", "subs: pick a subtitle"]})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 2,
+                                     "checked": 1, "passed": 0, "failed": ["a"],
+                                     "widened": ["a"], "unsure": ["a"],
+                                     "results": [{"id": "a", "start": 10.0, "end": 10.5,
+                                                  "heard": ["fuck"], "db": None, "ok": False}],
+                                     "needs": ["Swear still heard at 0:10"]})
+        self.record("verify_picture", {"ok": True, "checked": 1, "step": 12, "fixed": [],
+                                       "flagged": [], "needs": []})
+        rev = self.project()["rev"]
+        data = V.report_impl(self.projdir, self.req)
+        self.record("report", data)
+        self.assertEqual(data["needs"], ["no parents guide lists this film",
+                                         "blur at 1:40: draw the blur", "subs: pick a subtitle",
+                                         "Swear still heard at 0:10"])
+        proj = self.project()
+        self.assertEqual(sorted(proj["job"]["needs"]), sorted(data["needs"]))
+        self.assertEqual(proj["job"]["state"], "ready")
+        self.assertEqual(proj["rev"], rev)
+        self.assertEqual(data["counts"], {"B": 1, "C": 1, "M": 1})
+        self.assertIn("4 needs", proj["job"]["log"][-1])
+        self.assertIn("M 1", proj["job"]["log"][-1])
+        d = proj["drafts"]
+        self.assertEqual(len(d), 1)
+        self.assertEqual((d[0]["name"], d[0]["n"], d[0]["path"], d[0]["file"], d[0]["rev"]),
+                         (self.draft["name"], 1, self.draft["draft"],
+                          "/videos/out/drafts/" + self.draft["name"], 4))
+        self.assertRegex(d[0]["made"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+
+# ---- verify_mutes ----
+
+class VerifyMutesTest(Base):
+    def test_all_silent_passes_without_rerun(self):
+        self.write_project(marks=[M("a", 10.0, 10.5), M("b", 10.6, 11.0)])
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        self.assertEqual((data["checked"], data["passed"], data["failed"], data["attempt"]),
+                         (2, 2, [], 1))
+        whisper = [c for c in self.calls if c[0] == "whisper"]
+        self.assertEqual(whisper[0][2], [[9.5, 11.5]])  # +-0.5 s, overlapping windows merged
+        self.assertEqual(whisper[0][1], "/videos/out/drafts/" + self.draft["name"])
+        rms = [c for c in self.calls if c[0] == "rms"]
+        self.assertEqual(rms[0][2], [[10.0, 10.5], [10.6, 11.0]])
+
+    def test_repeats_get_one_result_each(self):
+        # "fuck, fuck": two mutes side by side, each its own result
+        self.write_project(marks=[M("a", 10.0, 10.3), M("b", 10.35, 10.7)])
+        self.words = [word("fuck,", 10.4, 10.6)]
+        with self.assertRaises(cl.Rerun):
+            V.verify_mutes_impl(self.projdir, self.req)
+        m = self.marks()
+        self.assertEqual((m["a"]["start"], m["b"]["start"]), (10.0, 10.2))  # only b widened
+
+    def test_low_probability_and_unrelated_words_pass(self):
+        self.write_project(marks=[M("a", 10.0, 10.5), M("b", 20.0, 20.5)])
+        self.words = [word("fuck", 10.1, 10.3, p=0.2), word("class", 20.1, 20.4),
+                      word("fuck", 30.0, 30.3)]  # heard, but outside every mute
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(data["failed"], [])
+
+    def test_no_ticked_words_checks_loudness_only(self):
+        prof = projects.defaults()
+        for c in prof["words"].values():
+            for w in c.get("words", {}):
+                c["words"][w] = False
+        self.write_project(marks=[M("a", 10.0, 10.5)], filters=prof)
+        self.words = [word("fuck", 10.1, 10.3)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(data["failed"], [])
+        self.assertFalse([c for c in self.calls if c[0] == "whisper"])
+        self.assertTrue([c for c in self.calls if c[0] == "rms"])
+
+    def test_no_mutes_is_valid_and_runs_nothing(self):
+        self.write_project(marks=[B("b1", 1.0, 2.0)])
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        self.assertEqual(data["checked"], 0)
+        self.assertEqual(self.calls, [])
+
+    def test_ed_moved_mark_is_not_widened(self):
+        self.write_project(marks=[M("a", 10.0, 10.5, by="ed")])
+        self.words = [word("fuck", 10.1, 10.3)]
+        real = projects.update_marks
+        calls = []
+
+        def moved(root, slug, fn):  # Ed saves a moved mark just before the widen
+            calls.append(fn)
+
+            def fn2(marks):
+                for x in marks:
+                    if x["id"] == "a" and len(calls) > 1:
+                        x["start"] = 11.0
+                return fn(marks)
+            return real(root, slug, fn2)
+        with mock.patch.object(projects, "update_marks", moved), \
+                self.assertRaises(cl.Rerun):
+            V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(self.marks()["a"]["start"], 11.0)
+
+    def test_stopped_before_rerun_asks_again(self):
+        self.write_project(marks=[M("a", 10.0, 10.5)])
+        self.words = [word("fuck", 10.1, 10.3)]
+        with self.assertRaises(cl.Rerun):
+            V.verify_mutes_impl(self.projdir, self.req)
+        # restart: same draft still recorded -> ask for the rerun again, no second widen
+        with self.assertRaises(cl.Rerun):
+            V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(self.marks()["a"]["start"], 9.85)
+
+    def test_id_less_mark_gets_an_id_and_is_checked(self):
+        self.write_project(marks=[{"mode": "M", "start": 5.0, "end": 5.4, "by": "ed"}])
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(data["checked"], 1)
+        self.assertTrue(self.project()["marks"][0]["id"])
+
+    def test_validator_wants_one_result_per_mute(self):
+        res = [{"id": "a", "start": 1.0, "end": 2.0, "heard": [], "db": None, "ok": True}]
+        good = {"ok": True, "attempt": 1, "checked": 1, "passed": 1, "failed": [],
+                "widened": [], "unsure": [], "results": res, "needs": []}
+        self.assertEqual(V.validate_verify_mutes(good, self.projdir), [])
+        self.assertTrue(V.validate_verify_mutes(dict(good, results=res * 2, checked=2,
+                                                     passed=2), self.projdir))
+        bad = dict(res[0], ok=False)
+        self.assertTrue(V.validate_verify_mutes(dict(good, results=[bad], passed=0),
+                                                self.projdir))  # failed not listed
+
+    def test_runner_widens_once_then_flags(self):
+        """Through run_job: verify_mutes -> Rerun(draft) -> new draft N -> flagged, then done."""
+        self.write_project(marks=[M("a", 10.0, 10.5)])
+        self.words = [word("fuck", 10.1, 10.3)]
+        steps = [s for s in cl.CLEAN_STEPS if s.id in ("draft", "verify_mutes")]
+        n = [1]
+
+        def draft_impl(projdir, req):
+            n[0] += 1
+            self.set_draft(n[0])
+            return self.draft
+        cl.register("draft", lambda d, p: [])
+        os.rename(cl.out_path(self.projdir, STEP["draft"]),
+                  cl.out_path(self.projdir, STEP["draft"]) + ".x")
+        with mock.patch.object(runner, "_say"):
+            out = runner.run_job(self.req, steps, {"draft": draft_impl,
+                                                   "verify_mutes": V.verify_mutes_impl},
+                                 busy=lambda: None, ram_ok=lambda: True)
+        self.assertEqual(out, "done")
+        self.assertEqual(n[0], 3)  # drafted twice
+        with open(cl.out_path(self.projdir, STEP["verify_mutes"])) as f:
+            data = json.load(f)
+        self.assertEqual((data["attempt"], data["unsure"]), (2, ["a"]))
+        self.assertEqual(data["draft"], "Film (2001) - draft 3 (low-res).mp4")
+        self.assertIs(self.marks()["a"]["unsure"], True)
+
+
+# ---- verify_picture ----
+
+class VerifyPictureTest(Base):
+    def test_no_blurs_runs_nothing(self):
+        self.write_project(marks=[M("a", 1.0, 2.0)])
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.record("verify_picture", data)
+        self.assertEqual((data["checked"], data["flagged"]), (0, []))
+        self.assertEqual(self.calls, [])
+
+    def test_blur_flags_need_two_in_a_row(self):
+        marks = [B("x", 0.0, 10.0), B("y", 20.0, 30.0)]
+        self.assertEqual(V.blur_flags(marks, [1.0, 2.0, 3.0, 21.0, 21.5]),
+                         [{"id": "y", "t": 21.0}])
+        self.assertEqual(V.blur_flags(marks, [4.0, 4.5, 4.9]), [{"id": "x", "t": 4.0}])
+
+    def test_output_is_times_only(self):
+        self.write_project(marks=[B("b1", 100.0, 105.0, touched=True)])
+        self.hits = [101.0, 101.5]
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(set(data), {"ok", "draft", "checked", "step", "fixed", "flagged",
+                                     "cleared", "needs", "summary"})
+        self.assertEqual(set(data["flagged"][0]), {"id", "t"})
+
+    def claude_miss(self):
+        kf = {"t": 101.0, "id": 0, "x": 0.5, "y": 0.5, "w": 0.2, "h": 0.2, "a": 0}
+        far = dict(kf, t=104.5)
+        self.write_project(marks=[B("b1", 100.0, 105.0, pts=[kf, far])], rev=7)
+        self.hits = [101.0, 101.5, 102.0]
+        self.movie_boxes = [{"t": 101.2, "d": [{"c": "X", "s": 0.8, "b": [960, 540, 192, 108]}]},
+                            {"t": 300.0, "d": [{"c": "X", "s": 0.8, "b": [0, 0, 10, 10]}]}]
+
+    def test_claude_miss_is_patched_then_rerun(self):
+        self.claude_miss()
+        with self.assertRaises(cl.Rerun) as r:
+            V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(r.exception.from_step, "draft")
+        fix = [c for c in self.calls if c[0] == "fixscan"]
+        self.assertEqual(fix[0][1], "/videos/in/" + MOVIE)  # the original, not the draft
+        self.assertEqual(fix[0][2], [[100.5, 102.5]])       # missed span +-0.5 s
+        self.assertEqual(fix[0][3], 12)
+        proj = self.project()
+        self.assertEqual(proj["rev"], 8)  # one bump
+        m = proj["marks"][0]
+        self.assertEqual((m["start"], m["end"]), (99.7, 105.3))
+        grown = [q for q in m["pts"] if q["id"] == 0]
+        self.assertEqual([(q["t"], q["w"]) for q in grown], [(101.0, 0.25), (104.5, 0.2)])
+        new = [q for q in m["pts"] if q["id"] == 1]
+        # box 192x108 at (960, 540), pad 0.5 each side -> 0.2 x 0.2 of the frame, centred
+        self.assertEqual(new, [{"t": 101.2, "id": 1, "x": 0.55, "y": 0.55, "w": 0.2, "h": 0.2,
+                                "a": 0}])
+        self.assertNotIn("unsure", m)
+
+    def test_second_miss_flags_without_patching_again(self):
+        self.claude_miss()
+        with self.assertRaises(cl.Rerun):
+            V.verify_picture_impl(self.projdir, self.req)
+        before = self.marks()["b1"]
+        self.set_draft(2)
+        self.hits = [101.0, 101.5]
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.record("verify_picture", data)
+        self.assertEqual((data["fixed"], data["flagged"]), (["b1"], [{"id": "b1", "t": 101.0}]))
+        after = self.marks()["b1"]
+        self.assertEqual((after["start"], after["end"], after["pts"]),
+                         (before["start"], before["end"], before["pts"]))
+        self.assertIs(after["unsure"], True)
+        self.assertEqual(len([c for c in self.calls if c[0] == "fixscan"]), 1)
+
+    def test_fixed_but_stopped_before_rerun_asks_again(self):
+        self.claude_miss()
+        with self.assertRaises(cl.Rerun):
+            V.verify_picture_impl(self.projdir, self.req)
+        start = self.marks()["b1"]["start"]
+        with self.assertRaises(cl.Rerun):
+            V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(self.marks()["b1"]["start"], start)  # not patched twice
+
+    def test_claude_boxes_are_merged(self):
+        self.claude_miss()
+        self.claude([{"write": {"boxes": [{"t": 101.0, "x": 0.3, "y": 0.4, "w": 0.1, "h": 0.2},
+                                          {"t": 101.0, "x": 0.7, "y": 0.4, "w": 0.1, "h": 0.2}]}}])
+        with self.assertRaises(cl.Rerun):
+            V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(self.asked(), ["boxes"])
+        pts = self.marks()["b1"]["pts"]
+        self.assertEqual(sorted(q["id"] for q in pts), [0, 0, 1, 2, 3])  # detector 1, Claude 2, 3
+        claude = sorted((q["id"], q["x"]) for q in pts if q["id"] >= 2)
+        self.assertEqual(claude, [(2, 0.3), (3, 0.7)])
+        frames = [c for c in self.calls if c[0] == "frames"]
+        self.assertEqual([(c[1], c[2]) for c in frames],
+                         [("/videos/in/" + MOVIE, "orig"),
+                          ("/videos/out/drafts/" + self.draft["name"], "draft")])
+        self.assertEqual(frames[0][3], [100.5, 101.0, 101.5, 102.0, 102.5])
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "scratch", "blurfix")))
+
+    def test_claude_boxes_failure_keeps_detector_fix(self):
+        self.claude_miss()
+        self.claude([{"write": "I see a blur"}])
+        with self.assertRaises(cl.Rerun):
+            V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(sorted(q["id"] for q in self.marks()["b1"]["pts"]), [0, 0, 1])
+
+    def test_claude_says_clean_no_flag(self):
+        self.write_project(marks=[B("b1", 100.0, 105.0, by="ed")])
+        self.hits = [101.0, 101.5]
+        self.claude([{"write": {"still_shows": []}}])
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.record("verify_picture", data)
+        self.assertEqual((data["flagged"], data["cleared"], data["needs"]), ([], 1, []))
+        self.assertNotIn("unsure", self.marks()["b1"])
+        self.assertEqual(self.asked(), ["still_shows"])
+        frames = [c for c in self.calls if c[0] == "frames"]
+        self.assertEqual({c[2] for c in frames}, {"draft"})  # draft frames only
+        self.assertFalse(os.path.exists(os.path.join(self.projdir, "scratch", "blurfix")))
+
+    def test_claude_failure_flags(self):
+        self.write_project(marks=[B("b1", 100.0, 105.0, by="ed")])
+        self.hits = [101.0, 101.5]
+        self.claude([{"stdout": "no file written"}])
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(data["flagged"], [{"id": "b1", "t": 101.0}])
+        self.assertIs(self.marks()["b1"]["unsure"], True)
+
+    def test_claude_out_of_range_answer_flags(self):
+        self.write_project(marks=[B("b1", 100.0, 105.0, by="ed")])
+        self.hits = [101.0, 101.5]
+        self.claude([{"write": {"still_shows": [400.0]}}])
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(data["flagged"], [{"id": "b1", "t": 101.0}])
+
+    def test_blurfix_answer_checks(self):
+        from jobrun import claude_step as cs
+        ok = {"boxes": [{"t": 99.6, "x": 0.5, "y": 0.5, "w": 1.0, "h": 0.1}]}
+        self.assertEqual(cs.check_blurfix_boxes(ok, 100.0, 105.0), [])
+        self.assertEqual(cs.check_blurfix_boxes({"boxes": []}, 100.0, 105.0), [])
+        for bad in ({"t": 99.4, "x": 0.5, "y": 0.5, "w": 0.1, "h": 0.1},
+                    {"t": 101, "x": 1.2, "y": 0.5, "w": 0.1, "h": 0.1},
+                    {"t": 101, "x": 0.5, "y": 0.5, "w": 0.0, "h": 0.1},
+                    {"t": 101, "x": 0.5, "y": 0.5, "w": 0.1}):
+            self.assertTrue(cs.check_blurfix_boxes({"boxes": [bad]}, 100.0, 105.0), bad)
+        self.assertTrue(cs.check_blurfix_boxes({"boxes": ok["boxes"] * 41}, 100.0, 105.0))
+        self.assertTrue(cs.check_blurfix_boxes("prose", 100.0, 105.0))
+        self.assertEqual(cs.check_blurfix_still({"still_shows": [101.5]}, 100.0, 105.0), [])
+        self.assertTrue(cs.check_blurfix_still({"still_shows": [106.0]}, 100.0, 105.0))
+        self.assertTrue(cs.check_blurfix_still({"still_shows": "none"}, 100.0, 105.0))
+
+    def test_runner_fixes_once_then_flags(self):
+        self.claude_miss()
+        steps = [s for s in cl.CLEAN_STEPS if s.id in ("draft", "verify_picture")]
+        n = [1]
+
+        def draft_impl(projdir, req):
+            n[0] += 1
+            self.set_draft(n[0])
+            return self.draft
+        cl.register("draft", lambda d, p: [])
+        os.rename(cl.out_path(self.projdir, STEP["draft"]),
+                  cl.out_path(self.projdir, STEP["draft"]) + ".x")
+        with mock.patch.object(runner, "_say"):
+            out = runner.run_job(self.req, steps, {"draft": draft_impl,
+                                                   "verify_picture": V.verify_picture_impl},
+                                 busy=lambda: None, ram_ok=lambda: True)
+        self.assertEqual(out, "done")
+        self.assertEqual(n[0], 3)
+        self.assertIs(self.marks()["b1"]["unsure"], True)
+
+    def test_container_calls_use_the_draft(self):
+        seen = []
+
+        def cached_run(projdir, name, want, argv, timeout, script, out, check, **kw):
+            seen.append((name, want, argv, script))
+            return ({"hits": [{"t": 1.5, "d": [{"b": [1, 2, 3, 4]}]}]} if script == "nude_scan.py"
+                    else [{"db": None}])
+        draft = "/videos/out/drafts/d.mp4"
+        with mock.patch.object(V.sd, "_cached_run", cached_run):
+            self.assertEqual(REAL["picture_hits"](self.projdir, draft, [[1.0, 2.0]], 12), [1.5])
+            self.assertEqual(REAL["loudness"](self.projdir, draft, [[1.0, 1.4]]), [None])
+            self.assertEqual(REAL["movie_hits"](self.projdir, "/videos/in/f.mkv", [[1.0, 2.0]],
+                                                12)[0]["d"][0]["b"], [1, 2, 3, 4])
+        (n1, w1, a1, s1), (n2, w2, a2, s2), (n3, w3, a3, s3) = seen
+        self.assertNotEqual(n1, n3)  # draft scan and original scan cached apart
+        self.assertIn("/videos/in/f.mkv", a3)
+        self.assertEqual(a1[:6], ["docker", "exec", "video-editor", "nice", "-n", "19"])
+        self.assertEqual(a1[-2:], ["12", "0.25"])
+        self.assertIn(draft, a1)
+        self.assertEqual(w1, {"movie": draft, "ranges": [[1.0, 2.0]], "step": 12})
+        self.assertEqual(a2[:6], ["docker", "exec", "video-editor", "nice", "-n", "19"])
+        self.assertEqual((a2[7], a2[8], s2), (V.VERIFY_SCRIPT, draft, "verify_draft.py"))
+
+
+# ---- report ----
+
+class ReportTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": []})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
+                                       "flagged": [], "needs": []})
+
+    def test_report_twice_adds_one_draft(self):
+        V.report_impl(self.projdir, self.req)
+        data = V.report_impl(self.projdir, self.req)
+        self.record("report", data)
+        self.assertEqual(len(self.project()["drafts"]), 1)
+        self.assertEqual(self.project()["job"]["state"], "ready")
+
+    def test_next_draft_is_appended(self):
+        self.write_project(drafts=[{"name": "Film (2001) - draft 0 (low-res).mp4", "n": 0}])
+        V.report_impl(self.projdir, self.req)
+        self.assertEqual([d["n"] for d in self.project()["drafts"]], [0, 1])
+
+    def test_validator_wants_draft_in_project(self):
+        data = {"ok": True, "draft": self.draft["name"], "counts": {}, "needs": []}
+        self.assertTrue(V.validate_report(data, self.projdir))
+        V.report_impl(self.projdir, self.req)
+        self.assertEqual(V.validate_report(data, self.projdir), [])
+
+
+class NotesJobTest(Base):
+    kind = "notes"
+
+    def test_notes_job_reads_its_own_draft_step(self):
+        self.write_project(marks=[M("a", 10.0, 10.5)])
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        self.record("verify_picture", V.verify_picture_impl(self.projdir, self.req))
+        rep = V.report_impl(self.projdir, self.req)
+        self.record("report", rep)
+        self.assertEqual(rep["draft"], self.draft["name"])
+        self.assertEqual(self.project()["job"]["state"], "ready")
+
+
+class RegisterTest(Base):
+    def test_runner_has_the_three_steps(self):
+        for sid in ("verify_mutes", "verify_picture", "report"):
+            self.assertIs(runner.IMPLS[sid], V.IMPLS[sid])
+            self.assertIs(cl.VALIDATORS[sid], V.VALIDATORS[sid])
+
+
+if __name__ == "__main__":
+    unittest.main()

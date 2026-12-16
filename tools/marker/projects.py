@@ -259,6 +259,20 @@ def set_guide_found(root, slug, found):
     return n
 
 
+def add_draft(root, slug, entry):
+    """Append entry to drafts[] under the project lock unless a draft of that name is there.
+
+    Never changes rev. Returns True when it was added."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        drafts = list(proj.get('drafts') or [])
+        if any(isinstance(d, dict) and d.get('name') == entry.get('name') for d in drafts):
+            return False
+        proj['drafts'] = drafts + [dict(entry)]
+        _write(root, slug, proj)
+        return True
+
+
 def set_words(root, slug, words):
     """Replace words (the Words found list) under the project lock. Never changes rev. Returns the project."""
     with _lock(root, slug):
