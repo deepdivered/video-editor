@@ -252,6 +252,20 @@ class BatchTest(Base):
             with self.assertRaises(cl.Invalid, msg=str(bad)):
                 self.run_review(cands(1))
 
+    def test_answer_span_must_be_near_its_candidate(self):
+        # M1: an answer span must overlap the candidate t0..t1 +-60 s, else the step retry
+        # asks again
+        items = [{"id": "c1", "t0": 600.0, "t1": 620.0, "why": "picture"}]
+        for start, end in ((100.0, 110.0), (700.0, 720.0)):
+            self.set_plan({"answer_all": True, "answer": {"start": start, "end": end}})
+            with self.assertRaises(cl.Invalid, msg=(start, end)) as e:
+                self.run_review(items)
+            self.assertIn("candidate", str(e.exception))
+        for k, (start, end) in enumerate(((530.0, 541.0), (675.0, 690.0), (610.0, 615.0))):
+            self.set_plan({"answer_all": True, "answer": {"start": start, "end": end}})
+            items = [dict(items[0], id="ok%d" % k)]  # a new batch each time (no reuse)
+            self.assertEqual(self.run_review(items)["answers"][0]["start"], start)
+
     def test_blur_needs_unsure(self):
         self.set_plan({"answer_all": True, "answer": {"action": "blur"}})
         with self.assertRaises(cl.Invalid) as e:

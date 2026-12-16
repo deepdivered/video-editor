@@ -51,12 +51,19 @@ if act.get("answer_all"):
         items = json.load(f)["items"]
     drop = act.get("drop", [])
     ids = [it["id"] for it in items if it["id"] not in drop] + act.get("extra", [])
-    base = {"action": "cut", "start": 10.0, "end": 15.5, "reason": "sex scene",
-            "category": "sex_seen", "conf": 0.9}
-    if act.get("id_only"):
-        base = {}
-    base.update(act.get("answer", {}))
-    body = {"answers": [dict(base, id=i) for i in ids]}
+    t0 = {json.dumps(it["id"]): it.get("t0") for it in items}
+
+    def one(i):
+        base = {"action": "cut", "start": 10.0, "end": 15.5, "reason": "sex scene",
+                "category": "sex_seen", "conf": 0.9}
+        st = t0.get(json.dumps(i))
+        if isinstance(st, (int, float)):  # inside its candidate (claude_step REVIEW_SLACK)
+            base.update(start=float(st), end=float(st) + 5.5)
+        if act.get("id_only"):
+            base = {}
+        base.update(act.get("answer", {}))
+        return dict(base, id=i)
+    body = {"answers": [one(i) for i in ids]}
 elif "write" in act:
     body = act["write"]
 if body is not None:

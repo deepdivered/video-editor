@@ -740,10 +740,21 @@ def _change_errors(m):
     return None
 
 
-def answered(snap, a, words=()):
+def film_duration(movie):
+    """The film's length in seconds (ffprobe in the container, cached), or None."""
+    from jobrun import steps_draft  # steps_draft imports this module
+    try:
+        d = steps_draft.probe(movie)["dur"]
+    except (cl.Invalid, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+    return d if _num(d) and d > 0 else None
+
+
+def answered(snap, a, words=(), dur=None):
     """(the snapshot mark with answer a applied, outcome, need line or None).
 
-    outcome: "changed", "done" or "open"."""
+    outcome: "changed", "done" or "open". With the film's length `dur` known, a changed
+    end past it is clamped to it and a changed start at or past it is not applied."""
     m = dict(snap, reply=a["reply"].strip())
     at = mmss(snap.get("start"))
     if a.get("needs_ed"):
@@ -761,7 +772,13 @@ def answered(snap, a, words=()):
         new["mode"] = NOTE_MARK_MODES[ch["mode"]]
         if new["mode"] in ("B", "P") and not isinstance(new.get("pts"), list):
             new["pts"] = []
-    why = _change_errors(new)
+    if dur and ("start" in ch or "end" in ch) and _num(new.get("start")):
+        if new["start"] >= dur:
+            new = None
+        elif _num(new.get("end")) and new["end"] > dur:
+            new["end"] = round(float(dur), 3)
+    why = ("the time is past the end of the film (%s)" % mmss(dur) if new is None
+           else _change_errors(new))
     if not why and "gain_db" in ch:
         why = gain_errors(new, snap, words)
     if why:
@@ -790,7 +807,7 @@ def sent_notes(req, full):
     return [_sent(m) for m in full if is_open_note(m) and m.get("id")]
 
 
-def apply_notes(root, slug, full, sent, answers, log, words=()):
+def apply_notes(root, slug, full, sent, answers, log, words=(), dur=None):
     """Write every answer in one locked update_marks; returns the outcome lists.
 
     full: step-start marks (the base an answer is applied to); sent: {id: fields at Send}.
@@ -809,7 +826,7 @@ def apply_notes(root, slug, full, sent, answers, log, words=()):
                 res["dropped"].append(a["id"])
                 continue
             cur, base, at_send = marks[i], base_by[a["id"]], sent[a["id"]]
-            want, outcome, need = answered(base, a, words)
+            want, outcome, need = answered(base, a, words, dur)
             if cur == want or (cur == base and _sent(base) == at_send):
                 marks[i] = want                # untouched, or already applied (restart)
             else:                              # Ed edited it after sending notes
@@ -856,7 +873,8 @@ def notes_impl(projdir, req):
         return dict(data, done=[], changed=[], open=[], dropped=gone, needs=[],
                     summary="no open notes")
     res = apply_notes(root, slug, full, sent, data["answers"],
-                      lambda line: projects.job_update(root, slug, log=line), words)
+                      lambda line: projects.job_update(root, slug, log=line), words,
+                      film_duration(movie))
     res["dropped"] = gone + res["dropped"]
     add_needs(root, slug, res["needs"])
     return dict(data, summary="%d notes answered, %d marks changed, %d left open, %d dropped"

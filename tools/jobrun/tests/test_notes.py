@@ -48,6 +48,9 @@ class Base(unittest.TestCase):
         saved_impls = dict(runner.IMPLS)
         self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved_impls)))
         runner._load_impls()
+        p = mock.patch.object(ss, "film_duration", lambda movie: 5400.0)
+        p.start()
+        self.addCleanup(p.stop)
         self.req = {"kind": "notes", "slug": self.slug, "root": self.root,
                     "projdir": self.projdir, "request_id": "req1"}
 
@@ -97,6 +100,28 @@ def claude_mark(i, start, note=None, status=None, **kw):
         m["status"] = status
     m.update(kw)
     return m
+
+
+class TestNotesFilmLength(unittest.TestCase):
+    """M1: a note change past the film's end is clamped (end) or not applied (start)."""
+
+    def test_end_past_film_is_clamped(self):
+        snap = ed_note("m1", 5390.0, "longer")
+        new, outcome, need = ss.answered(snap, ans("m1", change={"end": 5600.0}), dur=5400.0)
+        self.assertEqual((outcome, new["start"], new["end"]), ("changed", 5390.0, 5400.0))
+
+    def test_start_past_film_is_not_applied(self):
+        snap = ed_note("m1", 100.0, "move it")
+        new, outcome, need = ss.answered(snap, ans("m1", change={"start": 5500.0,
+                                                                 "end": 5510.0}), dur=5400.0)
+        self.assertEqual(outcome, "open")
+        self.assertEqual((new["start"], new["end"]), (100.0, 105.0))
+        self.assertIn("past the end of the film", need)
+
+    def test_unknown_length_changes_nothing(self):
+        snap = ed_note("m1", 100.0, "longer")
+        new, outcome, _ = ss.answered(snap, ans("m1", change={"end": 9999.0}), dur=None)
+        self.assertEqual((outcome, new["end"]), ("changed", 9999.0))
 
 
 class TestNotes(Base):
@@ -163,6 +188,14 @@ class TestNotes(Base):
                          ("C", 300.0, 310.0))
         self.assertEqual(sorted(data["changed"]), ["c1", "n1"])
         self.assertEqual(data["needs"], [])
+
+    def test_change_past_film_end_is_clamped_in_the_project(self):
+        # M1: notes_impl passes the film's length (ffprobe, stubbed to 5400 s) on
+        self.write_proj([ed_note("n1", 5390.0, "cut to the end", mode="N", end=5390.0)])
+        self.set_plan({"write": {"answers": [ans("n1", "Cut to the end.",
+                                                 {"mode": "cut", "end": 5460.0})]}})
+        self.run_notes()
+        self.assertEqual(self.marks()["n1"]["end"], 5400.0)
 
     def test_new_blur_or_pan_adds_need(self):
         self.write_proj([ed_note("e1", 60.0, "blur this instead"),

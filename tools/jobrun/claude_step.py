@@ -378,8 +378,25 @@ def _check_note(a):
     return e
 
 
+REVIEW_SLACK = 60.0   # s: a review answer's span must overlap its candidate +- this
+
+
+def _check_review_item(a, item):
+    """The answer's span overlaps its candidate's t0..t1 +- REVIEW_SLACK (else it is
+    about some other scene and the step retry asks again)."""
+    st, en, t0, t1 = a.get("start"), a.get("end"), item.get("t0"), item.get("t1")
+    if not (_num(st) and _num(en) and _num(t0) and _num(t1)):
+        return []  # the shape check names bad times
+    if en < t0 - REVIEW_SLACK or st > t1 + REVIEW_SLACK:
+        return ["span %.1f-%.1f is not within %g s of the candidate %.1f-%.1f"
+                % (st, en, REVIEW_SLACK, t0, t1)]
+    return []
+
+
 # prompt / step name -> per-answer check (list of problems)
 ANSWER_CHECKS = {"review": _check_review, "notes": _check_note}
+# prompt name -> check of an answer against the item it answers (batch time)
+ITEM_CHECKS = {"review": _check_review_item}
 
 BLURFIX_MAX = 40   # boxes in one blurfix answer
 
@@ -421,8 +438,9 @@ def check_blurfix_still(data, lo, hi):
 BLURFIX_CHECKS = {"boxes": check_blurfix_boxes, "still_shows": check_blurfix_still}
 
 
-def answer_errors(answers, want_ids, kind):
-    """id_errors plus the per-answer shape check for `kind` (review/notes)."""
+def answer_errors(answers, want_ids, kind, items=None):
+    """id_errors plus the per-answer shape check for `kind` (review/notes), and with the
+    asked `items`, the check of each answer against its item."""
     errors = id_errors(answers, want_ids)
     if errors:
         return errors
@@ -430,6 +448,11 @@ def answer_errors(answers, want_ids, kind):
     if check:
         for a in answers:
             errors += ["id %s: %s" % (a["id"], m) for m in check(a)]
+    icheck = ITEM_CHECKS.get(kind)
+    if icheck and items is not None and not errors:
+        by_id = {json.dumps(it["id"]): it for it in items}
+        for a in answers:
+            errors += ["id %s: %s" % (a["id"], m) for m in icheck(a, by_id[json.dumps(a["id"])])]
     return errors
 
 
@@ -445,9 +468,10 @@ def _inputs_hash(inputs):
     return h.hexdigest()
 
 
-def _batch_answers(out_file, batch_ids, kind):
+def _batch_answers(out_file, batch, kind):
+    batch_ids = [it["id"] for it in batch]
     data = read_answer(out_file)
-    errors = answer_errors(data.get("answers"), batch_ids, kind)
+    errors = answer_errors(data.get("answers"), batch_ids, kind, batch)
     if errors:
         raise cl.Invalid(["%s: %s" % (os.path.basename(out_file), e) for e in errors])
     return data["answers"]
@@ -469,7 +493,7 @@ def run_batched(step_id, items, prompt_name, inputs, projdir, size=8, timeout=18
         answers = None
         if _read_json(in_file) == in_body:
             try:
-                answers = _batch_answers(out_file, batch_ids, prompt_name)
+                answers = _batch_answers(out_file, batch, prompt_name)
             except cl.Invalid:
                 answers = None
         if answers is None:
@@ -478,7 +502,7 @@ def run_batched(step_id, items, prompt_name, inputs, projdir, size=8, timeout=18
                         batch_ids=json.dumps(batch_ids, ensure_ascii=False))
             try:
                 ask(prompt_name, args, out_file, timeout=timeout, projdir=projdir)
-                answers = _batch_answers(out_file, batch_ids, prompt_name)
+                answers = _batch_answers(out_file, batch, prompt_name)
             except cl.Invalid as e:  # the runner's step retry re-asks this batch
                 raise e.__class__(["%s batch %d (ids %s): %s"
                                    % (step_id, k, ", ".join(map(str, batch_ids)), m)

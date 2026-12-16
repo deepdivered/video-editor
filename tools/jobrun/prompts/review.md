@@ -22,7 +22,7 @@ Output file: {out_file}
 Write exactly one JSON object to that file, with one answer per id in the batch, no more and no fewer:
 {"answers": [{"id": "c1", "action": "cut", "category": "sex_seen", "start": 512.0, "end": 547.5, "reason": "sex scene", "conf": 0.9, "unsure": false, "story_note": "loses the line about the job offer", "guide_item": "sex scene, about 40 min in"}]}
 - action: one of "cut", "blur", "pan", "mute", "leave".
-- start, end: seconds (numbers), start < end. For "leave" give the candidate's t0 and t1.
+- start, end: seconds (numbers), start < end, overlapping the candidate's t0..t1 widened by 60 s each side (an answer outside that is rejected and asked again). For "leave" give the candidate's t0 and t1.
 - category: the scene type this candidate is, one of the keys of Ed's scene choices above: "nudity" (nudity seen), "sex_seen" (sex seen), "hot_heavy" (hot and heavy, heavy petting), "sex_heard" (sex heard, not seen). Pick the one that fits best, also for "leave" answers. The next step applies Ed's choice for that type: a type he set to Leave gets no mark; a "leave" you are sure of (conf 0.8 or more) on a candidate the detectors barely flagged gets no mark, any other "leave" on a type he cuts, blurs, mutes or pans still gets his mark, flagged for him to check; any other action that differs from his choice is flagged for him to check.
 - reason: a short category only ("nudity", "sex scene", "sex sounds", "heavy petting", "kissing only", "nothing found"). Never describe bodies or what is seen beyond that.
 - conf: 0 to 1, how sure you are.
