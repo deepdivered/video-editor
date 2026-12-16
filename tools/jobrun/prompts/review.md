@@ -6,7 +6,8 @@ First read these skill files and follow their rules (they are the method; do not
 
 Movie (path inside the video-editor container): {movie}
 Guide items (what the parents guides list, a checklist only; read its "items"): {guide_file}
-Ed's scene choices for this film (for context only: answer every id by what you see; the next step applies these choices): {scene_actions}
+Ed's scene choices for this film (answer every id by what you see; the next step applies these choices): {scene_actions}
+Ed's choice for a category is the default. Answer "leave" only when the candidate clearly contains none of that category. A "leave" on a category Ed cuts, blurs or mutes is still marked with his action for him to check, so "leave" does not remove the mark; it only tells him you disagree.
 Input file: {batch_file}
 It holds {"items": [{"id": ..., "t0": seconds, "t1": seconds, "why": [...], "notes": [...]}]}. "why" lists what flagged the span: "picture" (body detector), "sound" (subtitle sound note), "vit" (second picture detector), "guide" (a parents-guide time, rough). "notes" holds sound notes, detector scores or guide text, when there are any. The ids in this batch are: {batch_ids}
 
@@ -14,7 +15,7 @@ For EVERY id in the batch:
 1. Make contact sheets inside the container and look at them yourself. Coarse first (one frame every 5-10 s over t0-10 to t1+10), then fine (one frame every 0.25-0.5 s) around each edge. Use exactly this command form (frames go to this run's scratch folder only):
    docker exec video-editor nice -n 19 ffmpeg -v error -ss <start> -t <seconds> -i "{movie}" -vf "fps=1/<step>,scale=320:-1,tile=6x5" -frames:v 1 -y {container_scratch}/<id>-<label>.jpg
    Tile k (counting from 0, left to right, top to bottom) is at start + k*step seconds. Then Read the sheet at {scratch}/<id>-<label>.jpg.
-2. Decide with Ed's rules. Default action is "cut". Use "blur" or "pan" only when the scene matters to the story, and then set "unsure": true so Ed checks it. Use "mute" for sex sounds heard but not seen when the scene is worth keeping. Use "leave" when there is nothing to remove, and always for Ed's LEAVE IN list (kissing, making out, shirtless men, towels, bare chests, bare shoulders): never cut or widen a cut for those.
+2. Decide with Ed's rules. Default action is "cut". Use "blur" or "pan" only when the scene matters to the story, and then set "unsure": true so Ed checks it. Use "mute" for sex sounds heard but not seen when the scene is worth keeping. Use "leave" only when the candidate clearly contains none of its category (nothing to remove), and always for Ed's LEAVE IN list (kissing, making out, shirtless men, towels, bare chests, bare shoulders): never cut or widen a cut for those.
 3. Put start and end on shot edges with about 0.5 s margin, taking the whole span (first nude picture, sex sound or grinding to the last one, cutaway shots included). Check the shots just after the end. If a plot line would be lost, say so in story_note.
 
 Output file: {out_file}
@@ -22,7 +23,7 @@ Write exactly one JSON object to that file, with one answer per id in the batch,
 {"answers": [{"id": "c1", "action": "cut", "category": "sex_seen", "start": 512.0, "end": 547.5, "reason": "sex scene", "conf": 0.9, "unsure": false, "story_note": "loses the line about the job offer", "guide_item": "sex scene, about 40 min in"}]}
 - action: one of "cut", "blur", "pan", "mute", "leave".
 - start, end: seconds (numbers), start < end. For "leave" give the candidate's t0 and t1.
-- category: the scene type this candidate is, one of the keys of Ed's scene choices above: "nudity" (nudity seen), "sex_seen" (sex seen), "hot_heavy" (hot and heavy, heavy petting), "sex_heard" (sex heard, not seen). Pick the one that fits best, also for "leave" answers. The next step applies Ed's choice for that type: a type he set to Leave gets no mark, and an action that differs from his choice is flagged for him to check.
+- category: the scene type this candidate is, one of the keys of Ed's scene choices above: "nudity" (nudity seen), "sex_seen" (sex seen), "hot_heavy" (hot and heavy, heavy petting), "sex_heard" (sex heard, not seen). Pick the one that fits best, also for "leave" answers. The next step applies Ed's choice for that type: a type he set to Leave gets no mark; a "leave" on a type he cuts, blurs or mutes still gets his mark, flagged for him to check; any other action that differs from his choice is flagged for him to check.
 - reason: a short category only ("nudity", "sex scene", "sex sounds", "heavy petting", "kissing only", "nothing found"). Never describe bodies or what is seen beyond that.
 - conf: 0 to 1, how sure you are.
 - unsure: true or false. It must be true for "blur" and "pan", and true whenever you could not check the scene on frames.

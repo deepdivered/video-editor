@@ -858,7 +858,7 @@ class RescanTest(Base):
                           (2000.0, 2000.5, "claude", True, "possible nudity left in, check")])
         self.assertTrue(all(x["id"] and x["reason"] and x["conf"] for x in n))
         self.assertEqual(self.project()["rev"], 7)  # one locked write for all of them
-        self.assertEqual(data["needs"], ["Possible nudity left in at 6:40: check",
+        self.assertEqual(data["needs"], ["Possible nudity left in 6:40–6:42: check",
                                          "Possible nudity left in at 33:20: check"])
         self.assertEqual(self.asked(), [])  # no Claude check, no fix for these
         self.assertFalse([c for c in self.calls if c[0] in ("fixscan", "frames")])
@@ -871,11 +871,53 @@ class RescanTest(Base):
         self.assertEqual(len([x for x in self.project()["marks"] if x["mode"] == "N"]), 1)
         self.assertEqual(self.project()["rev"], rev)
 
-    def test_hit_ranges_merge_within_one_second(self):
-        self.assertEqual(V.hit_ranges([5.0, 6.0, 7.5, 3.0], 100.0),
-                         [{"start": 3.0, "end": 3.5}, {"start": 5.0, "end": 6.5},
-                          {"start": 7.5, "end": 8.0}])
+    def test_hit_ranges_merge_within_five_seconds(self):
+        self.assertEqual(V.hit_ranges([5.0, 6.0, 7.5, 3.0, 12.5, 18.0], 100.0),
+                         [{"start": 3.0, "end": 13.0}, {"start": 18.0, "end": 18.5}])
         self.assertEqual(V.outside([[0.0, 10.0], [20.0, 30.0]], 30.0), [[10.0, 20.0]])
+
+
+class RescanMergeTest(Base):
+    """Ruling R36: rescan hits <= 5 s apart make one N mark and one need."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_project(marks=[M("m1", 300.0, 300.4)], rev=6)
+        # 20 hit groups across 0:22-2:37, gaps of 4.5 s (the live run gave 20 N marks)
+        self.rescan = [22.0 + 7.0 * i + d for i in range(20) for d in (0.0, 2.5)]
+        self.rescan[-1] = 157.0
+
+    def n_marks(self):
+        return [x for x in self.project()["marks"] if x["mode"] == "N"]
+
+    def test_twenty_nearby_hits_make_one_N_mark(self):
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(data["left"], [{"start": 22.0, "end": 157.5}])
+        self.assertEqual([(x["start"], x["end"]) for x in self.n_marks()], [(22.0, 157.5)])
+        self.assertEqual(data["needs"], ["Possible nudity left in 0:22–2:37: check"])
+
+    def test_short_range_keeps_at_form(self):
+        self.rescan = [400.0, 400.5]
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"], ["Possible nudity left in at 6:40: check"])
+
+    def test_merged_range_over_old_small_N_marks_adds_none(self):
+        olds = [dict(id="n%d" % i, mode="N", start=22.0 + 7.0 * i, end=23.0 + 7.0 * i,
+                     by="claude", unsure=True) for i in range(3)]
+        self.write_project(marks=[M("m1", 300.0, 300.4)] + olds, rev=6)
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(len(self.n_marks()), 3)
+        self.assertEqual(self.project()["rev"], 6)
+        self.assertEqual(data["needs"], ["Possible nudity left in 0:22–2:37: check"])
+
+    def test_deleted_merged_mark_not_raised_again(self):
+        V.verify_picture_impl(self.projdir, self.req)
+        projects.update_marks(self.root, self.slug,
+                              lambda ms: [m for m in ms if m["mode"] != "N"])
+        self.rescan = [40.0, 41.0, 90.0]   # inside the range Ed deleted
+        data = V.verify_picture_impl(self.projdir, self.req)
+        self.assertEqual(self.n_marks(), [])
+        self.assertEqual(data["needs"], [])
 
 
 class CombinedRerunTest(Base):

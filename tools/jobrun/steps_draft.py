@@ -12,7 +12,11 @@ marks   Clean job: review answers + word mutes -> claude marks, written with
         leave no mark. Each answer names its category (a filter scene key,
         ruling R24): when Ed set that type to Leave there is no mark; when the
         answer's action differs from his choice, the answer's action is kept
-        with unsure: true. Pan answers have no edge or centre: P mark with no
+        with unsure: true. A "leave" answer on a type Ed cuts/blurs/mutes
+        still gets Ed's mark (ruling R36): by claude, unsure, conf at most
+        0.5, reason "Claude thinks leave: <reason>", and a needs line
+        "Claude would leave m:ss–m:ss (<reason>); your setting cuts it:
+        check". Pan answers have no edge or centre: P mark with no
         dots, unsure, note PAN_NOTE and a needs line.
         One M mark per word mute row (unchecked rows unsure). Every mark has
         by "claude", reason and conf, and no status (status "open" means a
@@ -84,6 +88,8 @@ DRAFT_TIMEOUT = 10 * 3600
 PROBE_TIMEOUT = 120
 
 MODES = {"cut": "C", "blur": "B", "pan": "P", "mute": "M"}
+ED_VERB = {"cut": "cuts", "blur": "blurs", "pan": "pans", "mute": "mutes"}
+LEAVE_CONF = 0.5      # top conf of a mark made over Claude's "leave" (ruling R36)
 PAN_NOTE = "Pan: set the edge and centre"
 NO_SHAPE = "BLUR: no shape"   # draft cover over a blur with no keyframes
 NO_PAN = "PAN: not set"       # draft cover over a pan with no edge/arrow
@@ -105,26 +111,57 @@ def mmss(t):
 
 # ---- marks: pure ----
 
+def overruled_leave(a, actions):
+    """Ed's action when the answer is "leave" on a category he cuts/blurs/mutes, else None.
+
+    Ruling R36: Ed's choice wins; the mark is made and he checks it."""
+    if a.get("action") != "leave":
+        return None
+    chosen = actions.get(a.get("category"))
+    return chosen if chosen in MODES else None
+
+
 def makes_mark(a, actions):
-    """An answer becomes a mark unless its action is leave or Ed set its category to Leave."""
-    return a.get("action") in MODES and actions.get(a.get("category")) != "leave"
+    """An answer becomes a mark unless Ed set its category to Leave, or it is a leave
+    on a category with no action of Ed's to fall back to."""
+    if actions.get(a.get("category")) == "leave":
+        return False
+    return a.get("action") in MODES or overruled_leave(a, actions) is not None
+
+
+def leave_needs(answers, actions):
+    """Needs lines for the leave answers overruled by Ed's setting (ruling R36)."""
+    return ["Claude would leave %s–%s (%s); your setting %s it: check"
+            % (mmss(a["start"]), mmss(a["end"]), a["reason"], ED_VERB[chosen])
+            for a in answers for chosen in [overruled_leave(a, actions)] if chosen]
 
 
 def review_marks(answers, actions):
     """(marks, guide items) for the answers that make a mark, in answer order.
 
     The answer's category (a filter scene key) picks Ed's choice: Leave -> no mark;
-    a different action than his choice -> the answer's action, unsure.
+    a leave answer on a category Ed cuts/blurs/mutes -> Ed's action, unsure, conf at
+    most LEAVE_CONF, reason "Claude thinks leave: ..." (ruling R36); another different
+    action than his choice -> the answer's action, unsure (R24).
     guide items[i] is the answer's guide_item text (or None) for marks[i]."""
     marks, guide = [], []
     for a in answers:
         if not makes_mark(a, actions):
             continue
-        mode = MODES[a["action"]]
         chosen = actions.get(a.get("category"))
-        m = {"mode": mode, "start": float(a["start"]), "end": float(a["end"]),
-             "by": "claude", "reason": a["reason"], "conf": a["conf"],
-             "unsure": bool(a.get("unsure")) or (chosen is not None and chosen != a["action"])}
+        overruled = overruled_leave(a, actions)
+        if overruled:
+            m = {"mode": MODES[overruled], "start": float(a["start"]),
+                 "end": float(a["end"]), "by": "claude",
+                 "reason": "Claude thinks leave: %s" % a["reason"],
+                 "conf": min(a["conf"], LEAVE_CONF), "unsure": True}
+        else:
+            m = {"mode": MODES[a["action"]], "start": float(a["start"]),
+                 "end": float(a["end"]), "by": "claude", "reason": a["reason"],
+                 "conf": a["conf"],
+                 "unsure": bool(a.get("unsure")) or (chosen is not None
+                                                     and chosen != a["action"])}
+        mode = m["mode"]
         notes = []
         if mode in ("B", "P"):
             m["pts"] = []
@@ -495,7 +532,8 @@ def marks_impl(projdir, req):
     root, slug = req["root"], req["slug"]
     answers = ss._step_output(projdir, "review").get("answers") or []
     rows = ss._step_output(projdir, "words").get("mutes") or []
-    rmarks, guide = review_marks(answers, ss.scene_actions(req))
+    actions = ss.scene_actions(req)
+    rmarks, guide = review_marks(answers, actions)
     wmarks = word_marks(rows)
     ids = []
     projects.merge_claude_marks(root, slug, rmarks + wmarks, ids)
@@ -504,7 +542,7 @@ def marks_impl(projdir, req):
         if g:
             found.setdefault(g, mid)
     n = projects.set_guide_found(root, slug, found) if found else 0
-    needs = pan_needs(rmarks)
+    needs = leave_needs(answers, actions) + pan_needs(rmarks)
     ss.add_needs(root, slug, needs)
     return {"ok": True, "ids": ids, "review_ids": ids[:len(rmarks)],
             "word_ids": ids[len(rmarks):], "guide_found": n, "needs": needs,

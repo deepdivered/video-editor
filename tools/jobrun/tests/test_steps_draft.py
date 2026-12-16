@@ -205,6 +205,70 @@ class BriefTests(Base):
             self.assertNotIn("status", m)  # status open would make it a note for Claude
 
 
+class LeaveOverruledTest(Base):
+    """Ruling R36: a Claude "leave" on a category Ed cuts/blurs/mutes still gets Ed's mark."""
+
+    def test_ed_leave_makes_no_mark(self):
+        actions = {"hot_heavy": "leave", "nudity": "cut"}
+        a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.75)
+        self.assertEqual(sd.review_marks([a], actions), ([], []))
+        self.assertEqual(sd.leave_needs([a], actions), [])
+        self.assertFalse(sd.makes_mark(a, actions))
+
+    def test_ed_cut_claude_leave_makes_unsure_cut_and_need(self):
+        actions = {"hot_heavy": "cut"}
+        a = answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.75, story_note="kissing")
+        marks, guide = sd.review_marks([a], actions)
+        self.assertEqual(marks, [{"mode": "C", "start": 21.0, "end": 158.0, "by": "claude",
+                                  "reason": "Claude thinks leave: kissing only",
+                                  "conf": 0.5, "unsure": True, "note": "kissing"}])
+        self.assertEqual(guide, [None])
+        self.assertEqual(sd.leave_needs([a], actions),
+                         ["Claude would leave 0:21–2:38 (kissing only); "
+                          "your setting cuts it: check"])
+
+    def test_low_conf_kept_and_blur_or_mute_follow_ed(self):
+        actions = {"nudity": "blur", "sex_heard": "mute"}
+        b = answer(1, "leave", 10.0, 20.0, "nothing found", conf=0.3)
+        m = answer(2, "leave", 30.0, 40.0, "sex sounds", conf=0.9)
+        marks, _ = sd.review_marks([b, m], actions)
+        self.assertEqual([(x["mode"], x["conf"], x["unsure"]) for x in marks],
+                         [("B", 0.3, True), ("M", 0.5, True)])
+        self.assertEqual(marks[0]["pts"], [])  # the blur step tracks it like any blur
+        self.assertIn("your setting blurs it", sd.leave_needs([b], actions)[0])
+        self.assertIn("your setting mutes it", sd.leave_needs([m], actions)[0])
+
+    def test_leave_on_unknown_category_makes_no_mark(self):
+        a = answer(1, "leave", 10.0, 20.0, "nothing found", category="other")
+        self.assertEqual(sd.review_marks([a], {"nudity": "cut"}), ([], []))
+
+    def test_cut_vs_blur_keeps_r24(self):
+        a = answer(1, "cut", 10.0, 20.0, "nudity")
+        marks, _ = sd.review_marks([a], {"nudity": "blur"})
+        self.assertEqual((marks[0]["mode"], marks[0]["reason"], marks[0]["conf"],
+                          marks[0]["unsure"]), ("C", "nudity", 0.8, True))
+
+    def test_marks_step_writes_mark_need_and_validates(self):
+        self.req["filters"] = filters(hot_heavy="cut", sex_heard="leave")
+        with open(os.path.join(self.projdir, "request.json"), "w") as f:
+            json.dump({"kind": "clean", "slug": self.slug, "movie": MOVIE,
+                       "filters": self.req["filters"]}, f)
+        self.record("review", {"ok": True, "answers": [
+            answer(1, "leave", 21.0, 158.0, "kissing only", conf=0.75),
+            answer(2, "leave", 200.0, 210.0, "sex sounds")]})   # Ed: Leave -> no mark
+        self.record("words", {"ok": True, "mutes": []}, steps={"words": _loose("words", 7)})
+        data = sd.marks_impl(self.projdir, self.req)
+        self.record("marks", data)
+        self.assertEqual(len(data["ids"]), 1)
+        m = {x["id"]: x for x in self.project()["marks"]}[data["ids"][0]]
+        self.assertEqual((m["mode"], m["by"], m["unsure"], m["conf"]), ("C", "claude", True, 0.5))
+        need = ("Claude would leave 0:21–2:38 (kissing only); your setting cuts it: check")
+        self.assertEqual(data["needs"], [need])
+        self.assertIn(need, self.project()["job"]["needs"])
+        self.assertEqual(STEP["marks"].validate(data, self.projdir), [])
+        self.assertTrue(STEP["marks"].validate(dict(data, ids=[]), self.projdir))
+
+
 def _loose(sid, n):
     """A step with no validator of its own, to plant a partial output in tests."""
     return cl.Step(id=sid, n=n, kind="script", validate=lambda d, p: [])
@@ -277,14 +341,14 @@ class MarksStepTest(Base):
         self.assertEqual(proj["rev"], rev0 + 1)
         ids = [m["id"] for m in proj["marks"]]
         self.assertIn("e1", ids)
-        self.assertEqual(len(data["ids"]), 3 + 3)  # 3 non-leave answers + 3 word mutes
+        self.assertEqual(len(data["ids"]), 4 + 3)  # 4 answers (leave on Ed's cut: R36) + 3 mutes
         self.assertEqual(data["ids"][0], "old")    # same C span keeps its id
         self.assertTrue(set(data["ids"]) <= set(ids))
 
     def test_word_mutes_become_M_marks(self):
         data = self.run_marks()
         marks = {m["id"]: m for m in self.project()["marks"]}
-        words = [marks[i] for i in data["ids"][3:]]
+        words = [marks[i] for i in data["ids"][4:]]
         self.assertEqual([(m["mode"], m["start"], m["end"]) for m in words],
                          [("M", 12.0, 12.4), ("M", 12.5, 12.9), ("M", 50.0, 50.3)])
         self.assertEqual([m["unsure"] for m in words], [False, False, True])
@@ -309,7 +373,7 @@ class MarksStepTest(Base):
         first = self.run_marks()
         second = sd.marks_impl(self.projdir, self.req)
         self.assertEqual(first["ids"], second["ids"])
-        self.assertEqual(len(self.project()["marks"]), 1 + 6)
+        self.assertEqual(len(self.project()["marks"]), 1 + 7)
 
     def test_rerun_with_same_marks_keeps_rev(self):
         self.run_marks()

@@ -67,10 +67,11 @@ verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         Whole-draft rescan (brief, ruling R29): nude_scan.py (thr 0.25) on the
         draft outside C and B ranges and scan2.py (ViT, >= 0.6, same
         preprocessing as the scan2 step) over the whole draft at 2 frames/s,
-        hits inside C/B dropped; hits <= 1 s apart form one range, each a new
-        N mark (by claude, unsure, note "possible nudity left in, check"; one
-        locked write) and a need. A range overlapping an N mark, or one the
-        job marked before (project left_ranges, kept when Ed deletes the
+        hits inside C/B dropped; hits <= 5 s apart form one range (ruling
+        R36), each a new N mark (by claude, unsure, note "possible nudity
+        left in, check"; one locked write) and a need ("Possible nudity left
+        in m:ss–m:ss: check", or "... at m:ss ..." for 1 s or less). A range
+        overlapping an N mark, or one the job marked before (project left_ranges, kept when Ed deletes the
         mark), gets no new mark, and a deleted one no need.
         No fix and no Claude check for these. Output {ok, draft, checked,
         step, fixed:[ids], flagged:[{id, t}], cleared, left:[{start, end}],
@@ -110,7 +111,7 @@ SAMPLE_EVERY = 0.5   # s between picture samples inside a blur
 NUDE_THR = 0.25      # nude_scan.py's threshold (as the blur step)
 RUN = 2              # consecutive firing samples that flag a blur
 VIT_THR = 0.6        # ViT (scan2.py) score that counts as a hit, as the scan2 step
-LEFT_GAP = 1.0       # s: rescan hits this close form one range
+LEFT_GAP = 5.0       # s: rescan hits this close form one range (ruling R36)
 GROW = 0.25          # a missed blur's shapes grow by this much (once)
 EXTEND = 0.3         # s a missed blur is extended each side (once)
 BLUR_PAD = 0.5       # auto_blur.py's default style pad (baked into keyframes)
@@ -320,6 +321,7 @@ def confirmed(miss, answer):
 FIX_NOTE = "added by the draft check to blur %s"
 LEFT_NOTE = "possible nudity left in, check"
 LEFT_NEED = "Possible nudity left in at %s: check"
+LEFT_NEED_RANGE = "Possible nudity left in %s–%s: check"
 
 
 def outside(spans, dur):
@@ -344,6 +346,13 @@ def hit_ranges(times, dur, gap=LEFT_GAP, every=SAMPLE_EVERY):
             out.append([t, t])
     return [{"start": round(a, 3), "end": round(min(dur, b + every) if dur > 0 else b + every, 3)}
             for a, b in out]
+
+
+def left_need(r):
+    """Needs line for a rescan range: range form when it is longer than 1 s."""
+    if r["end"] - r["start"] > 1.0:
+        return LEFT_NEED_RANGE % (sd.mmss(r["start"]), sd.mmss(r["end"]))
+    return LEFT_NEED % sd.mmss(r["start"])
 
 
 def left_mark(r):
@@ -823,7 +832,7 @@ def _verify_picture(projdir, req):
     _set_unsure(root, slug, [f["id"] for f in flagged])
     left = _add_left_marks(root, slug, _rescan(projdir, proj, draft, step, dur))
     needs = (["Blur may miss at %s" % sd.mmss(f["t"]) for f in flagged]
-             + [LEFT_NEED % sd.mmss(r["start"]) for r in left])
+             + [left_need(r) for r in left])
     ss.add_needs(root, slug, needs)
     return dict(base, checked=len(marks), step=step, flagged=flagged, needs=needs,
                 cleared=len(misses) - len(flagged), left=left,
