@@ -185,7 +185,95 @@
 - [ ] Step 2: FAIL. Step 3: implement. Step 4: node + marker suites PASS.
 - [ ] Step 5: Commit "marker: I'm feeling lucky and Auto render on Start job".
 
-### Task 6: Deploy and live test (controller, ops)
+### Task 6: Final picture check confirms hits with Claude
+
+**Files:**
+- Modify: `tools/jobrun/steps_render.py` (`check_picture_impl`; RENDER_STEPS check_picture kind → `batch` in `checklist.py`)
+- Create: `tools/jobrun/prompts/hits.md`
+- Modify: `tools/jobrun/claude_step.py` (answer kind `"hits"` validator)
+- Test: `tools/jobrun/tests/test_steps_render.py`
+
+**Interfaces:**
+- Each hit range that is not a KEEP part becomes an item `{"id": "h01"…, "start", "end", "frames"}`. The frames come from the rendered file at 2 per second over the range ±0.5 s, 640 wide, via `grab_frames`. Items go to `claude_step.run_batched("check_picture", items, "hits", {"file": ...}, projdir, size=6)`.
+- Answer: `{"id", "nudity": "yes"|"no"|"unsure"}`.
+  - "yes" or "unsure" → a problem plus a fix, as today (unsure = cut, Ed).
+  - "no" → no fix; a line `"Detector only at file A (film B): Claude saw none"` goes in the report, not counted as failed.
+- KEEP handling is unchanged.
+
+- [ ] Failing tests:
+  - `test_picture_hit_claude_no_is_not_a_problem`
+  - `test_picture_hit_unsure_cuts`
+  - `test_picture_kept_part_not_asked`
+- [ ] Implement; all suites PASS.
+- [ ] Commit "render: Claude confirms final picture hits".
+
+### Task 7: Swears in uncovered parts get muted
+
+**Files:**
+- Modify: `tools/jobrun/steps_draft.py` (`marks_impl` for kinds `notes` and `lucky`; until now it returned empty for them, ruling R6)
+- Test: `tools/jobrun/tests/test_steps_draft.py`
+
+**Interfaces:**
+- Produces: `uncovered_mutes(marks, words, ticked) -> list[dict]` (pure).
+  - Inputs: the film-wide Whisper words recorded by the project's latest clean run (find where its words step / word_times output keeps them; `whisper_words` in the step output is only a count). For each word on Ed's ticked list (`V.heard` style matching) that is outside every C mark and not covered by an M mark, return an M mark `{"mode": "M", "start", "end", "by": "claude", "reason": steps_scene.SWEAR_REASON, "conf": 0.9, "unsure": False, "note": <word>}`.
+  - `marks_impl` for notes/lucky merges these (`projects.merge_claude_marks`) and adds a needs line per mute: `"Swear muted at m:ss (part no longer cut)"`. verify_mutes then checks them like any mute.
+- Example from Crystal Lake: the cut 452.5–517.0 is split to keep 499.4–505.2; the word "fuck?" at film 499.92–500.5 must come back as a mute.
+
+- [ ] Failing tests:
+  - `test_uncovered_swear_gets_mute`
+  - `test_swear_inside_cut_no_mute`
+  - `test_already_muted_no_duplicate`
+  - `test_marks_impl_notes_adds_uncovered_mutes`
+- [ ] Implement; all suites PASS.
+- [ ] Commit "jobrun: mute swears in parts that are no longer cut".
+
+### Task 8: Lucky auto render redoes up to 3 fix renders
+
+**Files:**
+- Modify: `tools/jobrun/steps_render.py` (fix budget, fix file per attempt), `tools/jobrun/runner.py` (the auto-render request carries `lucky: true`)
+- Test: `tools/jobrun/tests/test_steps_render.py`
+
+**Interfaces:**
+- A render request with `lucky: true` (queued by Task 4's auto render) may do up to 3 fix renders (Ed: "always redo if you find more", capped at 3 by card). Fix files are `fix-1.json`, `fix-2.json`, `fix-3.json`, each building on the one before. Each new Clean N lists its fixes as today.
+- Render requests without lucky keep exactly one fix render.
+- After the cap, the job stops at needs you, listing what's left.
+
+- [ ] Failing tests:
+  - `test_lucky_render_second_fix_round`
+  - `test_lucky_render_stops_after_three`
+  - `test_plain_render_one_fix_only`
+- [ ] Implement; all suites PASS.
+- [ ] Commit "render: lucky auto render fixes up to 3 times".
+
+### Task 9: Cut edge handles on the timeline strip
+
+**Files:**
+- Modify: `tools/marker/review.js` (pure helpers), `tools/marker/review-ui.js` (strip drawing and pointer handling), `tools/marker/review.css`
+- Test: `tools/marker/tests/review.test.mjs`
+
+**Interfaces:**
+- Look (Ed): every C mark on the timeline strip gets a handle at each edge.
+  - Left edge (start): a thin vertical stick going UP from the strip, with a round dot on top.
+  - Right edge (end): a stick going DOWN, with a dot at the bottom.
+  - Only the dots are grab targets (at least 24 px for a phone finger).
+- Behaviour (Ed: "hold to step"):
+  - Press a dot and pull left or right past a 6 px dead zone. The edge moves one frame at a time in that direction at 3 frames per second (every 333 ms) for as long as the pointer stays pulled that way. Each step seeks the video to the edge, so the picture shows the frame.
+  - Pulling back across the press point reverses the direction; releasing stops.
+  - An edge never crosses the other edge (at least one frame apart) and stays within 0..duration.
+  - One drag is one Undo step, and the mark saves as usual.
+- Pure helpers:
+  - `RV.edgeStep(t, dir, fps) -> number`: the next frame boundary from t in dir ±1, on the grid k/fps.
+  - `RV.edgeClamp(mark, side, t, fps, dur) -> number`.
+  - `RV.pullDir(dx, dead=6) -> -1|0|1`.
+
+- [ ] Failing node tests:
+  - `edgeStep moves one frame on the grid`
+  - `edgeClamp keeps one frame between edges`
+  - `pullDir dead zone`
+- [ ] Implement; node + marker suites PASS. Check it in the phone-size browser (tools/phone-test) with a drag held for 1 s: the edge moves 3 frames.
+- [ ] Commit "marker: drag cut edges frame by frame".
+
+### Task 10: Deploy and live test (controller, ops)
 
 - Back up the live files to hal9000-ops/backups/im-feeling-lucky-<date>/.
 - Copy jobrun, marker, and `prompts/lucky.md` live. Restart job-runner and marker-tool only when no job is running, then check RAM.

@@ -40,3 +40,9 @@ Ed wants a Start job option where Claude also does Ed's review step: the work Cl
 
 ## Left to the builder
 Frame sampling sizes, the prompt wording (prompts/lucky.md), and the step output schema and validators, following the existing review step.
+
+## Added 2026-12-16 (Ed, cards, after the Crystal Lake run)
+- The final picture check asks Claude to confirm each detector hit before it becomes a fix cut. "No" hits are listed in the report but not cut; "unsure" is cut.
+- Send notes and lucky jobs mute swears on Ed's list in any part that is no longer cut (from the clean run's film-wide Whisper words).
+- Lucky with Auto render: if checks after a render find more confirmed problems, fix and render again, at most 3 fix renders.
+- Mark tool: cut edge handles on the timeline strip. The left edge has a stick going up with a dot on top, the right edge a stick going down with a dot at the bottom. Press a dot and pull left or right: the edge steps one frame at a time, 3 frames a second, showing each frame, and stops on release.
