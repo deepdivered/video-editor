@@ -420,13 +420,40 @@ def _check_join(a):
     return e
 
 
+LUCKY_DECISIONS = {"flag": ("ok", "cut"), "leave_cut": ("remove", "keep"),
+                   "story_cut": ("keep", "split")}   # as lucky.DECISIONS
+LUCKY_NOTE_MAX = 120
+
+
+def lucky_answer_errors(a, item):
+    """One lucky answer {id, decision, keep?, unsure?, note?} against the item it answers:
+    decision valid for the item's kind, keep two numbers only (and always) on split,
+    unsure a bool, note at most LUCKY_NOTE_MAX characters."""
+    e = []
+    ok = LUCKY_DECISIONS.get(item.get("kind"), ())
+    d = a.get("decision")
+    if d not in ok:
+        e.append("decision must be one of %s for a %s" % (" / ".join(ok), item.get("kind")))
+    if d == "split":
+        k = a.get("keep")
+        if not (isinstance(k, list) and len(k) == 2 and all(_num(x) for x in k)):
+            e.append("keep must be two numbers [from, to] on split")
+    elif "keep" in a:
+        e.append("keep only goes with split")
+    if "unsure" in a and not isinstance(a["unsure"], bool):
+        e.append("unsure must be true or false")
+    if "note" in a and not (isinstance(a["note"], str) and len(a["note"]) <= LUCKY_NOTE_MAX):
+        e.append("note must be a string of at most %d characters" % LUCKY_NOTE_MAX)
+    return e
+
+
 # prompt / step name -> per-answer check (list of problems)
 ANSWER_CHECKS = {"review": _check_review, "notes": _check_note, "joins": _check_join}
 # the same for an already-recorded output (resume): old free-reason reviews stay valid
 LEGACY_CHECKS = {"review": lambda a: _check_review(a, legacy=True),
                  "notes": lambda a: _check_note(a, legacy=True)}
 # prompt name -> check of an answer against the item it answers (batch time)
-ITEM_CHECKS = {"review": _check_review_item}
+ITEM_CHECKS = {"review": _check_review_item, "lucky": lucky_answer_errors}
 
 BLURFIX_MAX = 40   # boxes in one blurfix answer
 
