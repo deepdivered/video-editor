@@ -235,13 +235,12 @@ class SnapAndChunkTest(unittest.TestCase):
 
     def test_snap_cuts_to_the_frame_grid(self):
         rate, t0 = self.RATE, 0.0417
-        got = rf.snap_cuts([[1.0004, 2.5], [2.5, 3.0], [5.0, 5.0001]], t0, rate)
+        got = approval.snap_cuts([[1.0004, 2.5], [2.5, 3.0], [5.0, 5.0001]], rate, t0)
         self.assertEqual(len(got), 1)  # touching cuts merge, a zero-length one is dropped
         for t in got[0]:
             self.assertAlmostEqual((t - t0) * rate, round((t - t0) * rate), delta=1e-9)
         self.assertAlmostEqual(got[0][0], t0 + round((1.0004 - t0) * rate) / rate, delta=1e-12)
-        self.assertEqual(rf.snap_cuts(rf.snap_cuts([[1.0004, 2.5]], t0, rate), t0, rate),
-                         rf.snap_cuts([[1.0004, 2.5]], t0, rate))
+        self.assertFalse(hasattr(rf, "snap_cuts"))
 
     def test_sixty_random_ms_cuts_frame_loop_matches_the_mapping(self):
         rate, t0 = self.RATE, 0.0417
@@ -258,6 +257,25 @@ class SnapAndChunkTest(unittest.TestCase):
             if loop_keeps:
                 self.assertAlmostEqual(mapped(pts, t), off + j / rate, delta=1e-6, msg=str(fi))
                 j += 1
+
+    def test_approval_and_render_agree_on_150_cuts(self):
+        rate, t0 = self.RATE, 0.0417
+        marks = [{"mode": "C", "start": a, "end": b} for a, b in self.random_cuts(150, seed=11)]
+        cuts = approval.merged_cuts(marks, fps=rate, t0=t0)
+        self.assertEqual(rf.plan_cuts(plan(fps="24000/1001", cuts=cuts, t0=t0)), cuts)
+        n = int(cuts[-1][1] * rate) + 300
+        dur = t0 + n / rate
+        pad = 0.5 / rate
+        keep, pts = rf.keep_exprs(cuts, pad), rf.pts_exprs(cuts, pad)
+        last = None
+        for fi in range(n):
+            t = t0 + fi / rate
+            want = approval.out_time(t, cuts)
+            self.assertEqual(bool(kept(keep, t)), want is not None, fi)
+            if want is not None:
+                self.assertAlmostEqual(mapped(pts, t), want, delta=1e-6, msg=str(fi))
+                last = want
+        self.assertAlmostEqual(last + 1 / rate, approval.expected_length(dur, cuts), delta=1e-6)
 
     def test_chunked_expressions_equal_one_big_one(self):
         cuts = [[10.0 * i + 1.0, 10.0 * i + 1.0 + 0.04 * (i % 7 + 1)] for i in range(120)]

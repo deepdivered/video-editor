@@ -4,6 +4,7 @@ server imports this file by path, so it also imports cleanly without the jobrun 
 
 Ed never sees nudity: an item carries a category name, a fixed note, times, and at most a
 cleaned story note (reasons.clean_story). A mark's own free text is never copied."""
+import math
 import re
 
 try:
@@ -40,11 +41,44 @@ def _span(m):
 DEFAULT_FRAME = 0.04   # s: the gap that merges two cuts when the frame rate is unknown
 
 
-def merged_cuts(marks, fps=None):
+def _rate(fps):
+    """Frames per second from a number or a "num/den" string; None when unusable."""
+    if isinstance(fps, str):
+        try:
+            num, _, den = fps.partition("/")
+            fps = float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            return None
+    return fps if _num(fps) and fps > 0 else None
+
+
+def snap_cuts(cuts, fps, t0=0.0):
+    """Cut edges moved onto the video frame grid t0 + k / fps (starts kept at 0 or later),
+    then merged again: a cut that collapses is dropped, touching ones join. The one place
+    this is done: the approval list and render_final.py both use it, so the list shows
+    the length and join times the render has."""
+    rate = _rate(fps)
+    if rate is None:
+        return [list(c) for c in cuts]
+    out = []
+    for a, b in cuts:
+        a2, b2 = [max(0.0, t0 + math.floor((t - t0) * rate + 0.5) / rate) for t in (a, b)]
+        if b2 <= a2:
+            continue
+        if out and a2 <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b2)
+        else:
+            out.append([a2, b2])
+    return out
+
+
+def merged_cuts(marks, fps=None, t0=0.0):
     """C spans sorted and merged: [[a, b]]. Starts are clamped to 0; spans that end at or
     before 0 or before they start are dropped; cuts touching, overlapping or less than one
-    frame apart (1/fps, else 0.04 s) become one."""
-    gap = 1.0 / fps if _num(fps) and fps > 0 else DEFAULT_FRAME
+    frame apart (1/fps, else 0.04 s) become one. With fps the edges are then snapped to the
+    frame grid t0 + k / fps (snap_cuts), as the render does."""
+    rate = _rate(fps)
+    gap = 1.0 / rate if rate else DEFAULT_FRAME
     spans = sorted([max(0, m["start"]), m["end"]] for m in marks or []
                    if isinstance(m, dict) and m.get("mode") == "C" and _span(m)
                    and m["start"] < m["end"] and m["end"] > 0)
@@ -54,7 +88,7 @@ def merged_cuts(marks, fps=None):
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])
-    return out
+    return snap_cuts(out, rate, t0) if rate else out
 
 
 def out_time(t, cuts):
@@ -206,7 +240,9 @@ def approval_list(proj):
     proj = proj or {}
     marks = [m for m in proj.get("marks") or [] if isinstance(m, dict)]
     src = proj.get("source") if isinstance(proj.get("source"), dict) else {}
-    cuts = merged_cuts(marks, src.get("fps"))
+    t0 = max(0.0, src["vstart"] - src["start"]) if _num(src.get("vstart")) and _num(
+        src.get("start")) else 0.0
+    cuts = merged_cuts(marks, src.get("fps"), t0)
     items, counts = [], {"cut": 0, "mute": 0, "blur": 0, "pan": 0}
     for m in marks:
         action, sp = _action(m), _span(m)

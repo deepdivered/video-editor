@@ -34,9 +34,8 @@ class TimeMapTest(unittest.TestCase):
         cuts = [[10, 20], [30, 35]]
         self.assertEqual(A.out_time(5, cuts), 5)
         self.assertIsNone(A.out_time(10, cuts))  # [a, b): a is in the cut
-        self.assertEqual(A.out_time(20, cuts), 10)  # b is kept
         self.assertIsNone(A.out_time(15, cuts))
-        self.assertEqual(A.out_time(20, cuts), 10)
+        self.assertEqual(A.out_time(20, cuts), 10)  # b is kept
         self.assertEqual(A.out_time(25, cuts), 15)
         self.assertEqual(A.out_time(40, cuts), 25)
 
@@ -84,6 +83,33 @@ class FixRound1Test(unittest.TestCase):
                          [[10, 30]])
         self.assertEqual(A.merged_cuts([mk("C", 10, 20), mk("C", 20.03, 30)], fps=100),
                          [[10, 20], [20.03, 30]])
+
+    def test_snap_cuts_is_the_single_source(self):
+        rate = 24000 / 1001.0
+        got = A.snap_cuts([[1.0004, 2.5], [2.5, 3.0], [5.0, 5.0001]], 24000 / 1001.0, 0.0417)
+        self.assertEqual(got, A.snap_cuts(got, rate, 0.0417))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(A.snap_cuts([[1.0004, 2.5]], "24000/1001", 0.0417),
+                         A.snap_cuts([[1.0004, 2.5]], rate, 0.0417))
+        self.assertEqual(A.snap_cuts([[-1, 0.01]], 25, 0.0), [])
+        self.assertTrue(all(a >= 0 for a, b in A.snap_cuts([[0, 3]], 25, 0.02)))
+
+    def test_merged_cuts_snaps_when_fps_given(self):
+        rate = 24000 / 1001.0
+        marks = [mk("C", 10.0004, 12.3333)]
+        raw = A.merged_cuts(marks)
+        self.assertEqual(raw, [[10.0004, 12.3333]])
+        snapped = A.merged_cuts(marks, fps=rate, t0=0.5)
+        self.assertEqual(snapped, A.snap_cuts(raw, rate, 0.5))
+        self.assertNotEqual(snapped, raw)
+
+    def test_approval_list_uses_source_fps_and_video_start(self):
+        rate = 24000 / 1001.0
+        proj = {"title": "T", "marks": [mk("C", 10.0004, 12.3333)],
+                "source": {"fps": rate, "duration": 100.0, "vstart": 0.6, "start": 0.1}}
+        cuts = A.snap_cuts([[10.0004, 12.3333]], rate, 0.5)
+        out = A.approval_list(proj)
+        self.assertAlmostEqual(out["length"], A.expected_length(100.0, cuts), places=9)
 
     def test_joins_without_duration(self):
         self.assertEqual(A.joins([[0, 5], [10, 12]], None),

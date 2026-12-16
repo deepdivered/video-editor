@@ -4,8 +4,8 @@ usage: python3 render_final.py plan.json
 
 The plan is draft.py's plan (tools/jobrun/steps_draft.build_plan: movie, title, out_dir,
 tag, result, hash, width, height, src_width, fps, t0, af, blurs, pans, area) plus
-cuts [[a, b]] (movie time, merged and sorted exactly as jobrun/approval.merged_cuts
-does) and full: true (source size, so the blur look scale k is 1). Frame k shows movie
+cuts [[a, b]] (movie time, merged, sorted and snapped to the frame grid by jobrun/approval.merged_cuts(marks, fps, t0)
+does the same) and full: true (source size, so the blur look scale k is 1). Frame k shows movie
 time t0 + k / fps, as in draft.py; the same t0 offset maps marks to frames.
 
 Cut frames and cut sound are dropped, not dimmed:
@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import draft  # noqa: E402
+from jobrun import approval  # noqa: E402
 
 
 # ---- naming (pure) ----
@@ -102,23 +103,8 @@ def pts_exprs(cuts, pad=0.0):
     return [pts_expr(c, pad) for c in reversed(_chunks(cuts))]
 
 
-def snap_cuts(cuts, t0, rate):
-    """Cut edges moved onto the video frame grid t0 + k / rate, then merged again (a cut that
-    collapses is dropped, touching ones join). Video and sound share these edges."""
-    out = []
-    for a, b in cuts:
-        a2, b2 = [t0 + math.floor((t - t0) * rate + 0.5) / rate for t in (a, b)]
-        if b2 <= a2:
-            continue
-        if out and a2 <= out[-1][1]:
-            out[-1][1] = max(out[-1][1], b2)
-        else:
-            out.append([a2, b2])
-    return out
-
-
 def plan_cuts(plan):
-    return snap_cuts(plan.get("cuts") or [], float(plan.get("t0") or 0), draft.frame_rate(plan["fps"]))
+    return approval.snap_cuts(plan.get("cuts") or [], plan["fps"], float(plan.get("t0") or 0))
 
 
 def _filters(name, exprs):
