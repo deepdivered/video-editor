@@ -40,3 +40,7 @@ The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it
   4. Set some notes.
   5. Hit Go.
   "Several videos" means ONE edit built from several source files, like the Halloween 2007 fan edit, which started from 2 videos (the design's `pieces`, multi-source). Ed's job notes tell Claude how to combine and handle them. Picking several sources and job notes are new on Start job and need building (Plan 5, the Halloween migration, is the first user).
+- Home screen (Ed): the tool opens on the job screen, not the mark tool.
+  - At the top is the job form: filters, mode, one or more videos, notes, and Go.
+  - Below it, on the same screen, is the project list with each project's state (running, needs you, ready, rendered). Tapping a project opens it in the mark tool or its gallery.
+- Starting from chat (Ed): Ed can also start a job by telling Claude the job info in chat (dictated) and saying "go". Claude fills in the same request as the form: filters, mode, videos, notes. It reads the request back in one short line and queues it. This is the same path as the form, not a separate kind of job.
