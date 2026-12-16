@@ -46,7 +46,7 @@ scan2       tools/scan2.py in the video-editor container (docker exec, nice 19)
 candidates  merge_candidates(scan, scan2 ranges, timed guide items): merged
             when within 10 s, ids c001..., why from picture/sound/vit/guide.
             evidence: true when a merged part is a scenefind STRONG, a PICTURE
-            with body >= 0.6, or a scan2 range (ruling R37; the marks step
+            with body >= 0.6, or a scan2 range with n >= 2 (ruling R37; the marks step
             uses it for "leave" answers).
             Guide items without t0 make no candidate; the review prompt sees
             them in the guides output file.
@@ -321,7 +321,7 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
     Spans no more than `within` s apart are merged. Each result gets id
     c001.., why (subset of picture/sound/vit/guide, fixed order), notes and
     evidence (ruling R37: some part is STRONG, PICTURE with body >= EVIDENCE_BODY,
-    or a ViT range)."""
+    or a ViT range of at least 2 frames)."""
     raw = []
     for c in scan:
         why = SCAN_KINDS.get(c.get("kind"), ("picture",))
@@ -330,7 +330,7 @@ def merge_candidates(scan, vit, guide_items, within=MERGE_WITHIN, pad=GUIDE_PAD)
         raw.append((float(c["start"]), float(c["end"]), why, list(c.get("notes") or []), ev))
     for r in vit:
         raw.append((float(r["t0"]), float(r["t1"]), ("vit",), ["vit max %.2f" % r["max"]],
-                    True))
+                    _num(r.get("n")) and r["n"] >= 2))  # one ViT frame is not evidence
     for g in guide_items:
         if not _num(g.get("t0")):
             continue
