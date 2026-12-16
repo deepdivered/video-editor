@@ -668,3 +668,10 @@ test('pullDir dead zone', () => {
   assert.equal(RV.pullDir(10, 12), 0);
   assert.equal(RV.pullDir(-13, 12), -1);
 });
+
+test('edgeSeek shows the kept frame, never inside the cut', () => {
+  assert.equal(RV.edgeSeek('start', 10, 25), 10 - 1 / 25);
+  assert.equal(RV.edgeSeek('start', 0.02, 25), 0);
+  assert.equal(RV.edgeSeek('start', 0, 25), 0);
+  assert.equal(RV.edgeSeek('end', 12.5, 25), 12.5);
+});

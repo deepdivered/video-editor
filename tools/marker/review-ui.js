@@ -387,9 +387,9 @@ var RVUI = (function () {
     h._stick = stick; h._side = side;
     h.addEventListener('pointerdown', function (e) { edgeDown(e, m, side, h); });
     h.addEventListener('pointermove', edgeMove);
-    h.addEventListener('pointerup', function (e) { e.stopPropagation(); endDrag(); });
-    h.addEventListener('pointercancel', function (e) { e.stopPropagation(); endDrag(); });
-    h.addEventListener('lostpointercapture', endDrag);
+    h.addEventListener('pointerup', function (e) { e.stopPropagation(); if (drag && e.pointerId === drag.pid) endDrag(); });
+    h.addEventListener('pointercancel', function (e) { e.stopPropagation(); if (drag && e.pointerId === drag.pid) endDrag(); });
+    h.addEventListener('lostpointercapture', function (e) { if (drag && e.pointerId === drag.pid) endDrag(); });
     h.addEventListener('click', function (e) { e.stopPropagation(); });
     return h;
   }
@@ -405,21 +405,24 @@ var RVUI = (function () {
       var h = p[0]; if (!h) return;
       var vis = p[1] >= 0 && p[1] <= 100;
       h.style.display = vis ? '' : 'none';
-      h.style.left = p[1] + '%';
+      h.style.left = 'clamp(12px, ' + p[1] + '%, calc(100% - 12px))';   // the 24 px box stays inside the strip
       if (h._stick) { h._stick.style.display = vis ? '' : 'none'; h._stick.style.left = p[1] + '%'; }
     });
   }
   function edgeDown(e, m, side, h) {
-    e.stopPropagation(); e.preventDefault();
-    if (drag) endDrag();
+    e.stopPropagation();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (drag) return;   // a second finger does not take over a drag in progress
     try { h.setPointerCapture(e.pointerId); } catch (err) {}
     v.pause();
-    drag = {m: m, side: side, x0: e.clientX, dir: 0, timer: null, changed: false, h: h};
+    drag = {m: m, side: side, pid: e.pointerId, x0: e.clientX, dir: 0, timer: null, changed: false, h: h};
     h.classList.add('on');
   }
   function edgeMove(e) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pid) return;
     e.stopPropagation();
+    if (marks.indexOf(drag.m) < 0) { endDrag(); return; }   // the marks were replaced under us
     var d = window.RV.pullDir(e.clientX - drag.x0);
     if (d === drag.dir) return;
     drag.dir = d;
@@ -430,6 +433,7 @@ var RVUI = (function () {
   }
   function edgeStep1() {
     var d = drag; if (!d || !d.dir) return;
+    if (marks.indexOf(d.m) < 0) { endDrag(); return; }
     var m = d.m, fps = edgeFps(), t = m[d.side], RVh = window.RV;
     var n = RVh.edgeClamp(m, d.side, RVh.edgeStep(t, d.dir, fps), fps, v.duration);
     n = Math.round(n * 1e6) / 1e6;
@@ -437,7 +441,7 @@ var RVUI = (function () {
     m[d.side] = n; d.changed = true;
     marks.sort(function (a, b) { return a.start - b.start; });
     save();            // same path as the Start/End keys: one drag is one Undo step (changes <1 s apart merge)
-    v.pause(); v.currentTime = n;
+    v.pause(); v.currentTime = window.RV.edgeSeek(d.side, n, fps);
     edgeEls.forEach(layoutEdge); stripHead(v.currentTime);
     say((d.side === 'start' ? 'Start' : 'End') + ' ' + fmtc(n));
     draw();
@@ -449,6 +453,7 @@ var RVUI = (function () {
     d.h.classList.remove('on');
     if (d.changed) render();
   }
+  function edgeDragging() { return !!drag; }
   // press or drag on an empty part of the strip: move the playhead there
   var scrub = false;
   function stripAt(e) {
@@ -1010,7 +1015,7 @@ var RVUI = (function () {
     setInterval(poll, 10000);
   }
 
-  return {pickFolder:pickFolder, recCut:recCut, TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, openApproval:openApproval, closeApproval:closeApproval, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
+  return {edgeDragging:edgeDragging, pickFolder:pickFolder, recCut:recCut, TAGS:TAGS, applyNote:applyNote, catState:catState, groupWords:groupWords, renderReview:renderReview, openJob:openJob, closeJob:closeJob, openApproval:openApproval, closeApproval:closeApproval, afterEnd:afterEnd, noteHere:noteHere, pinDown:pinDown, pinMove:pinMove, pinUp:pinUp, pinCancel:pinCancel, pinOpen:pinOpen, hasPins:function(){return !!(pm&&pm.pins&&pm.pins.length);}, pinPicked:function(){return !!pinSel;}, drawPins:drawPins, undoPin:undoPin, open:open, close:close, decorate:decorate,
     cutOf:cutOf, cutLabel:cutLabel, skipTarget:skipTarget, cutOpacity:cutOpacity, overlayAlpha:overlayAlpha, loading:loading, drawOverlay:drawOverlay, drawStrip:drawStrip, stripHead:stripHead, init:init};
 })();
 if (typeof window !== 'undefined') window.RVUI = RVUI;
