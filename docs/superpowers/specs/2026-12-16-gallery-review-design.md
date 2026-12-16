@@ -1,0 +1,27 @@
+# Gallery review of cut edges (Ed, 2026-12-16)
+
+## Why
+On Crystal Lake, Ed checked the cut edges in a frame gallery: Keep/Skip per frame, nudity blurred, his answer sent straight back. He brought back 7 s of the attack and the killer's face shot that the automatic edge check had cut. He wants this in the job flow, offered as a question rather than forced.
+
+## What Ed sees
+- Every report that hands off to him shows the top line "Review the cuts in a gallery?" with a **Make gallery** button. This covers normal clean jobs, notes jobs, and lucky jobs without auto render. Lucky with auto render renders as today; he chose "both" via "What should we do?" → Claude's recommendation.
+- Make gallery queues a `gallery` job:
+  - For every C mark it takes frames from 3 s before to 3 s after each edge, every 0.5 s. Each frame is labelled with its film time.
+  - A Claude step looks at each frame and blurs only breasts, butts and genitals with generous boxes, using tools/lan-show/blur_box.sh. Then it re-reads every blurred frame and redoes any that still show something.
+  - It builds the page with make_gallery.py in the show folder and puts the Tailscale link (https://hal9000-admin.tailf9328.ts.net:8798/<slug>-<rev>/index.html) in the report's Needs.
+- The gallery works as today: Keep/Skip checkboxes per frame, Keep all and Cut all buttons, a note per frame, comment dots, and Send.
+- When Ed hits Send, the runner sees answer.json and applies it:
+  - A frame inside a cut ticked Keep moves that cut's edge to just past the frame, to the next 0.5 s step.
+  - A frame outside a cut ticked Skip extends the cut over it.
+  - Notes and dots are added to the nearest C mark's note.
+  - Then a notes job runs. The report says what changed, and the state becomes ready.
+- Nothing renders until Ed taps Approve & render or says "Render" (memory: no-render-until-ed-reviews).
+
+## Also
+The lucky edge check learns the Crystal Lake lesson. When a kill follows sex, it ends the sex cut at the last sex sound or line in the captions, or where the attacker appears. After that it cuts only shots that show breasts, butts or genitals. Backs are OK.
+
+## Constraints
+- Ed never sees unblurred nudity. Images never go to the chat.
+- Cut edges move only through the existing marks API with rev checks.
+- One heavy job at a time.
+- Undo: the marks revision history, and the gallery folder is deleted after the answer is applied.
