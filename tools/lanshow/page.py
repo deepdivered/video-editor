@@ -9,7 +9,10 @@ nothing and keep unsent ticks); Back/Next, the strip, Keep all and Cut all work 
 {"question", "scene": n, "render": bool, "frames": [that scene's {"t", "choice": "keep"|"skip"|null,
 "note", "dots": [{"x","y","text"}]}]}, then moves to the next unsent scene; a sent scene shows
 "Sent" with its controls disabled. With render_button, the last unsent scene also has
-"Send & Render" (render: true). lanshow.serve joins the scenes into answer.json.
+"Send & Render" (render: true). The send buttons are off while a send is on its way (a
+double tap posts once). On load the page GETs answer-scene-<n>.json and answer.json: saved
+scenes show "Sent" with their ticks, notes and dots, and it opens on the first unsent scene.
+lanshow.serve joins the scenes into answer.json.
 """
 import json
 
@@ -34,7 +37,7 @@ textarea{-webkit-user-select:text;user-select:text;width:90vw;max-width:700px;he
 <script>
 const $=id=>document.getElementById(id);
 const q=$('q'),n=$('n'),i=$('i'),hid=$('hid'),dots=$('dots'),strip=$('strip'),ck=$('ck'),cs=$('cs'),note=$('note'),st=$('st'),sn=$('sn');
-const F=__F__, Q=__Q__, RB=__RB__; const C={}, N={}, P={}, SENT={};
+const F=__F__, Q=__Q__, RB=__RB__; const C={}, N={}, P={}, SENT={}; let PENDING=false, ALL=false;
 const S=[...new Set(F.map(f=>f.scene||1))].sort((a,b)=>a-b);
 let si=0, k=0;
 q.textContent=Q;
@@ -48,7 +51,8 @@ function draw(typing){const L=cur(),p=Math.max(0,L.indexOf(k)),f=F[k],sc=S[si],d
  if(!typing)note.value=N[k]||'';
  const D=P[k]||[];dots.innerHTML=f.file?D.map((d,j)=>'<div class=dot style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%" onclick="event.stopPropagation();editDot('+j+')">'+(j+1)+'</div><div class=dt style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%">'+esc(d.text)+'</div>').join(''):'';
  ck.checked=C[k]=='keep';cs.checked=C[k]=='skip';
- ['ck','cs','note','ka','ca','sb','sr'].forEach(id=>{const b=$(id);if(b)b.disabled=done});
+ ['ck','cs','note','ka','ca'].forEach(id=>{const b=$(id);if(b)b.disabled=done});
+ ['sb','sr'].forEach(id=>{const b=$(id);if(b)b.disabled=done||PENDING});
  const U=unsent(),sr=$('sr');if(sr)sr.style.display=RB&&!done&&U.length==1&&U[0]==sc?'':'none';
  strip.innerHTML=L.map(j=>'<span title="'+esc(F[j].label)+'" onclick="k='+j+';draw()" style="background:'+(C[j]=='keep'?'#2a6':C[j]=='skip'?'#a33':'#555')+(N[j]||P[j]?';border-bottom:3px solid #fff':'')+(j==k?';outline:2px solid #ff0':'')+'"></span>').join('')}
 function show(x){si=x;k=cur()[0];draw()}
@@ -62,16 +66,29 @@ function addDot(x,y,t){if(SENT[S[si]])return;(P[k]=P[k]||[]).push({x:x,y:y,text:
 i.onclick=e=>{if(SENT[S[si]])return;const t=prompt('Comment for this spot:');if(!t)return;addDot(+(e.offsetX/i.clientWidth).toFixed(3),+(e.offsetY/i.clientHeight).toFixed(3),t)};
 function editDot(j){if(SENT[S[si]])return;const D=P[k];const t=prompt('Edit comment (clear it to remove the dot):',D[j].text);if(t===null)return;if(t)D[j].text=t;else D.splice(j,1);if(!D.length)delete P[k];draw()}
 document.onkeydown=e=>{if(e.target&&e.target.tagName=='TEXTAREA')return;if(e.key=='ArrowRight')go(1);if(e.key=='ArrowLeft')go(-1)};
-async function send(render){const sc=S[si];if(SENT[sc])return;
+function lock(v){PENDING=v;['sb','sr'].forEach(id=>{const b=$(id);if(b)b.disabled=v||!!SENT[S[si]]})}
+async function send(render){const sc=S[si];if(SENT[sc]||PENDING)return;
  const a={question:Q,scene:sc,render:!!render,frames:cur().map(j=>({t:F[j].t,choice:C[j]||null,note:N[j]||'',dots:P[j]||[]}))};
  if(!render&&a.frames.every(f=>!f.choice&&!f.note&&!f.dots.length)){st.textContent='Nothing ticked yet: tick Keep/Skip or Keep all / Cut all first.';return}
+ lock(true);   // no second post from a double tap
  try{const r=await fetch('answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a)});
  let j={};try{j=await r.json()}catch(e){}
- if(!r.ok){st.textContent='Could not send ('+r.status+')';return}
- SENT[sc]=true;const U=unsent();
+ if(!r.ok){lock(false);st.textContent='Could not send ('+r.status+')';return}
+ SENT[sc]=true;PENDING=false;const U=unsent();
  st.textContent=j.late?'Already answered: this scene was saved but not used.':U.length?'Scene '+(si+1)+' sent.':'All scenes sent. Thanks!';
- if(U.length){const nx=S.findIndex((s,x)=>x>si&&!SENT[s]);show(nx>=0?nx:S.indexOf(U[0]))}else draw()}catch(e){st.textContent='Could not send: '+e}}
-show(0);
+ if(U.length){const nx=S.findIndex((s,x)=>x>si&&!SENT[s]);show(nx>=0?nx:S.indexOf(U[0]))}else draw()}catch(e){lock(false);st.textContent='Could not send: '+e}}
+async function get(name){try{const r=await fetch(name,{cache:'no-store'});return r.ok?await r.json():null}catch(e){return null}}
+function restore(a){const L=F.map((f,j)=>j).filter(j=>(F[j].scene||1)==a.scene);
+ (a.frames||[]).forEach(r=>{const j=L.find(j=>Math.abs(F[j].t-r.t)<1e-6);if(j===undefined)return;
+  if(r.choice=='keep'||r.choice=='skip')C[j]=r.choice;if(r.note)N[j]=r.note;if(r.dots&&r.dots.length)P[j]=r.dots})}
+async function init(){   // what the server already has: sent scenes, or the whole answer
+ const got=await Promise.all(S.map(s=>get('answer-scene-'+s+'.json')));
+ got.forEach((a,x)=>{if(a){a.scene=S[x];restore(a);SENT[S[x]]=true}});
+ if(await get('answer.json')){ALL=true;S.forEach(s=>SENT[s]=true)}
+ const U=unsent();
+ if(ALL||!U.length){st.textContent='All scenes sent. Thanks!';draw()}
+ else if(U.length<S.length)show(S.indexOf(U[0]))}
+show(0);const READY=init();
 </script></body></html>"""
 
 _RENDER_BTN = '<button id=sr onclick=send(true)>Send &amp; Render</button>'

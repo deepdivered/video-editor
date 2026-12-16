@@ -11,7 +11,7 @@ A POST with "scene": n (the scene page) saves answer-scene-<n>.json the same way
 written from all scenes, with that post's render flag.
 Usage: serve.py <root>
 """
-import http.server, json, os, sys, tempfile, time
+import http.server, json, os, sys, tempfile, threading, time
 
 MAX_BODY = 1 << 20   # a 2000-frame answer with notes fits
 
@@ -48,10 +48,19 @@ def _scene_count(gal):
     return n if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else None
 
 
+_COMBINE = threading.Lock()   # one combine at a time (two last-scene posts at once)
+
+
 def _combine(gal, scenes, render):
+    with _COMBINE:
+        _combine_locked(gal, scenes, render)
+
+
+def _combine_locked(gal, scenes, render):
     """Once every answer-scene-<n>.json is there (never earlier), answer.json =
     {question, render (of the post that completed it), frames: all scenes' frames in order},
-    first wins. The runner reads only answer.json."""
+    first wins. A combine that loses to an answer.json already there is dropped quietly: it
+    is not Ed's answer, so it never becomes a late file. The runner reads only answer.json."""
     if os.path.exists(os.path.join(gal, 'answer.json')):
         return
     parts = [_read(os.path.join(gal, 'answer-scene-%d.json' % n)) for n in range(1, scenes + 1)]
@@ -60,9 +69,17 @@ def _combine(gal, scenes, render):
     frames = []
     for p in parts:
         frames += [f for f in p.get('frames') or [] if isinstance(f, dict)]
-    _save_first(gal, 'answer.json', {'question': parts[-1].get('question'), 'render': render,
-                                     'frames': frames,
-                                     'received': time.strftime('%Y-%m-%d %H:%M:%S')})
+    fd, tmp = tempfile.mkstemp(dir=gal, prefix='.answer-')
+    with os.fdopen(fd, 'w') as f:
+        json.dump({'question': parts[-1].get('question'), 'render': render, 'frames': frames,
+                   'received': time.strftime('%Y-%m-%d %H:%M:%S')}, f, indent=1)
+        f.flush(); os.fsync(f.fileno())
+    try:
+        os.link(tmp, os.path.join(gal, 'answer.json'))   # first wins
+    except FileExistsError:
+        pass                                              # lost: dropped quietly
+    finally:
+        os.remove(tmp)
 
 
 def _handler(root, allow_post):

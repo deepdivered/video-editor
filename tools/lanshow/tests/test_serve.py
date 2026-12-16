@@ -1,4 +1,5 @@
-import json, os, shutil, sys, tempfile, threading, unittest, urllib.request, urllib.error
+import json, os, shutil, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
+from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import serve
 
@@ -168,6 +169,31 @@ class SceneTest(ServeTest):
         self.assertEqual(len(late), 1)
         self.assertEqual(self.load(late[0])['frames'][0]['t'], 99.0)
         self.assertNotIn('answer.json', self.files())
+
+    def test_concurrent_last_scenes_one_combined_answer(self):
+        # two last-scene posts at once (a double tap): both reach the combine step while
+        # answer.json is missing (reading the parts is slowed down to make the race certain)
+        with open(os.path.join(self.root, 'g1', 'gallery.json'), 'w') as f:
+            json.dump({'id': 'g1', 'scenes': 2, 'frames': []}, f)
+        self.scene(1)
+        real = serve._read
+
+        def slow(path):
+            if 'answer-scene-' in path:
+                time.sleep(0.2)
+            return real(path)
+        codes = []
+        with mock.patch.object(serve, '_read', slow):
+            ts = [threading.Thread(target=lambda: codes.append(self.scene(2))) for _ in range(2)]
+            [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(codes, [200, 200])
+        fs = self.files()
+        self.assertIn('answer.json', fs)
+        late = [n for n in fs if n.startswith('answer-late-')]
+        self.assertEqual(len(late), 1)                       # only Ed's repeated scene 2
+        self.assertEqual(self.load(late[0]).get('scene'), 2)
+        self.assertFalse([n for n in os.listdir(os.path.join(self.root, 'g1'))
+                          if n.startswith('.answer-')])      # no temp file left
 
     def test_post_without_scene_as_before(self):
         self.assertEqual(post(self.xp, '/g1/answer', {'a': 1}), 200)
