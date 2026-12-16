@@ -626,6 +626,48 @@ class CheckTest(Base):
         self.assertEqual(w[0][2], [[8.0, 12.0]])
         self.assertIn("Join at file 0:10 (film 0:20): swear heard", data["failed"])
 
+    def _join_swear(self, words, marks=None):
+        self.req["marks"] = marks or [C("c1", 92.8, 138.5), M("m1", 30.0, 31.0)]
+        self.steps_to("check_mutes")
+        self.words = words
+        return self.step("check_joins")
+
+    def test_join_swear_becomes_mute_fix(self):
+        data = self._join_swear([{"w": " fuck?", "t0": 93.62, "t1": 94.2, "p": 0.9}])
+        self.assertIn("Join at file 1:32 (film 2:18): swear heard", data["failed"])
+        self.assertEqual(data["fixes"], [{"kind": "mute", "start": 139.34, "end": 139.92,
+                                          "word": "fuck"}])
+        self.assertEqual(R.fix_lines(data["fixes"]),
+                         ["Clean 2: swear muted at 2:19 (heard at a join)"])
+        self.assertEqual(cl.VALIDATORS["check_joins"](data, self.projdir), [])
+
+    def test_mute_fix_adds_m_mark_next_round(self):
+        data = self._join_swear([{"w": " fuck?", "t0": 93.62, "t1": 94.2, "p": 0.9}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        added = [m for m in fixed if m.get("mode") == "M" and m["start"] == 139.34]
+        self.assertEqual(len(added), 1)
+        m = added[0]
+        self.assertEqual((m["end"], m["by"], m["reason"], m["conf"], m["unsure"], m["note"]),
+                         (139.92, "claude", R.ss.SWEAR_REASON, 0.9, False, "fuck"))
+
+    def test_mute_fix_inside_cut_dropped(self):
+        # (cuts sit on the 25 fps grid: 138.5 -> 138.52)
+        # a word spoken across the join: only the parts outside the cut are muted
+        data = self._join_swear([{"w": " fuck?", "t0": 92.5, "t1": 93.3, "p": 0.9}])
+        self.assertEqual([(f["start"], f["end"]) for f in data["fixes"]],
+                         [(92.5, 92.8), (138.52, 139.02)])
+        # a piece under 0.05 s is skipped
+        data = self._join_swear([{"w": " fuck?", "t0": 92.78, "t1": 93.3, "p": 0.9}])
+        self.assertEqual([(f["start"], f["end"]) for f in data["fixes"]], [(138.52, 139.02)])
+
+    def test_mute_fix_already_muted_no_duplicate(self):
+        marks = [C("c1", 92.8, 138.5), M("m1", 139.0, 140.5)]
+        data = self._join_swear([{"w": " fuck?", "t0": 93.62, "t1": 94.2, "p": 0.9}], marks)
+        self.assertEqual(len(data["fixes"]), 1)
+        fixed = R.apply_fixes(marks, data["fixes"], DUR)
+        self.assertEqual([m for m in fixed if m["mode"] == "M"], [m for m in marks
+                                                                 if m["mode"] == "M"])
+
     def test_picture_hit_outside_cuts_becomes_fix_cut(self):
         self.steps_to("check_joins")
         self.rescan = [50.0, 50.5, 51.0]                  # file 50 s = film 60 s

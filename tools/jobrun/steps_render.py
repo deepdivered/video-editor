@@ -268,6 +268,9 @@ def fix_lines(fixes, n=2):
         elif f.get("kind") == "cut" and _num(f.get("start")) and _num(f.get("end")):
             out.append("Clean %d: cut added %s\u2013%s (possible nudity)"
                        % (n, sd.mmss(f["start"]), sd.mmss(f["end"])))
+        elif f.get("kind") == "mute" and _num(f.get("start")) and _num(f.get("end")):
+            out.append("Clean %d: swear muted at %s (heard at a join)"
+                       % (n, sd.mmss(f["start"])))
     return out
 
 
@@ -289,6 +292,14 @@ def apply_fixes(marks, fixes, dur):
             out.append({"id": "fix-%d" % k, "mode": "C", "start": f["start"], "end": f["end"],
                         "by": "claude", "unsure": True, "conf": 0.5, "fix": "picture",
                         "reason": reasons.reason("nudity", "possible nudity left in")})
+        elif f.get("kind") == "mute":
+            covered = any(m.get("mode") == "M" and sd._span(m)
+                          and sd._span(m)[0] <= f["start"] + 0.001
+                          and sd._span(m)[1] >= f["end"] - 0.001 for m in out)
+            if not covered:
+                out.append({"id": "fix-%d" % k, "mode": "M", "start": f["start"],
+                            "end": f["end"], "by": "claude", "reason": ss.SWEAR_REASON,
+                            "conf": 0.9, "unsure": False, "note": f.get("word") or ""})
     return out
 
 
@@ -647,6 +658,19 @@ def check_joins_impl(projdir, req):
         _clear_joins(projdir, req)
 
 
+def mute_fixes(h, cuts, min_len=0.05):
+    """Mute fixes (film times) for a heard word at output t0..t1: the span mapped through
+    the cuts, the parts inside a cut dropped, pieces under min_len skipped."""
+    a, b = approval.src_time(h["t0"], cuts), approval.src_time(h["t1"], cuts)
+    pieces = [(a, b)]
+    for ca, cb in cuts:
+        pieces = [p for x, y in pieces
+                  for p in ((x, min(y, ca)), (max(x, cb), y)) if p[1] > p[0]]
+    word = str(h.get("word") or h.get("form") or "").strip()
+    return [{"kind": "mute", "start": round(x, 3), "end": round(y, 3), "word": word}
+            for x, y in pieces if y - x >= min_len]
+
+
 def _check_joins(projdir, req):
     r, ctx = _rendered(projdir, req)
     length = _length(projdir, r)
@@ -675,6 +699,7 @@ def _check_joins(projdir, req):
          for j in js])]
     hits = V.heard(heard_words(projdir, r["file"], windows, "render-joins-words"),
                    ticked) if ticked else []
+    done = set()
     for j in js:
         at = "Join at file %s (film %s)" % (sd.mmss(j["out"]), sd.mmss(j["src"]))
         a = by_id.get(j["id"])
@@ -688,8 +713,15 @@ def _check_joins(projdir, req):
                 if cat:
                     fix["category"] = cat
                 fixes.append(fix)
-        if any(h["t0"] < j["out"] + JOIN_PAD and h["t1"] > j["out"] - JOIN_PAD for h in hits):
+        near = [h for h in hits
+                if h["t0"] < j["out"] + JOIN_PAD and h["t1"] > j["out"] - JOIN_PAD]
+        if near:
             failed.append("%s: swear heard" % at)
+        for h in near:
+            if id(h) in done:
+                continue
+            done.add(id(h))
+            fixes += mute_fixes(h, ctx["cuts"])
     keep = ("id", "ok", "issue", "conf")
     return dict(base, asked=asked, answers=[{k: a.get(k) for k in keep} for a in answers],
                 failed=failed, fixes=fixes,
@@ -941,8 +973,10 @@ def validate_check_joins(data, projdir):
     if not set(asked) <= {j.get("id") for j in js if isinstance(j, dict)}:
         e.append("asked must name joins")
     e += claude_step.answer_errors(answers, asked, "joins")
-    if not all(f.get("kind") == "extend" and _num(f.get("src")) for f in data["fixes"]):
-        e.append("a join fix is {kind: extend, src}")
+    if not all((f.get("kind") == "extend" and _num(f.get("src")))
+               or (f.get("kind") == "mute" and _num(f.get("start")) and _num(f.get("end"))
+                   and f["start"] < f["end"]) for f in data["fixes"]):
+        e.append("a join fix is {kind: extend, src} or {kind: mute, start < end, word}")
     return e
 
 
