@@ -27,7 +27,16 @@ verify_mutes   (heavy) Every M mark of the project is checked in the draft the
         m:ss". Whether the rerun was done is read from steps/reruns.json (the
         draft may come back under the same name); a resumed step before the
         rerun re-applies the widen (idempotent). A draft with no sound gets
-        the need NO_SOUND and no Whisper. Output {ok, draft, checked, passed, failed, widened, unsure,
+        the need NO_SOUND and no Whisper.
+        Loose swears (ruling R34): Whisper also re-hears the draft over each
+        of the words step's subtitle-estimate rows +-2 s (one call with the
+        mute windows). A ticked form heard there (p >= 0.3) that overlaps no
+        M or C mark gets a new M mark (by claude, unsure, reason "swear
+        word", words.mutes margins) once, recorded in the state file and
+        re-applied on resume, sharing the widen's rerun; heard outside any
+        mute again, or when the rerun is used, it gets the S mark and the
+        need "Swear still heard at m:ss". Output {ok, draft, checked,
+        passed, failed, widened, added, loose:[{start, end}], unsure,
         attempt, results:[{id, start, end, heard, db, ok}], needs, rerun?}.
 verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         draft inside every B mark only, one sample every 0.5 s (C marks are
@@ -67,7 +76,9 @@ verify_picture (heavy) nude_scan.py (NudeNet, thr 0.25 as the blur step) on the
         step, fixed:[ids], flagged:[{id, t}], cleared, left:[{start, end}],
         needs}: times only.
 report  Gathers needs from every earlier step output (ruling R16) and the
-        project's job.needs, de-duplicated, written with projects.add_needs;
+        project's job.needs, de-duplicated, less any line a step lists in
+        needs_cleared (the words step's self-alignment clears the subs
+        step's ALIGN_NEED, ruling R34), written with projects.add_needs;
         appends {n, file, made_at, from_rev} (spec; file is the container
         path server.py plays) plus name and path to project drafts[] once per
         name (projects.add_draft, no rev bump); sets job state 'ready' with a
@@ -94,6 +105,7 @@ PAD = 0.5            # s each side of a mute that Whisper re-hears
 P_HEARD = 0.3        # a ticked form heard at this probability or more fails the mute
 DB_MAX = -50.0       # dBFS: a mute louder than this fails
 WIDEN = 0.15         # s added each side of a failed mute (once)
+EST_PAD = 2.0        # s each side of a subtitle-estimate word that Whisper re-hears (R34)
 SAMPLE_EVERY = 0.5   # s between picture samples inside a blur
 NUDE_THR = 0.25      # nude_scan.py's threshold (as the blur step)
 RUN = 2              # consecutive firing samples that flag a blur
@@ -150,6 +162,36 @@ def mute_results(marks, matches, dbs, db_max=DB_MAX, words=()):
         out.append({"id": m["id"], "start": a, "end": b, "heard": forms, "db": db,
                     "ok": not forms and not loud})
     return out
+
+
+def estimate_windows(rows, pad=EST_PAD):
+    """[[wt - pad, wend + pad]] of the words step's subtitle-estimate rows (ruling R34):
+    swears Whisper did not hear in the film, placed from the subtitle only."""
+    return [[round(max(0.0, r["wt"] - pad), 3), round(r["wend"] + pad, 3)] for r in rows
+            if isinstance(r, dict) and r.get("source") == "subtitle-estimate"
+            and sd._num(r.get("wt")) and sd._num(r.get("wend"))]
+
+
+def loose_swears(matches, marks, windows):
+    """Heard matches inside a window that overlap no M or C mark: swears the draft still
+    plays. Overlapping matches count once."""
+    out = []
+    for h in sorted(matches, key=lambda h: h["t0"]):
+        if not any(h["t0"] < b and h["t1"] > a for a, b in windows):
+            continue
+        if any(h["t0"] < _span(m)[1] and h["t1"] > _span(m)[0] for m in marks):
+            continue
+        if out and h["t0"] < out[-1]["t1"]:
+            continue
+        out.append(h)
+    return out
+
+
+def loose_mute(h):
+    """The M mark for a heard-but-unmuted swear (words.mutes margins), unsure."""
+    return {"mode": "M", "start": round(max(0.0, h["t0"] - W.PRE), 3),
+            "end": round(h["t1"] + W.POST, 3), "by": "claude", "reason": ss.SWEAR_REASON,
+            "conf": 0.5, "unsure": True, "note": h["form"]}
 
 
 def widen(m, pad=WIDEN):
@@ -495,10 +537,10 @@ def still_heard_mark(m):
 
 def _flag_mutes(root, slug, marks):
     """One S mark at each mute (not added twice) and unsure: true on Claude's own untouched
-    ones, in one locked write."""
+    ones, in one locked write. A span without an id (a loose swear) gets the S mark only."""
     if not marks:
         return
-    ids = {m["id"] for m in marks}
+    ids = {m["id"] for m in marks if m.get("id")}
 
     def fn(cur):
         have = {(x.get("start"), x.get("end")) for x in cur
@@ -513,6 +555,31 @@ def _flag_mutes(root, slug, marks):
                 have.add((m["start"], m["end"]))
         return cur
     projects.update_marks(root, slug, fn)
+
+
+def _add_mutes(root, slug, added):
+    """Add each recorded loose-swear mute unless its id or an M mark at its span is there
+    (idempotent)."""
+    def fn(marks):
+        have = {x.get("id") for x in marks if isinstance(x, dict)}
+        spans = {(x.get("start"), x.get("end")) for x in marks
+                 if isinstance(x, dict) and x.get("mode") == "M"}
+        for a in added:
+            if a["id"] not in have and (a["start"], a["end"]) not in spans:
+                marks.append(dict(a))
+        return marks
+    projects.update_marks(root, slug, fn)
+
+
+def _estimate_rows(projdir, kind):
+    """The words step's mute rows (clean job only; [] when there is none)."""
+    if not any(s.id == "words" for s in _steps(kind)):
+        return []
+    try:
+        rows = _output(projdir, kind, "words").get("mutes")
+    except cl.Invalid:
+        return []
+    return rows if isinstance(rows, list) else []
 
 
 def _widen_marks(root, slug, spans):
@@ -545,48 +612,73 @@ def verify_mutes_impl(projdir, req):
     _ensure_ids(root, slug)
     proj = projects.load(root, slug)
     marks = _marks(proj, "M")
+    est = estimate_windows(_estimate_rows(projdir, req.get("kind")))
     state_path = ss._scratch(projdir, STATE)
     state = ss._read_json(state_path)
-    widened = (state.get("widened") if isinstance(state, dict) else None) or {}
+    state = state if isinstance(state, dict) else {}
+    widened = state.get("widened") or {}
+    added = state.get("added") or []
     used = _rerun_used(projdir, "verify_mutes")
     base = {"ok": True, "draft": d["name"], "attempt": 2 if used else 1,
-            "widened": sorted(widened)}
-    if not marks:
+            "widened": sorted(widened), "added": [a["id"] for a in added], "loose": []}
+    if not marks and not est:
         return dict(base, checked=0, passed=0, failed=[], unsure=[], results=[], needs=[],
                     summary="no mutes to check")
-    if widened and not used:
-        # widened before a stop, the rerun not done yet: make sure the widen is in, ask again
+    if (widened or added) and not used:
+        # changed before a stop, the rerun not done yet: make sure the change is in, ask again
         _widen_marks(root, slug, widened)
+        _add_mutes(root, slug, added)
         return dict(base, rerun=True, checked=0, passed=0, failed=[], unsure=[], results=[],
-                    needs=[], summary="mutes widened, draft to be made again")
-    dbs, silent = loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
+                    needs=[], summary="mutes widened or added, draft to be made again")
+    dbs, silent = (loudness(projdir, draft, [[m["start"], m["end"]] for m in marks])
+                   if marks else ([], False))
     ticked = sw.W.ticked_words(sw._profile(req))
-    words = heard_words(projdir, draft, mute_windows(marks)) if ticked and not silent else []
+    windows = [list(w) for w in sd._merged(mute_windows(marks) + est)]
+    words = heard_words(projdir, draft, windows) if ticked and not silent else []
     found = proj.get("words") if isinstance(proj.get("words"), list) else []
-    results = mute_results(marks, heard(words, ticked), dbs, words=found)
+    matches = heard(words, ticked)
+    results = mute_results(marks, matches, dbs, words=found)
+    # a ticked word heard near a subtitle-only swear but under no M/C mark (ruling R34)
+    loose = loose_swears(matches, marks + _marks(proj, "C"), est)
     by_id = {m["id"]: m for m in marks}
     failed = [r["id"] for r in results if not r["ok"]]
+    first = not (widened or added or used)
     # only Claude's own untouched mutes are widened, once (ruling R30); the rest flag at once
     # a lowered (gain_db) mute is never widened: flag it at once (S mark + need)
     to_widen = ([i for i in failed if fixable(by_id[i]) and sd.mute_gain(by_id[i], found) is None]
-                if not (widened or used) else [])
+                if first else [])
+    to_add = [dict(loose_mute(h), id=projects._new_id()) for h in loose] if first else []
     flag = [i for i in failed if i not in to_widen]
-    _flag_mutes(root, slug, [by_id[i] for i in flag])
-    needs = ["Swear still heard at %s" % sd.mmss(by_id[i]["start"]) for i in flag]
+    still = [] if to_add else [{"start": loose_mute(h)["start"], "end": loose_mute(h)["end"]}
+                               for h in loose]
+    _flag_mutes(root, slug, [by_id[i] for i in flag] + still)
+    needs = ["Swear still heard at %s" % sd.mmss(m["start"])
+             for m in [by_id[i] for i in flag] + still]
     if silent:
         needs.append(NO_SOUND)
     ss.add_needs(root, slug, needs)
     out = dict(base, checked=len(results), passed=len(results) - len(failed), failed=failed,
-               unsure=flag, results=results, needs=needs)
-    if to_widen:
+               unsure=flag, results=results, needs=needs,
+               loose=[{"start": loose_mute(h)["start"], "end": loose_mute(h)["end"]}
+                      for h in loose])
+    if to_widen or to_add:
         spans = {i: {"start": by_id[i]["start"], "end": by_id[i]["end"]} for i in to_widen}
-        ss._write_json(state_path, {"widened": spans, "draft": d["name"]})
+        ss._write_json(state_path, {"widened": spans, "added": to_add, "draft": d["name"]})
         _widen_marks(root, slug, spans)
+        _add_mutes(root, slug, to_add)
         # verify_picture asks for the one rerun that covers both (ruling R29)
-        return dict(out, widened=sorted(spans), rerun=True,
-                    summary="%d mutes still heard, widened by %g s: %s"
-                            % (len(to_widen), WIDEN, ", ".join(to_widen)))
-    return dict(out, summary="%d mutes checked, %d failed" % (len(results), len(failed)))
+        why = []
+        if to_widen:
+            why.append("%d mutes still heard, widened by %g s: %s"
+                       % (len(to_widen), WIDEN, ", ".join(to_widen)))
+        if to_add:
+            why.append("%d swears heard outside any mute, muted at %s"
+                       % (len(to_add), ", ".join(sd.mmss(a["start"]) for a in to_add)))
+        return dict(out, widened=sorted(spans), added=[a["id"] for a in to_add], rerun=True,
+                    summary="; ".join(why))
+    return dict(out, summary="%d mutes checked, %d failed%s" % (
+        len(results), len(failed),
+        ", %d swears heard outside any mute" % len(loose) if loose else ""))
 
 
 def _fix_blurs(projdir, req, proj, draft, marks, misses):
@@ -781,16 +873,20 @@ def _made(path):
 
 def report_impl(projdir, req):
     root, slug, kind = req["root"], req["slug"], req.get("kind")
-    lists = []
+    lists, cleared = [], set()
     for step in _steps(kind):
         if step.id == "report":
             break
         data = ss._read_json(cl.out_path(projdir, step))
         if isinstance(data, dict) and isinstance(data.get("needs"), list):
             lists.append(data["needs"])
+        if isinstance(data, dict) and isinstance(data.get("needs_cleared"), list):
+            cleared.update(n for n in data["needs_cleared"] if isinstance(n, str))
     proj = projects.load(root, slug)
     lists.append((proj.get("job") or {}).get("needs"))
-    needs = gather_needs(lists)
+    needs = [n for n in gather_needs(lists) if n not in cleared]
+    if cleared:
+        projects.remove_needs(root, slug, sorted(cleared))
     ss.add_needs(root, slug, needs)
     d, _ = _draft(projdir, req)
     entry = {"n": d["n"], "file": sd.DRAFT_DIR + "/" + d["name"],
@@ -843,9 +939,13 @@ def validate_verify_mutes(data, projdir):
         e.append("failed must list every result that is not ok")
     if data.get("passed") != len(res) - len(failed):
         e.append("passed must be checked minus failed")
+    if "added" in data and not _ids(data["added"]):
+        e.append("added must be a list of mark ids")
     if data.get("rerun") is True:
-        if not data["widened"] or not set(data["unsure"]) <= set(failed):
-            e.append("a pending rerun needs widened mutes (and flags only failed ones)")
+        if (not (data["widened"] or data.get("added"))
+                or not set(data["unsure"]) <= set(failed)):
+            e.append("a pending rerun needs widened or added mutes (and flags only failed "
+                     "ones)")
     elif data["unsure"] != failed:
         e.append("every failed mute must be flagged unsure")
     if data.get("attempt") not in (1, 2):

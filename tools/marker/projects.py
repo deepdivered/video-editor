@@ -251,6 +251,22 @@ def add_needs(root, slug, lines):
         return proj
 
 
+def remove_needs(root, slug, lines):
+    """Drop these lines from job.needs under the project lock. Never changes rev.
+
+    Returns the lines that were there (and are now gone)."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        needs = list(job.get('needs') or [])
+        gone = [line for line in lines if line in needs]
+        if gone:
+            job['needs'] = [n for n in needs if n not in gone]
+            proj['job'] = job
+            _write(root, slug, proj)
+        return gone
+
+
 def set_guide_items(root, slug, items):
     """Replace guide_items under the project lock. Never changes rev. Returns the project."""
     with _lock(root, slug):

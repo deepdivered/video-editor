@@ -129,6 +129,14 @@ class JobState(unittest.TestCase):
         j = P.load(self.root, self.slug)
         self.assertEqual((j['job']['needs'], j['rev']), (['a', 'b', 'c'], 1))
 
+    def test_remove_needs_drops_lines_keeps_rev(self):
+        P.save_marks(self.root, self.slug, [], 0)
+        P.job_update(self.root, self.slug, needs=['a', 'b', 'c'])
+        self.assertEqual(P.remove_needs(self.root, self.slug, ['b', 'x']), ['b'])
+        self.assertEqual(P.remove_needs(self.root, self.slug, ['b']), [])
+        j = P.load(self.root, self.slug)
+        self.assertEqual((j['job']['needs'], j['rev']), (['a', 'c'], 1))
+
     def test_set_guide_items_keeps_rev(self):
         P.save_marks(self.root, self.slug, [], 0)
         g = [{'text': 'nudity', 'sources': ['x'], 'found_mark_id': None}]

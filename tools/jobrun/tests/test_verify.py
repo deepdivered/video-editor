@@ -497,6 +497,108 @@ class VerifyMutesTest(Base):
         self.assertIs(self.marks()["a"]["unsure"], True)
 
 
+class LooseSwearTest(Base):
+    """Ruling R34: a swear placed from the subtitle only is listened for in the draft."""
+
+    def words_rows(self, *rows):
+        cl.record(self.projdir, loose(STEP["words"]), {"ok": True, "mutes": list(rows)})
+
+    def est(self, wt, wend):
+        return {"word": "shit", "form": "SHIT", "t": wt - 0.08, "end": wend + 0.12,
+                "wt": wt, "wend": wend, "source": "subtitle-estimate", "unchecked": True,
+                "hit": 0, "line": "SHIT.", "line_i": 0}
+
+    def setUp(self):
+        super().setUp()
+        # the subtitle-estimate mute sits 12.6 s late, over nothing; the word is at 550.3
+        self.write_project(marks=[M("e", 562.88, 564.68, unsure=True)])
+        self.words_rows(self.est(550.4, 552.0))
+
+    def test_estimate_windows_and_loose_swears(self):
+        self.assertEqual(V.estimate_windows([self.est(550.4, 552.0),
+                                             dict(self.est(1, 2), source="whisper")]),
+                         [[548.4, 554.0]])
+        m = [{"mode": "M", "start": 10.0, "end": 11.0}, {"mode": "C", "start": 20.0, "end": 30.0}]
+        hits = [{"word": "shit", "form": "shit", "t0": t, "t1": t + 0.3, "p": 0.9}
+                for t in (10.2, 25.0, 40.0, 40.1, 90.0)]
+        self.assertEqual([h["t0"] for h in V.loose_swears(hits, m, [[0, 50]])], [40.0])
+
+    def test_heard_but_unmuted_swear_gets_a_mute_and_one_rerun(self):
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        whisper = [c for c in self.calls if c[0] == "whisper"]
+        self.assertEqual(whisper[0][2], [[548.4, 554.0], [562.38, 565.18]])
+        self.assertIs(data["rerun"], True)
+        self.assertEqual(V.validate_verify_mutes(data, self.projdir), [])
+        self.assertEqual(data["loose"], [{"start": 550.22, "end": 550.72}])
+        self.assertEqual(len(data["added"]), 1)
+        new = self.marks()[data["added"][0]]
+        self.assertEqual((new["mode"], new["start"], new["end"], new["by"], new["unsure"],
+                          new["reason"]), ("M", 550.22, 550.72, "claude", True, "swear word"))
+        self.assertEqual(data["needs"], [])
+        # resumed before the rerun: asks again, no second mark
+        again = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertIs(again["rerun"], True)
+        self.assertEqual(sum(1 for m in self.project()["marks"] if m["mode"] == "M"), 2)
+        # the re-rendered draft is silent there: passes, nothing flagged
+        self.rerun_done("verify_mutes")
+        self.words = []
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        self.assertNotIn("rerun", data)
+        self.assertEqual((data["checked"], data["failed"], data["needs"]), (2, [], []))
+
+    def test_still_heard_after_rerun_flags(self):
+        self.words = [word("Shit.", 550.3, 550.6)]
+        first = V.verify_mutes_impl(self.projdir, self.req)
+        self.rerun_done("verify_mutes")
+        data = V.verify_mutes_impl(self.projdir, self.req)  # still heard inside the new mute
+        self.record("verify_mutes", data)
+        self.assertEqual(data["unsure"], first["added"])
+        self.assertEqual(V.validate_verify_mutes(data, self.projdir), [])
+        self.assertEqual(data["needs"], ["Swear still heard at 9:10"])
+        s = [m for m in self.project()["marks"] if m["mode"] == "S"]
+        self.assertEqual([(x["start"], x["end"]) for x in s], [(550.22, 550.72)])
+
+    def test_heard_outside_when_rerun_used_flags_at_once(self):
+        self.rerun_done("verify_mutes")  # the budget went on an earlier widen
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        self.assertNotIn("rerun", data)
+        self.assertEqual(data["added"], [])
+        self.assertEqual(data["needs"], ["Swear still heard at 9:10"])
+        s = [m for m in self.project()["marks"] if m["mode"] == "S"]
+        self.assertEqual([(x["start"], x["end"], x["unsure"]) for x in s],
+                         [(550.22, 550.72, True)])
+
+    def test_inside_a_cut_is_not_loose(self):
+        self.write_project(marks=[M("e", 562.88, 564.68),
+                                  {"id": "c", "mode": "C", "start": 549.0, "end": 552.0,
+                                   "by": "ed"}])
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertNotIn("rerun", data)
+        self.assertEqual((data["loose"], data["needs"]), ([], []))
+
+    def test_report_leaves_out_a_cleared_need(self):
+        need = "subtitles not time-matched (shift 0 used): check sound-scan and swear times"
+        self.write_project(marks=[], job={"state": "running", "needs": [need]})
+        cl.record(self.projdir, loose(STEP["subs"]), {"ok": True, "needs": [need]})
+        cl.record(self.projdir, loose(STEP["words"]),
+                  {"ok": True, "mutes": [], "needs": ["Swear at 9:10 not heard: check"],
+                   "needs_cleared": [need]})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": []})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 12, "fixed": [],
+                                       "flagged": [], "needs": []})
+        data = V.report_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"], ["Swear at 9:10 not heard: check"])
+        self.assertNotIn(need, self.project()["job"]["needs"])
+
+
 # ---- verify_picture ----
 
 class VerifyPictureTest(Base):

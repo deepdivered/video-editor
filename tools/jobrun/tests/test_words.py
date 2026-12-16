@@ -209,7 +209,7 @@ FAKE_WORD_TIMES = textwrap.dedent("""\
 """)
 
 
-class WordsStepTest(Base):
+class WordsStepBase(Base):
     def setUp(self):
         super().setUp()
         self.script = os.path.join(self._tmp.name, "word_times.py")
@@ -249,6 +249,8 @@ class WordsStepTest(Base):
         with open(self.fake_calls) as f:
             return [json.loads(l) for l in f]
 
+
+class WordsStepTest(WordsStepBase):
     def test_words_step_from_subtitles(self):
         self.subs(srt((10, 12, "Fuck, fuck!"), (30, 33, "You little bitch."), (50, 51, "hi")),
                   shift=1.0)
@@ -259,8 +261,9 @@ class WordsStepTest(Base):
                          [("fuck", "whisper", 0), ("fuck", "whisper", 1),
                           ("bitch", "subtitle-estimate", 2)])
         calls = self.wt_calls()
-        self.assertEqual(calls, [["/videos/in/" + MOVIE, [[9.5, 14.5], [29.5, 35.5]]],
-                                 ["/videos/in/" + MOVIE, [[0.0, None]]]])
+        # whole film first (it times the subtitle, ruling R34), then the line windows
+        self.assertEqual(calls, [["/videos/in/" + MOVIE, [[0.0, None]]],
+                                 ["/videos/in/" + MOVIE, [[9.5, 14.5], [29.5, 35.5]]]])
         proj = projects.load(self.root, self.slug)
         self.assertEqual(proj["words"], data["words"])
         self.assertEqual(proj["rev"], 4)
@@ -325,7 +328,7 @@ class WordsStepTest(Base):
         self.whisper([ww("Fuck!", 10.2, 10.5), ww("Well,", 499.1, 499.4),
                       ww("shit.", 500.0, 500.3)])
         data = self.run_step("words")
-        self.assertEqual(self.wt_calls()[1], ["/videos/in/" + MOVIE, [[0.0, None]]])
+        self.assertEqual(self.wt_calls()[0], ["/videos/in/" + MOVIE, [[0.0, None]]])
         self.assertEqual([(m["word"], m["source"], m["hit"], m["wt"]) for m in data["mutes"]],
                          [("fuck", "whisper", 0, 10.2), ("shit", "whisper", None, 500.0)])
         self.assertEqual(data["hits"], 1)
@@ -352,6 +355,171 @@ class WordsStepTest(Base):
     def test_load_impls_registers_words(self):
         self.assertIn("words", runner.IMPLS)
         self.assertIn("words", cl.VALIDATORS)
+
+
+FIXTURES = os.path.join(HERE, "fixtures")
+CLIP_SRT = os.path.join(FIXTURES, "offset-clip.en.hi.srt")        # live test clip, 392 s on
+CLIP_FILM = os.path.join(FIXTURES, "offset-clip-film-words.json")  # its whole-film Whisper
+
+
+def clip():
+    with open(CLIP_SRT, encoding="utf-8") as f:
+        text = f.read()
+    with open(CLIP_FILM) as f:
+        return text, json.load(f)
+
+
+def synthetic(n, shift=0.0, drift=0.0, start=100.0, step=40.0):
+    """n one-word lines with distinct words and Whisper hearing each at t*(1+drift)+shift."""
+    names = ["alpha%s" % chr(97 + i % 26) + chr(97 + i // 26) for i in range(n)]
+    lines = [{"i": i, "t0": start + i * step, "t1": start + i * step + 2.0, "text": w}
+             for i, w in enumerate(names)]
+    words = [ww(w, l["t0"] * (1 + drift) + shift, l["t0"] * (1 + drift) + shift + 0.4)
+             for w, l in zip(names, lines)]
+    return lines, words
+
+
+class OffsetTest(unittest.TestCase):
+    def test_real_clip_subtitles_are_12_6_s_late(self):
+        text, film = clip()
+        fit = W.subtitle_offset(W.parse_srt(text), film)
+        self.assertIsNotNone(fit)
+        shift, drift, n, spread = fit
+        self.assertAlmostEqual(shift, -12.6, delta=0.3)
+        self.assertEqual(drift, 0.0)
+        self.assertGreaterEqual(n, 8)
+        self.assertLessEqual(spread, 0.6)
+        # every subtitle hit Whisper heard is placed within 0.5 s of the heard word
+        rx = W.forms_regex(TICKED)
+        heard = W.whisper_hits(film, rx)
+        hits = W.subtitle_hits(text, rx, shift, drift)
+        self.assertEqual([h["form"] for h in hits], ["SHIT", "ASS", "SHIT"])
+        placed = 0
+        for h in hits:
+            e0 = W.estimate(h)[0]
+            near = [w for w in heard if w["word"] == h["word"] and abs(w["t0"] - e0) < 3]
+            if near:
+                placed += 1
+                self.assertLess(abs(near[0]["t0"] - e0), 0.5, h["form"])
+        self.assertEqual(placed, 2)  # the first SHIT. (about 550 s) was not heard
+
+    def test_too_few_pairs_is_none(self):
+        lines, words = synthetic(7, shift=5.0)
+        self.assertIsNone(W.subtitle_offset(lines, words))
+        lines, words = synthetic(8, shift=5.0)
+        self.assertEqual(W.subtitle_offset(lines, words)[:3], (5.0, 0.0, 8))
+
+    def test_spread_too_wide_is_none(self):
+        lines, words = synthetic(12, shift=5.0)
+        for k, w in enumerate(words):  # +-0.9 s jitter: no tight agreement
+            w["t0"] += 0.9 if k % 2 else -0.9
+        self.assertIsNone(W.subtitle_offset(lines, words))
+
+    def test_outliers_rejected(self):
+        lines, words = synthetic(20, shift=-3.0)
+        for w in words[:4]:
+            w["t0"] += 25.0  # wrong pairs far off
+        shift, drift, n, spread = W.subtitle_offset(lines, words)
+        self.assertEqual((shift, drift, n), (-3.0, 0.0, 16))
+
+    def test_drift_from_two_far_clusters(self):
+        lines, words = synthetic(60, shift=2.0, drift=0.001, step=100.0)
+        shift, drift, n, spread = W.subtitle_offset(lines, words)
+        self.assertAlmostEqual(shift, 2.0, delta=0.05)
+        self.assertAlmostEqual(drift, 0.001, delta=0.00002)
+        self.assertEqual(n, 60)
+
+    def test_repeated_words_do_not_vote(self):
+        lines, words = synthetic(10, shift=1.0)
+        for l in lines:
+            l["text"] = "hello"  # the same word in every line: never unique within 60 s
+        self.assertIsNone(W.subtitle_offset(lines, words))
+
+    def test_sound_notes_and_short_words_do_not_vote(self):
+        toks = W.subtitle_tokens([{"i": 0, "t0": 10.0, "t1": 12.0,
+                                   "text": "[ Giggles ] ♪ Don't stop ♪"}])
+        self.assertEqual([t for t, _ in toks], ["dont", "stop"])
+
+
+class AlignChoiceTest(unittest.TestCase):
+    LINES = [{"i": 0, "t0": 100.0, "t1": 102.0, "text": "x"},
+             {"i": 1, "t0": 5000.0, "t1": 5002.0, "text": "y"}]
+
+    def subs(self, shift=0.0, drift=0.0, failed=False):
+        return {"srt": "/x.srt", "shift": shift, "drift": drift,
+                "needs": [SW.ss.ALIGN_NEED] if failed else []}
+
+    def test_failed_align_uses_whisper(self):
+        a = SW.choose_align(self.subs(failed=True), self.LINES, (-12.6, 0.0, 40, 0.4))
+        self.assertEqual((a["align_source"], a["shift"], a["n_pairs"]), ("whisper", -12.6, 40))
+
+    def test_failed_align_without_self_alignment_is_none(self):
+        a = SW.choose_align(self.subs(failed=True), self.LINES, None)
+        self.assertEqual((a["align_source"], a["shift"], a["drift"]), ("none", 0.0, 0.0))
+
+    def test_editor_kept_when_it_agrees(self):
+        a = SW.choose_align(self.subs(shift=-12.2), self.LINES, (-12.6, 0.0, 40, 0.4))
+        self.assertEqual((a["align_source"], a["shift"]), ("editor", -12.2))
+
+    def test_whisper_wins_when_editor_disagrees_over_1_s(self):
+        a = SW.choose_align(self.subs(shift=-11.0), self.LINES, (-12.6, 0.0, 40, 0.4))
+        self.assertEqual((a["align_source"], a["shift"]), ("whisper", -12.6))
+        # a drift that adds up over the film counts too
+        a = SW.choose_align(self.subs(shift=-12.6, drift=0.0005), self.LINES,
+                            (-12.6, 0.0, 40, 0.4))
+        self.assertEqual(a["align_source"], "whisper")
+
+    def test_no_subtitle_is_none(self):
+        a = SW.choose_align(dict(self.subs(), srt=None), [], None)
+        self.assertEqual(a["align_source"], "none")
+
+
+class SelfAlignStepTest(WordsStepBase):
+    """The live-test clip: the editor's align failed, the subtitle is ~12.6 s late."""
+
+    def setUp(self):
+        super().setUp()
+        text, film = clip()
+        self.subs(text)
+        self.record("subs", {"ok": True, "srt": self.srt, "hi": True, "shift": 0.0,
+                             "drift": 0.0, "notes": "ALIGN FAILED: x",
+                             "needs": [SW.ss.ALIGN_NEED]})
+        projects.add_needs(self.root, self.slug, [SW.ss.ALIGN_NEED])
+        self.whisper(film)
+
+    def test_failed_align_is_replaced_by_whisper_alignment(self):
+        data = self.run_step("words")
+        a = data["align"]
+        self.assertEqual(a["align_source"], "whisper")
+        self.assertAlmostEqual(data["shift"], -12.6, delta=0.3)
+        self.assertGreaterEqual(a["n_pairs"], 8)
+        self.assertEqual(data["needs_cleared"], [SW.ss.ALIGN_NEED])
+        proj = projects.load(self.root, self.slug)
+        self.assertNotIn(SW.ss.ALIGN_NEED, proj["job"]["needs"])
+        self.assertEqual(proj["rev"], 4)
+        self.assertTrue(any("from Whisper" in l for l in proj["job"]["log"]))
+        # line windows come from the corrected times: whole film first, then the windows
+        calls = self.wt_calls()
+        self.assertEqual(calls[0][1], [[0.0, None]])
+        self.assertTrue(any(a <= 568.3 <= b for a, b in calls[1][1]))
+        rows = [(m["form"], m["source"], m["hit"]) for m in data["mutes"]]
+        self.assertEqual(rows, [("SHIT", "subtitle-estimate", 0), ("ass", "whisper", 1),
+                                ("shit", "whisper", 2)])
+        self.assertEqual([round(m["wt"], 2) for m in data["mutes"][1:]], [568.32, 599.28])
+        # the one Whisper did not hear: unsure in marks (unchecked) and a needs line
+        est = data["mutes"][0]
+        self.assertAlmostEqual(est["wt"], 550.4, delta=0.5)
+        self.assertEqual(data["needs"], ["Swear at 9:10 not heard: check"])
+        self.assertIn("Swear at 9:10 not heard: check", proj["job"]["needs"])
+
+    def test_validator_rechecks_the_time_match(self):
+        data = SW.words_impl(self.projdir, self.req)
+        self.assertEqual(STEP["words"].validate(data, self.projdir), [])
+        self.assertTrue(STEP["words"].validate(dict(data, shift=0.0), self.projdir))
+        self.assertTrue(STEP["words"].validate(
+            dict(data, align=dict(data["align"], align_source="editor")), self.projdir))
+        self.assertTrue(STEP["words"].validate(dict(data, needs_cleared=[]), self.projdir))
+        self.assertTrue(STEP["words"].validate(dict(data, needs=[]), self.projdir))
 
 
 class WordTimesPiecesTest(unittest.TestCase):

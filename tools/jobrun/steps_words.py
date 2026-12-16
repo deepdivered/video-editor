@@ -6,24 +6,36 @@ register(register_impl) installs the impl and validator (runner._load_impls).
 
 words   Always runs (All Leave does not skip it). Ticked words come from the
         request's filters (else the project's). No word ticked -> a valid
-        empty result, project words cleared, no Whisper. Otherwise the subs
-        step's .srt (if any) gives the subtitle hits (time-matched with its
-        shift/drift). word_times.py runs in the video-editor container
-        (docker exec, nice 19) twice: over the hit windows (line +-1.5 s;
-        skipped when there are no hits) and over the whole film (ruling R20:
-        subtitles often leave out or bleep swears). Both results are cached
-        in scratch/ with a .done marker naming movie and windows, so a
-        resumed job does not hear the film again; word_times.py also keeps
-        finished 10-minute chunks in <out>.part.json. Pairing:
-        words.mutes over words.merge_matches(window matches, film matches).
-        Writes project.words (projects.set_words, no rev bump) and records
-        {ok, ticked:{word: cat}, srt, shift, drift, hits, mutes, words,
-        windows, whisper_words, unchecked, notes}.
-Valid   ticked equals request.json's ticked words; srt/shift/drift equal the
-        subs output; hits equals a recount from that .srt; every hit index
-        has exactly one row and that row's word (and its form) is the hit's
-        word; extra whisper-only rows (hit null) are allowed; words has the
-        Plan 1 shape [{word, cat, t, end, muted}], one per mute.
+        empty result, project words cleared, no Whisper. Otherwise
+        word_times.py runs in the video-editor container (docker exec,
+        nice 19) first over the whole film (ruling R20: subtitles often leave
+        out or bleep swears). Time match (ruling R34): words.subtitle_offset
+        times the subs step's .srt against those words; choose_align uses it
+        when the editor's align failed, or when it disagrees with the editor's
+        by more than 1 s over the subtitle (both logged to job.log); else the
+        editor's shift/drift. When the self-alignment replaces a failed align,
+        the subs step's ALIGN_NEED is removed from job.needs
+        (projects.remove_needs, no rev bump) and listed in needs_cleared (the
+        report step leaves it out). The hits get the chosen shift/drift, and
+        word_times.py then hears the hit windows (line +-1.5 s; skipped when
+        there are no hits). Both results are cached in scratch/ with a .done
+        marker naming movie and windows, so a resumed job does not hear them
+        again; word_times.py also keeps finished 10-minute chunks in
+        <out>.part.json. Pairing: words.mutes over words.merge_matches(window
+        matches, film matches). Every subtitle-estimate row (Whisper did not
+        hear it) adds the need "Swear at m:ss not heard: check". Writes
+        project.words (projects.set_words, no rev bump) and records {ok,
+        ticked:{word: cat}, srt, shift, drift (the ones used), align:
+        {align_source: editor|whisper|none, shift, drift, n_pairs, spread,
+        editor, self}, needs_cleared, hits, mutes, words, windows,
+        whisper_words, unchecked, needs, notes}.
+Valid   ticked equals request.json's ticked words; srt equals the subs
+        output; align/shift/drift/needs_cleared equal choose_align re-run on
+        the subs output and the cached whole-film words; hits equals a
+        recount from that .srt; every hit index has exactly one row and that
+        row's word (and its form) is the hit's word; extra whisper-only rows
+        (hit null) are allowed; every subtitle-estimate row has its need;
+        words has the Plan 1 shape [{word, cat, t, end, muted}], one per mute.
 """
 import os
 import re
@@ -40,6 +52,9 @@ WORD_TIMES_SCRIPT = os.environ.get("JOB_WORD_TIMES", "/work/tools/word_times.py"
 WORD_TIMES_TIMEOUT = 8 * 3600
 SOURCES = ("whisper", "subtitle-estimate")
 NO_WORDS = "no words ticked"
+ALIGN_SOURCES = ("editor", "whisper", "none")
+ALIGN_DISAGREE = 1.0   # s: self-alignment overrides the editor's when they differ more
+NOT_HEARD_NEED = "Swear at %s not heard: check"
 WHOLE_FILM = [[0.0, None]]
 
 
@@ -99,36 +114,103 @@ def _whisper_words(projdir, movie, windows, name):
     return data
 
 
+def _at(t, shift, drift):
+    return t * (1 + drift) + shift
+
+
+def disagreement(a, b, lines):
+    """Largest |time difference| (s) the two time matches give over the subtitle's span."""
+    if not lines:
+        return abs(a["shift"] - b["shift"])
+    ts = (min(l["t0"] for l in lines), max(l["t1"] for l in lines))
+    return max(abs(_at(t, a["shift"], a["drift"]) - _at(t, b["shift"], b["drift"])) for t in ts)
+
+
+def choose_align(subs, lines, fit):
+    """The time match the words step uses (ruling R34).
+
+    subs: the subs step output; lines: parse_srt of its .srt; fit: words.subtitle_offset
+    (None = no self-alignment). The editor's match is used unless it failed (then the
+    self-alignment, if any) or the self-alignment disagrees by more than ALIGN_DISAGREE s.
+    -> {align_source: editor|whisper|none, shift, drift, n_pairs, spread, editor, self}."""
+    ed = {"shift": float(subs["shift"]), "drift": float(subs["drift"]),
+          "failed": ss.ALIGN_NEED in (subs.get("needs") or [])}
+    own = None if fit is None else dict(zip(("shift", "drift", "n_pairs", "spread"), fit))
+    if subs.get("srt") is None:
+        source = "none"
+    elif ed["failed"]:
+        source = "whisper" if own else "none"
+    elif own and disagreement(ed, own, lines) > ALIGN_DISAGREE:
+        source = "whisper"
+    else:
+        source = "editor"
+    use = own if source == "whisper" else ed
+    return {"align_source": source, "shift": use["shift"], "drift": use["drift"],
+            "n_pairs": own["n_pairs"] if own else 0, "spread": own["spread"] if own else None,
+            "editor": ed, "self": own}
+
+
+def align_log(a):
+    ed, own = a["editor"], a["self"]
+    return ("words: subtitle time match from Whisper (%d word pairs, spread %.2f s): shift "
+            "%.2f s, drift %g; editor's: %s" % (
+                own["n_pairs"], own["spread"], own["shift"], own["drift"],
+                "failed" if ed["failed"] else "shift %.2f s, drift %g" % (ed["shift"],
+                                                                         ed["drift"])))
+
+
+def not_heard_needs(rows):
+    """One need per mute row Whisper did not confirm (subtitle-estimate): times only."""
+    return [NOT_HEARD_NEED % ss.mmss(r["wt"]) for r in rows
+            if r.get("source") == "subtitle-estimate"]
+
+
 def words_impl(projdir, req):
+    root, slug = req["root"], req["slug"]
     subs = ss._step_output(projdir, "subs")
-    srt, shift, drift = subs.get("srt"), float(subs["shift"]), float(subs["drift"])
+    srt = subs.get("srt")
     cats = W.ticked_words(_profile(req))
-    base = {"ok": True, "ticked": cats, "srt": srt, "shift": shift, "drift": drift}
-    if not cats:
-        projects.set_words(req["root"], req["slug"], [])
-        return dict(base, hits=0, mutes=[], words=[], windows=0, whisper_words=0, unchecked=0,
-                    notes=NO_WORDS)
-    rx = W.forms_regex(list(cats))
-    hits = []
+    text = None
     if srt is not None:
         try:
-            hits = W.subtitle_hits(_read_srt(srt), rx, shift, drift)
+            text = _read_srt(srt)
         except OSError as e:
             raise cl.Invalid(["cannot read subtitle %s: %s" % (srt, e)])
-    windows = W.hit_windows(hits)
+    lines = W.parse_srt(text) if text is not None else []
     movie = ss.CONTAINER_IN + "/" + req["movie"]
+    # whole film first (ruling R20): it also times the subtitle (ruling R34)
+    film = _whisper_words(projdir, movie, WHOLE_FILM, "word-times-film") if cats else []
+    align = choose_align(subs, lines, W.subtitle_offset(lines, film) if cats and lines else None)
+    shift, drift = align["shift"], align["drift"]
+    cleared = []
+    if align["align_source"] == "whisper":
+        projects.job_update(root, slug, log=align_log(align))
+        if align["editor"]["failed"]:
+            projects.remove_needs(root, slug, [ss.ALIGN_NEED])
+            cleared = [ss.ALIGN_NEED]
+    base = {"ok": True, "ticked": cats, "srt": srt, "shift": shift, "drift": drift,
+            "align": align, "needs_cleared": cleared}
+    if not cats:
+        projects.set_words(root, slug, [])
+        return dict(base, hits=0, mutes=[], words=[], windows=0, whisper_words=0, unchecked=0,
+                    needs=[], notes=NO_WORDS)
+    rx = W.forms_regex(list(cats))
+    hits = W.subtitle_hits(text, rx, shift, drift) if text is not None else []
+    windows = W.hit_windows(hits)
     near = _whisper_words(projdir, movie, windows, "word-times") if windows else []
-    film = _whisper_words(projdir, movie, WHOLE_FILM, "word-times-film")
     pool = W.merge_matches(W.whisper_hits(near, rx), W.whisper_hits(film, rx))
     rows = W.mutes(hits, pool)
     found = W.words_list(rows, cats)
-    projects.set_words(req["root"], req["slug"], found)
+    projects.set_words(root, slug, found)
+    needs = not_heard_needs(rows)
+    ss.add_needs(root, slug, needs)
     unchecked = sum(1 for r in rows if r["unchecked"])
     extra = sum(1 for r in rows if r["hit"] is None)
     return dict(base, hits=len(hits), mutes=rows, words=found, windows=len(windows),
-                whisper_words=len(near) + len(film), unchecked=unchecked,
+                whisper_words=len(near) + len(film), unchecked=unchecked, needs=needs,
                 notes="%d subtitle hits, %d mutes (%d from subtitle position, unchecked; "
-                      "%d heard by Whisper only)" % (len(hits), len(rows), unchecked, extra))
+                      "%d heard by Whisper only); subtitle time match: %s"
+                      % (len(hits), len(rows), unchecked, extra, align["align_source"]))
 
 
 # ---- validator ----
@@ -175,6 +257,40 @@ def _row_errors(i, r, ticked, hit_words):
     return e
 
 
+def _align_errors(data, subs, ticked, projdir):
+    """srt equals the subs step's; align (and shift/drift) is what choose_align gives from
+    the subs output and the cached whole-film Whisper words."""
+    if data.get("srt") != subs.get("srt"):
+        return ["srt differs from the subs step"]
+    a = data.get("align")
+    if not (isinstance(a, dict) and a.get("align_source") in ALIGN_SOURCES):
+        return ["align must be {align_source: editor|whisper|none, shift, drift, n_pairs}"]
+    lines, fit = [], None
+    try:
+        if data["srt"] is not None:
+            lines = W.parse_srt(_read_srt(data["srt"]))
+        if ticked and lines:
+            film = ss._read_json(ss._scratch(projdir, "word-times-film.json"))
+            if not isinstance(film, list):
+                return ["no whole-film Whisper words to check the time match"]
+            fit = W.subtitle_offset(lines, film)
+        want = choose_align(subs, lines, fit)
+    except (OSError, ValueError, TypeError, KeyError) as x:
+        return ["cannot re-check the time match: %s" % x]
+    e = []
+    for k in ("align_source", "shift", "drift", "n_pairs"):
+        if a.get(k) != want[k]:
+            e.append("align %s %r, expected %r" % (k, a.get(k), want[k]))
+    if (data.get("shift"), data.get("drift")) != (want["shift"], want["drift"]):
+        e.append("shift/drift differ from the time match used")
+    cleared = data.get("needs_cleared")
+    should = [ss.ALIGN_NEED] if want["align_source"] == "whisper" and want["editor"][
+        "failed"] else []
+    if cleared != should:
+        e.append("needs_cleared must be %r" % should)
+    return e
+
+
 def validate_words(data, projdir):
     if not isinstance(data, dict) or data.get("ok") is not True:
         return ["output must have ok: true"]
@@ -195,9 +311,10 @@ def validate_words(data, projdir):
     except cl.Invalid as x:
         return e + x.errors
     hit_words = None
-    if (data.get("srt"), data.get("shift"), data.get("drift")) != (
-            subs.get("srt"), subs.get("shift"), subs.get("drift")):
-        e.append("srt/shift/drift differ from the subs step")
+    a_err = _align_errors(data, subs, ticked, projdir)
+    e += a_err
+    if a_err:
+        hit_words = None  # hits cannot be recounted without the right time match
     elif data["srt"] is None or not ticked:
         hit_words = []
     else:
@@ -220,6 +337,14 @@ def validate_words(data, projdir):
     if sorted(seen) != list(range(hits)):
         e.append("every subtitle hit needs exactly one mute row (%d hits, rows for %s)"
                  % (hits, sorted(seen)))
+    needs = data.get("needs")
+    if not (isinstance(needs, list) and all(_text(n) for n in needs)):
+        e.append("needs must be a list of strings")
+    else:
+        miss = [n for n in not_heard_needs(r for r in rows if isinstance(r, dict))
+                if n not in needs]
+        if miss:
+            e.append("every subtitle-estimate mute needs its line: missing %s" % miss)
     if len(found) != len(rows):
         e.append("words must have one entry per mute")
     for i, w in enumerate(found):
