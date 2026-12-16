@@ -273,6 +273,41 @@
 - [ ] Implement; node + marker suites PASS. Check it in the phone-size browser (tools/phone-test) with a drag held for 1 s: the edge moves 3 frames.
 - [ ] Commit "marker: drag cut edges frame by frame".
 
+### Task 11: Lucky checks the start and stop of every nudity/sex cut
+
+**Files:**
+- Modify: `tools/jobrun/lucky.py`, `tools/jobrun/steps_lucky.py`, `tools/jobrun/claude_step.py` (lucky validator), `tools/jobrun/prompts/lucky.md`
+- Test: `tools/jobrun/tests/test_lucky.py`, `tools/jobrun/tests/test_steps_lucky.py`
+
+**Interfaces (Ed 2026-12-16: "always verify the start and stop of a nude or sex scene in I'm feeling lucky"):**
+- New item kind `"edges"`: every touchable Claude C mark whose reason category is nudity or sex (see `reasons`), and that is not a leave_cut. For these marks `edges` replaces `story_cut`; story_cut stays for other categories. The item carries `start`, `end`, and `story` (as story_cut did).
+- Decisions:
+  - `"spans"` with `spans: [[a, b], ...]` (1–4 spans, film seconds, ascending, non-overlapping) is where the nudity or sex really is.
+  - `"keep"` leaves the cut as is.
+  - `unsure: true` → keep.
+- Apply `spans`:
+  - Each span is padded by `EDGE_PAD = 0.5` s, clamped to 0..film end.
+  - A span may reach at most `EDGE_GROW = 10.0` s beyond the original cut's edges; invalid spans → keep, with the line saying so.
+  - Merge padded spans whose gap is under `KEEP_MIN = 1.0` s.
+  - The first piece replaces the mark (same id, reason, note); further pieces are new marks with the same reason and note.
+  - Line: `"Lucky: cut A–B now X–Y (checked start and stop)"`, with several pieces joined by ", ". For keep: `"Lucky: cut A–B checked, kept as is"`. Times are m:ss via `steps_draft.mmss`.
+- Prompt: for each edges item, look at the original movie at 4 fps from 10 s before the cut to 10 s after it. Return the exact seconds where nudity or sex starts and stops.
+  - Sex scenes follow Ed's rule: the lead-in (kissing) and the aftermath (lying covered, talking) are not part of the span; the sex is.
+  - A kill or story moment inside, with no nudity on screen, is a gap between spans.
+  - Never describe what is seen.
+- Recheck (`recheck=True`): `edges` items are not offered again.
+
+- [ ] Failing tests:
+  - `test_edges_item_for_nudity_cut`
+  - `test_edges_trim_shorter`
+  - `test_edges_split_two_spans`
+  - `test_edges_grow_capped`
+  - `test_edges_unsure_keeps`
+  - `test_edges_gap_under_1s_merged`
+  - `test_validator_edges_spans`
+- [ ] Implement; all suites PASS.
+- [ ] Commit "lucky: check start and stop of every nudity/sex cut".
+
 ### Task 10: Deploy and live test (controller, ops)
 
 - Back up the live files to hal9000-ops/backups/im-feeling-lucky-<date>/.

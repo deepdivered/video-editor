@@ -46,3 +46,4 @@ Frame sampling sizes, the prompt wording (prompts/lucky.md), and the step output
 - Send notes and lucky jobs mute swears on Ed's list in any part that is no longer cut (from the clean run's film-wide Whisper words).
 - Lucky with Auto render: if checks after a render find more confirmed problems, fix and render again, at most 3 fix renders.
 - Mark tool: cut edge handles on the timeline strip. The left edge has a stick going up with a dot on top, the right edge a stick going down with a dot at the bottom. Press a dot and pull left or right: the edge steps one frame at a time, 3 frames a second, showing each frame, and stops on release.
+- (Ed, later the same day) In I'm feeling lucky, Claude always verifies the start and stop of every nudity or sex cut from the frames, trimming, widening or splitting it to the real span plus padding; unsure keeps the wider cut.
