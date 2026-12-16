@@ -42,8 +42,7 @@ class Base(unittest.TestCase):
         quiet = mock.patch.object(runner, "_say", lambda msg: None)
         quiet.start()
         self.addCleanup(quiet.stop)
-        self._saved = dict(cl.VALIDATORS)
-        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(self._saved)))
+        self.addCleanup(cl.restore, cl.snapshot())
 
     def queue(self, kind="notes"):
         return projects.queue_request(self.root, kind, self.slug, {})

@@ -17,13 +17,8 @@ class ChecklistTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = self._tmp.name
-        self._saved = dict(cl.VALIDATORS)
-        self.addCleanup(self._restore)
+        self.addCleanup(cl.restore, cl.snapshot())
         self.addCleanup(self._tmp.cleanup)
-
-    def _restore(self):
-        cl.VALIDATORS.clear()
-        cl.VALIDATORS.update(self._saved)
 
     def _write(self, step, data):
         p = cl.out_path(self.dir, step)
@@ -87,6 +82,26 @@ class ChecklistTest(unittest.TestCase):
             cl.record(self.dir, step, {"ok": True})
         self.assertEqual(cm.exception.errors, ["need n=1"])
         cl.record(self.dir, step, {"n": 1})
+        self.assertEqual(cl.next_step(self.dir, cl.CLEAN_STEPS).id, "subs")
+
+    def test_recorded_output_rechecked_with_resume_validator(self):
+        # I1: live state Ed changes after a step was recorded must not make it run again
+        live = {"ok": True}
+        cl.register("guides", lambda data, projdir: [] if live["ok"] else ["Ed changed it"],
+                    resume=lambda data, projdir: [] if data.get("ok") is True else ["shape"])
+        steps = cl.CLEAN_STEPS
+        cl.record(self.dir, steps[0], {"ok": True})
+        live["ok"] = False
+        self.assertEqual(cl.next_step(self.dir, steps).id, "subs")
+        with self.assertRaises(cl.Invalid):  # the full check still runs at record time
+            cl.record(self.dir, steps[0], {"ok": True})
+        self._write(steps[0], {"ok": False})  # a bad shape is still not done
+        self.assertEqual(cl.next_step(self.dir, steps).id, "guides")
+
+    def test_register_without_resume_uses_full_check(self):
+        cl.register("guides", lambda d, p: [], resume=lambda d, p: ["no"])
+        cl.register("guides", lambda d, p: [])
+        self._write(cl.CLEAN_STEPS[0], {"ok": True})
         self.assertEqual(cl.next_step(self.dir, cl.CLEAN_STEPS).id, "subs")
 
     def test_default_validator_rejects_non_dict(self):

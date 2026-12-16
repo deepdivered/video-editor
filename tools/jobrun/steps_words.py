@@ -349,7 +349,24 @@ def _align_errors(data, subs, ticked, projdir):
     return e
 
 
-def validate_words(data, projdir):
+def _align_shape_errors(data, subs):
+    if data.get("srt") != subs.get("srt"):
+        return ["srt differs from the subs step"]
+    a = data.get("align")
+    if not (isinstance(a, dict) and a.get("align_source") in ALIGN_SOURCES):
+        return ["align must be {align_source: editor|whisper|none, shift, drift, n_pairs}"]
+    if not (_num(data.get("shift")) and _num(data.get("drift"))):
+        return ["shift and drift must be numbers"]
+    return []
+
+
+def validate_words_recorded(data, projdir):
+    return validate_words(data, projdir, live=False)
+
+
+def validate_words(data, projdir, live=True):
+    """live=False (an already-recorded output): the subtitle in /videos/in is not re-read,
+    so the time match and the hit count are not re-derived; the rest is checked."""
     if not isinstance(data, dict) or data.get("ok") is not True:
         return ["output must have ok: true"]
     e = []
@@ -369,9 +386,10 @@ def validate_words(data, projdir):
     except cl.Invalid as x:
         return e + x.errors
     hit_words = None
-    a_err = _align_errors(data, subs, ticked, projdir)
+    a_err = (_align_errors(data, subs, ticked, projdir) if live
+             else _align_shape_errors(data, subs))
     e += a_err
-    if a_err:
+    if a_err or not live:
         hit_words = None  # hits cannot be recounted without the right time match
     elif data["srt"] is None or not ticked:
         hit_words = []
@@ -415,4 +433,4 @@ def validate_words(data, projdir):
 
 def register(register_impl):
     register_impl("words", words_impl)
-    cl.register("words", validate_words)
+    cl.register("words", validate_words, resume=validate_words_recorded)

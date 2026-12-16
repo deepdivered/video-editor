@@ -809,7 +809,8 @@ def validate_blur(data, projdir):
     return e + _needs_errors(data)
 
 
-def validate_draft(data, projdir):
+def validate_draft(data, projdir, live=True):
+    """live=False (an already-recorded output): shape only; the file is not probed."""
     e = _ok(data)
     if e:
         return e
@@ -818,6 +819,8 @@ def validate_draft(data, projdir):
         return ["draft needs {draft, name, n, movie}"]
     if os.path.basename(path) != name or not name.endswith(" (low-res).mp4"):
         e.append("draft name must be '<Title> - draft N (low-res).mp4'")
+    if not live:
+        return e
     if not os.path.isfile(path):
         return e + ["draft file %s does not exist" % path]
     cpath = DRAFT_DIR + "/" + name
@@ -833,10 +836,11 @@ def validate_draft(data, projdir):
 
 IMPLS = {"marks": marks_impl, "blur": blur_impl, "draft": draft_impl}
 VALIDATORS = {"marks": validate_marks, "blur": validate_blur, "draft": validate_draft}
+RESUME_VALIDATORS = {"draft": lambda data, projdir: validate_draft(data, projdir, live=False)}
 
 
 def register(register_impl):
     for sid, fn in IMPLS.items():
         register_impl(sid, fn)
     for sid, fn in VALIDATORS.items():
-        cl.register(sid, fn)
+        cl.register(sid, fn, resume=RESUME_VALIDATORS.get(sid))

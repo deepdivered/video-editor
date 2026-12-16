@@ -56,8 +56,7 @@ class Base(unittest.TestCase):
         p = mock.patch.dict(os.environ, {"JOB_WORK": self.work, "JOB_VIDEOS": self.videos})
         p.start()
         self.addCleanup(p.stop)
-        saved = dict(cl.VALIDATORS)
-        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(saved)))
+        self.addCleanup(cl.restore, cl.snapshot())
         saved_impls = dict(runner.IMPLS)
         self.addCleanup(lambda: (runner.IMPLS.clear(), runner.IMPLS.update(saved_impls)))
         runner._load_impls()
@@ -583,6 +582,32 @@ class LooseSwearTest(Base):
                                                 self.projdir))
         self.assertTrue(V.validate_verify_mutes(dict(data, added=["mnothere1"]),
                                                 self.projdir))
+
+    def test_ed_deletes_added_mute_after_record_next_step_moves_on(self):
+        # I1: Ed deletes a false-hit mute the job added (during verify_picture); the recorded
+        # verify_mutes stays done, the runner goes on to the next step (also on requeue)
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.record("verify_mutes", data)
+        added = data["added"][0]
+        proj = self.project()
+        self.write_project(marks=[m for m in proj["marks"] if m["id"] != added])
+        steps = [STEP["verify_mutes"], STEP["verify_picture"], STEP["report"]]
+        self.assertEqual(cl.next_step(self.projdir, steps).id, "verify_picture")
+        # the full check at record time still wants the added mutes in the marks
+        self.assertTrue(V.validate_verify_mutes(data, self.projdir))
+
+    def test_draft_and_report_stay_done_when_live_state_changes(self):
+        # I1: a recorded draft/report is not re-run because the file or the project changed
+        cl.record(self.projdir, loose(STEP["report"]),
+                  {"ok": True, "draft": self.draft["name"], "counts": {}, "needs": []})
+        os.unlink(self.draft["draft"])          # Ed removed the draft file
+        self.write_project(marks=[], drafts=[])  # and the project lists no draft
+        steps = [STEP["draft"], STEP["report"]]
+        self.assertIsNone(cl.next_step(self.projdir, steps))
+        self.assertTrue(STEP["draft"].validate(self.draft, self.projdir))  # full check
+        self.assertTrue(STEP["draft"].validate_recorded(dict(self.draft, name="x.mp4"),
+                                                        self.projdir))
 
     def test_added_skipped_for_a_mark_at_its_span_is_not_reported(self):
         # resumed: the state recorded an added mute, but an M mark already sits at its span

@@ -933,7 +933,9 @@ def _ids(v):
     return isinstance(v, list) and all(sd._text(i) for i in v)
 
 
-def validate_verify_mutes(data, projdir):
+def validate_verify_mutes(data, projdir, live=True):
+    """live=False (an already-recorded output): the added mutes are not looked up in the
+    project's marks; Ed may have deleted one since (ids he removed are dropped)."""
     e = sd._ok(data)
     if e:
         return e
@@ -965,7 +967,7 @@ def validate_verify_mutes(data, projdir):
         e.append("passed must be checked minus failed")
     if "added" in data and not _ids(data["added"]):
         e.append("added must be a list of mark ids")
-    elif data.get("added"):
+    elif data.get("added") and live:
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
         slug = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
         try:
@@ -1014,7 +1016,8 @@ def validate_verify_picture(data, projdir):
     return e + sd._needs_errors(data)
 
 
-def validate_report(data, projdir):
+def validate_report(data, projdir, live=True):
+    """live=False (an already-recorded output): the project's drafts list is not read."""
     e = sd._ok(data)
     if e:
         return e
@@ -1022,14 +1025,15 @@ def validate_report(data, projdir):
         return ["report needs {draft, counts}"]
     if not (isinstance(data.get("needs"), list) and all(sd._text(n) for n in data["needs"])):
         e.append("needs must be a list of strings")
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
-    slug = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
-    try:
-        drafts = projects.load(root, slug).get("drafts") or []
-    except (OSError, ValueError) as x:
-        return e + ["cannot read project: %s" % x]
-    if not any(isinstance(x, dict) and x.get("name") == data["draft"] for x in drafts):
-        e.append("draft %s is not in the project's drafts" % data["draft"])
+    if live:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
+        slug = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
+        try:
+            drafts = projects.load(root, slug).get("drafts") or []
+        except (OSError, ValueError) as x:
+            return e + ["cannot read project: %s" % x]
+        if not any(isinstance(x, dict) and x.get("name") == data["draft"] for x in drafts):
+            e.append("draft %s is not in the project's drafts" % data["draft"])
     req = ss._read_json(os.path.join(projdir, "request.json"))
     kind = req.get("kind") if isinstance(req, dict) else None
     mstep = next(s for s in _steps(kind) if s.id == "verify_mutes")
@@ -1043,10 +1047,14 @@ IMPLS = {"verify_mutes": verify_mutes_impl, "verify_picture": verify_picture_imp
          "report": report_impl}
 VALIDATORS = {"verify_mutes": validate_verify_mutes, "verify_picture": validate_verify_picture,
               "report": validate_report}
+# re-check of an already-recorded output: no live project reads (checklist, ruling I1)
+RESUME_VALIDATORS = {
+    "verify_mutes": lambda data, projdir: validate_verify_mutes(data, projdir, live=False),
+    "report": lambda data, projdir: validate_report(data, projdir, live=False)}
 
 
 def register(register_impl):
     for sid, fn in IMPLS.items():
         register_impl(sid, fn)
     for sid, fn in VALIDATORS.items():
-        cl.register(sid, fn)
+        cl.register(sid, fn, resume=RESUME_VALIDATORS.get(sid))

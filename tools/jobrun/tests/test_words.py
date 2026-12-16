@@ -309,6 +309,16 @@ class WordsStepTest(WordsStepBase):
         self.assertNotIn("skipped", data)
         self.assertEqual(len(data["mutes"]), 1)
 
+    def test_subtitle_changed_after_record_keeps_words_done(self):
+        # I1: the .srt in /videos/in is re-read only at record time, not on resume
+        self.subs(srt((10, 12, "Fuck, fuck!")))
+        self.whisper([ww("Fuck,", 10.2, 10.5), ww("fuck!", 10.9, 11.2)])
+        self.run_step("words")
+        os.unlink(self.srt)
+        self.assertIsNone(cl.next_step(self.projdir, [STEP["subs"], STEP["words"]]))
+        bad = {"ok": True, "ticked": {}, "hits": "x", "mutes": [], "words": []}
+        self.assertTrue(SW.validate_words_recorded(bad, self.projdir))
+
     def test_validator_needs_one_row_per_hit(self):
         self.subs(srt((10, 12, "Fuck, fuck!")))
         self.whisper([ww("Fuck,", 10.2, 10.5), ww("fuck!", 10.9, 11.2)])

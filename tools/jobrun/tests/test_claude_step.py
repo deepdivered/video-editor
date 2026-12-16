@@ -37,8 +37,7 @@ class Base(unittest.TestCase):
         p = mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
-        saved = dict(cl.VALIDATORS)
-        self.addCleanup(lambda: (cl.VALIDATORS.clear(), cl.VALIDATORS.update(saved)))
+        self.addCleanup(cl.restore, cl.snapshot())
         cs.register_validators()
 
     def set_plan(self, *actions):

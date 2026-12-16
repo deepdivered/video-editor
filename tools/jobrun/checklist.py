@@ -2,6 +2,13 @@
 
 A step is done only when its output file exists and passes its validator.
 `next_step` returns the first step that is not done, and nothing else may run.
+
+Two checks per step: the full validator runs at record time; re-checking an
+output that was already recorded (next_step, on every loop and on resume) uses
+the step's resume validator when it has one. A resume validator checks shape
+and the run folder's own files only, never live state Ed can change (project
+marks, the subtitle in /videos/in, the draft file), so an edit by Ed after a
+step was recorded cannot make that step run again and fail for good.
 `projdir` is a per-run folder; outputs live in `projdir/steps/NN-<id>.json`.
 """
 import json
@@ -42,11 +49,29 @@ def _default_validator(data, projdir):
 
 # step id -> callable(data, projdir) -> list[str] (empty = valid)
 VALIDATORS = {}
+# step id -> the check used on an already-recorded output (default: the full one)
+RESUME_VALIDATORS = {}
 
 
-def register(step_id, fn):
-    """Install the validator for a step id (later tasks call this)."""
+def register(step_id, fn, resume=None):
+    """Install the validator for a step id (later tasks call this). `resume`, when
+    given, re-checks an already-recorded output (shape and run files only)."""
     VALIDATORS[step_id] = fn
+    if resume is None:
+        RESUME_VALIDATORS.pop(step_id, None)
+    else:
+        RESUME_VALIDATORS[step_id] = resume
+
+
+def snapshot():
+    """Copies of the validator registries (tests restore them with restore())."""
+    return dict(VALIDATORS), dict(RESUME_VALIDATORS)
+
+
+def restore(snap):
+    for reg, saved in zip((VALIDATORS, RESUME_VALIDATORS), snap):
+        reg.clear()
+        reg.update(saved)
 
 
 @dataclass(frozen=True)
@@ -56,14 +81,23 @@ class Step:
     kind: str  # 'script' | 'claude' | 'batch'
     heavy: bool = False
     validate: Callable = field(default=None, compare=False)
+    validate_recorded: Callable = field(default=None, compare=False)
 
     def __post_init__(self):
+        sid = self.id
         if self.validate is None:
-            sid = self.id
             # looked up at call time so register() works after import
             object.__setattr__(
                 self, "validate",
                 lambda data, projdir: VALIDATORS.get(sid, _default_validator)(data, projdir))
+            if self.validate_recorded is None:
+                object.__setattr__(
+                    self, "validate_recorded",
+                    lambda data, projdir: (RESUME_VALIDATORS.get(sid)
+                                           or VALIDATORS.get(sid, _default_validator))(
+                                               data, projdir))
+        if self.validate_recorded is None:  # a Step given its own validate uses it for both
+            object.__setattr__(self, "validate_recorded", self.validate)
 
 
 def _build(spec):
@@ -101,10 +135,12 @@ def out_path(projdir, step):
     return os.path.join(projdir, "steps", "%02d-%s.json" % (step.n, step.id))
 
 
-def _check(step, data, projdir):
-    """Run the validator; a validator that raises counts as invalid."""
+def _check(step, data, projdir, recorded=False):
+    """Run the validator (the resume one for an already-recorded output); a validator
+    that raises counts as invalid."""
+    fn = step.validate_recorded if recorded else step.validate
     try:
-        return list(step.validate(data, projdir))
+        return list(fn(data, projdir))
     except Exception as e:  # wrong-shaped data must not crash the runner
         return ["validator error: %r" % (e,)]
 
@@ -115,7 +151,7 @@ def _is_done(projdir, step):
             data = json.load(f)
     except (OSError, ValueError):
         return False
-    return not _check(step, data, projdir)
+    return not _check(step, data, projdir, recorded=True)
 
 
 def next_step(projdir, steps) -> Optional[Step]:
