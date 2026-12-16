@@ -383,8 +383,14 @@ class SubsTest(Base):
         self.run_step("subs")
         proj = self.project()
         self.assertEqual(proj["subs"], {"srt": os.path.join(self.vin, "Film (2001).en.hi.srt"),
-                                        "hi": True, "shift": 1.5, "drift": 0.0001})
+                                        "hi": True, "shift": 1.5, "drift": 0.0001,
+                                        "alignment_ok": True})
         self.assertEqual(proj["rev"], rev)
+        # a failed time match is kept as such: lucky must not use the 0 shift
+        os.remove(os.path.join(self.finds, "Film_2001", "align.json"))
+        self.jobs = [{"state": "error", "msg": "no match"}]
+        self.run_step("subs")
+        self.assertIs(self.project()["subs"]["alignment_ok"], False)
 
 
 FAKE_SCENEFIND = textwrap.dedent("""

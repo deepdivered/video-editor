@@ -592,6 +592,14 @@ class SelfAlignStepTest(WordsStepBase):
                              (data["shift"], data["drift"]))
             post.assert_not_called()
 
+    def test_words_step_keeps_chosen_align_on_project(self):
+        # the lucky job times its captions with this match, not the failed editor one
+        data = self.run_step("words")
+        proj = projects.load(self.root, self.slug)
+        self.assertEqual(proj["subs_align"], {"shift": data["shift"], "drift": data["drift"],
+                                              "source": "whisper"})
+        self.assertEqual(proj["rev"], 4)
+
     def test_scan_skipped_or_without_notes_just_clears(self):
         for scan in ({"ok": True, "skipped": "all scene types on Leave", "candidates": []},
                      {"ok": True, "candidates": [], "sound_notes": 0}):

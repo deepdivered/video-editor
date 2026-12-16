@@ -416,11 +416,24 @@ def set_words(root, slug, words):
 
 
 def set_subs(root, slug, subs):
-    """Keep the clean job's subs result {srt, hi, shift, drift} as project subs, so later jobs
-    (lucky) find the captions, under the project lock. Never changes rev. Returns the project."""
+    """Keep the clean job's subs result {srt, hi, shift, drift, alignment_ok} as project subs,
+    so later jobs (lucky) find the captions, under the project lock. alignment_ok false: the
+    editor's time match failed (shift/drift are a useless 0). Never changes rev."""
     with _lock(root, slug):
         proj = load(root, slug)
         proj['subs'] = {k: subs.get(k) for k in ('srt', 'hi', 'shift', 'drift')}
+        proj['subs']['alignment_ok'] = subs.get('alignment_ok') is not False
+        _write(root, slug, proj)
+        return proj
+
+
+def set_subs_align(root, slug, align):
+    """Keep the words step's chosen subtitle time match {shift, drift, source} (ruling R34;
+    source editor|whisper|none) as project subs_align, under the project lock. Never changes
+    rev. Returns the project."""
+    with _lock(root, slug):
+        proj = load(root, slug)
+        proj['subs_align'] = {k: align.get(k) for k in ('shift', 'drift', 'source')}
         _write(root, slug, proj)
         return proj
 

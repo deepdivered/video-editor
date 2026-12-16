@@ -544,7 +544,8 @@ def subs_impl(projdir, req):
     add_needs(req["root"], req["slug"], needs)
     # kept on the project too: the lucky job (another run folder) reads the captions from it
     projects.set_subs(req["root"], req["slug"], {"srt": srt, "hi": hi, "shift": shift,
-                                                 "drift": drift})
+                                                 "drift": drift,
+                                                 "alignment_ok": ALIGN_NEED not in needs})
     return {"ok": True, "srt": srt, "hi": hi, "shift": shift, "drift": drift,
             "notes": "; ".join(n.strip() for n in notes), "needs": needs}
 

@@ -233,6 +233,9 @@ def words_impl(projdir, req):
     film = _whisper_words(projdir, movie, WHOLE_FILM, "word-times-film") if cats else []
     align = choose_align(subs, lines, W.subtitle_offset(lines, film) if cats and lines else None)
     shift, drift = align["shift"], align["drift"]
+    # the lucky job times its captions with this same match (not a failed editor one)
+    projects.set_subs_align(root, slug, {"shift": shift, "drift": drift,
+                                         "source": align["align_source"]})
     cleared, align_need = align_needs(align, _scan_output(projdir))
     if align["align_source"] == "whisper":
         line = align_log(align)

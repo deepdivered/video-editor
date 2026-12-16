@@ -3,9 +3,11 @@
 lucky_review  items = lucky.lucky_items(live marks) (Claude's own flags, "would leave" cuts
         and story cuts; nudity/sex cuts are "edges" items: their start and stop are checked; a story
         or edges item also carries its story text, the mark's note; an edges item also carries
-        captions, the hearing-impaired cues from start-10 to end+10, time-matched with the clean
-        job's subs shift/drift (project subs, else the newest clean run's subs output; [] when
-        none or not hi); the film length clamps spans). They go to
+        captions, the hearing-impaired cues from start-10 to end+10, time-matched with the
+        shift/drift the words step chose (project subs_align, ruling R34), else the subs
+        step's unless its match failed (project subs, else the newest clean run's outputs).
+        [] when none or not hi; [] plus one NO_CAPTIONS_NEED line when the captions are
+        misaligned, missing or unreadable. The film length clamps spans). They go to
         claude_step.run_batched("lucky_review", ..., "lucky", {movie, recheck: "no"}). The
         answers are applied in ONE projects.update_marks call on the marks read inside it:
         an item whose live mark no longer has the same (id, kind, start, end) (Ed changed marks while the
@@ -47,6 +49,9 @@ import projects
 
 CONTAINER_IN = "/videos/in"
 CAPTION_PAD = 10.0   # s: an edges item's captions run from its start - 10 to its end + 10
+NO_CAPTIONS_NEED = ("Lucky edge check had no usable captions (%s); cut edges judged from "
+                    "pictures only")
+MISALIGNED = "subtitles not time-matched"
 
 
 def _text(v):
@@ -68,42 +73,71 @@ def _items(marks, captions=None):
     return out
 
 
-def _subs(proj, projdir):
-    """The clean job's subs result: the project's subs (kept since Task 7), else the newest
-    clean run's recorded subs output (projects cleaned before), else None."""
-    if isinstance(proj.get("subs"), dict):
-        return proj["subs"]
-    step = next(s for s in cl.CLEAN_STEPS if s.id == "subs")
+def _clean_run(projdir):
+    """(subs, words) recorded outputs of the newest clean run next to this run that has a
+    subs output (words None when it has none); (None, None) when there is none."""
+    steps = {s.id: s for s in cl.CLEAN_STEPS}
     runs = os.path.dirname(os.path.abspath(projdir))
     try:
         names = sorted(n for n in os.listdir(runs) if re.search(r"-clean(-\d+)?$", n))
     except OSError:
         names = []
     for name in reversed(names):
-        try:
-            with open(cl.out_path(os.path.join(runs, name), step), encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict):
-            return data
-    return None
+        got = [_read(cl.out_path(os.path.join(runs, name), steps[k])) for k in ("subs", "words")]
+        if got[0] is not None:
+            return got[0], got[1]
+    return None, None
+
+
+def _timing(proj, projdir):
+    """(subs, shift, drift, why) for the captions: the words step's chosen time match
+    (ruling R34: project subs_align, or an older clean run's words align), else the subs
+    step's own one unless it failed. why is set (and the timing unusable) when the
+    captions are known to be misaligned; subs None when nothing was recorded."""
+    subs, align = proj.get("subs"), proj.get("subs_align")
+    if not isinstance(subs, dict):   # a project cleaned before subs was kept on it
+        subs, words_out = _clean_run(projdir)
+        if isinstance(words_out, dict) and isinstance(words_out.get("align"), dict):
+            a = words_out["align"]
+            align = {"shift": a.get("shift"), "drift": a.get("drift"),
+                     "source": a.get("align_source")}
+        if isinstance(subs, dict):
+            subs = dict(subs, alignment_ok=steps_scene.ALIGN_NEED not in (subs.get("needs")
+                                                                          or []))
+    if not isinstance(subs, dict):
+        return None, 0.0, 0.0, None
+    if isinstance(align, dict) and align.get("source") in ("editor", "whisper", "none"):
+        if align["source"] == "none":
+            return subs, 0.0, 0.0, MISALIGNED
+        return subs, align.get("shift"), align.get("drift"), None
+    if subs.get("alignment_ok") is False:
+        return subs, 0.0, 0.0, MISALIGNED
+    return subs, subs.get("shift"), subs.get("drift"), None
 
 
 def _captions(proj, projdir):
-    """[{t0, t1, text}] of the hearing-impaired captions, time-matched with the subs step's
-    shift and drift (words.aligned_lines); [] when there are none (no srt, or hi false)."""
-    subs = _subs(proj, projdir)
+    """([{t0, t1, text}], why): the hearing-impaired captions time-matched with the shift
+    and drift the words step used (words.aligned_lines). [] when there are none (no srt, or
+    hi false; why None: the subs step already says NOT DONE) or none usable (why says so:
+    misaligned, file missing or unreadable)."""
+    subs, shift, drift, why = _timing(proj, projdir)
     if not (isinstance(subs, dict) and subs.get("hi") is True and _text(subs.get("srt"))):
-        return []
+        return [], None
+    if why:
+        return [], why
     try:
         with open(subs["srt"], encoding="utf-8", errors="replace") as f:
             text = f.read()
-        shift, drift = float(subs.get("shift") or 0), float(subs.get("drift") or 0)
-    except (OSError, TypeError, ValueError):
-        return []
+    except FileNotFoundError:
+        return [], "subtitle file missing"
+    except OSError:
+        return [], "subtitle file unreadable"
+    try:
+        shift, drift = float(shift or 0), float(drift or 0)
+    except (TypeError, ValueError):
+        return [], MISALIGNED
     return [{"t0": round(c["t0"], 3), "t1": round(c["t1"], 3), "text": c["text"]}
-            for c in words.aligned_lines(text, shift, drift)]
+            for c in words.aligned_lines(text, shift, drift)], None
 
 
 def _recorded(projdir, step_id):
@@ -166,8 +200,8 @@ def _run(step_id, projdir, req, recheck):
     proj = projects.load(root, slug)
     movie = _movie(req, proj)
     marks = proj.get("marks") or []
-    caps = _captions(proj, projdir) if any(
-        i["kind"] == "edges" for i in lucky.lucky_items(marks)) else []
+    caps, why = (_captions(proj, projdir) if any(
+        i["kind"] == "edges" for i in lucky.lucky_items(marks)) else ([], None))
     items = _items(marks, caps)
     if recheck:
         seen = _reviewed_ids(projdir)
@@ -179,6 +213,8 @@ def _run(step_id, projdir, req, recheck):
            if any(i["kind"] == "edges" for i in items) else None)
     hold = cl.mode_of(req) != "lucky"   # Normal and Quick check ask Ed instead
     lines, needs, changed, ask = _apply(root, slug, items, data["answers"], recheck, dur, hold)
+    if why and any(i["kind"] == "edges" for i in items):
+        needs = [NO_CAPTIONS_NEED % why] + needs
     if needs:
         projects.add_needs(root, slug, needs)
     summary = "%d checked, %d changed" % (len(items), changed)

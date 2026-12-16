@@ -514,8 +514,46 @@ class Captions(Base):
                      self.subs(srt=self.srt + ".gone")):
             projects.set_subs(self.root, self.slug, subs)
             self.assertEqual(steps_lucky._items(self.marks(), steps_lucky._captions(
-                projects.load(self.root, self.slug), self.projdir))[0]["captions"], [])
+                projects.load(self.root, self.slug), self.projdir)[0])[0]["captions"], [])
 
+
+    def needs(self):
+        return projects.load(self.root, self.slug)["job"]["needs"]
+
+    def test_alignment_failure_gives_empty_captions(self):
+        self.put_marks([SEX])
+        projects.set_subs(self.root, self.slug, self.subs(alignment_ok=False))
+        self.assertEqual(self.batch_items()["a"]["captions"], [])
+        self.assertEqual(self.needs(), [steps_lucky.NO_CAPTIONS_NEED % "subtitles not time-matched"])
+        self.assertEqual(steps_lucky.NO_CAPTIONS_NEED % "x",
+                         "Lucky edge check had no usable captions (x); cut edges judged from "
+                         "pictures only")
+        # the words step found no usable match either
+        projects.set_subs_align(self.root, self.slug, {"shift": 0.0, "drift": 0.0,
+                                                       "source": "none"})
+        self.assertEqual(steps_lucky._captions(projects.load(self.root, self.slug),
+                                               self.projdir)[0], [])
+
+    def test_words_step_chosen_shift_is_used(self):
+        self.put_marks([SEX])
+        projects.set_subs(self.root, self.slug, self.subs(alignment_ok=False))
+        projects.set_subs_align(self.root, self.slug, {"shift": 5.0, "drift": 0.0,
+                                                       "source": "whisper"})
+        caps = self.batch_items()["a"]["captions"]
+        self.assertEqual([(c["t0"], c["text"]) for c in caps],
+                         [(90.0, "[radio plays]"), (94.5, "[moaning]"), (130.0, "[screams]")])
+        self.assertEqual(self.needs(), [])
+
+    def test_missing_srt_says_so_once_no_hi_says_nothing(self):
+        self.put_marks([SEX, dict(SEX, id="b", start=300.0, end=320.0)])
+        projects.set_subs(self.root, self.slug, self.subs(srt=self.srt + ".gone"))
+        items = self.batch_items()
+        self.assertEqual((items["a"]["captions"], items["b"]["captions"]), ([], []))
+        self.assertEqual(self.needs(), [steps_lucky.NO_CAPTIONS_NEED % "subtitle file missing"])
+        projects.update(self.root, self.slug, job={"needs": []})
+        projects.set_subs(self.root, self.slug, self.subs(hi=False))
+        self.batch_items()
+        self.assertEqual(self.needs(), [])
 
 if __name__ == "__main__":
     unittest.main()
