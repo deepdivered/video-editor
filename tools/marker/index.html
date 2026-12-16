@@ -77,11 +77,12 @@ async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u
  if(!S.pj){try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:S.body});if(r.status>=400&&r.status<500){say('Save refused by the server ('+r.status+')');continue}if(!r.ok)throw 0;savedNow()}catch(e){say('Save failed, trying again');if(!saveSnap)saveSnap=S;await new Promise(z=>setTimeout(z,3000))}continue}
  if(!window.PROJ||PROJ.file!==S.file){say('Not loaded yet, not saved');continue}
  let r,j={};try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"marks":'+S.m+',"rev":'+JSON.stringify(PROJ.rev)+'}'});j=await r.json().catch(()=>({}))}catch(e){say('Save failed');continue}
- if(r.status==409){saveSnap=null;if(file===S.file){const keep=cur,mine=marks;let d=null;try{const x=await fetch(u);if(x.ok)d=await x.json()}catch(e){}
+ if(r.status==409){let d=null;try{const x=await fetch(u);if(x.ok)d=await x.json()}catch(e){}
+ saveSnap=null;if(file!==S.file)continue;const keep=cur,mine=marks;  // read after the fetch: an edit made meanwhile is in mine
  const rec=keep?' Your recording is kept: press End to save it.':'';
  if(!d||file!==S.file||!window.PROJ||PROJ.file!==S.file){await load();saveSnap=null;if(keep){cur=keep;draw()}say('Changed elsewhere, reloaded. Your last change was not kept.'+rec);continue}
  const R=takeServer(d,mine);if(keep){cur=keep;draw()}
- if(R.ok){save();say('Changed elsewhere (the job or another tab): reloaded, your change is kept.'+rec)}else say('Changed elsewhere, reloaded. Your last change was not kept: '+R.why+'.'+rec)}continue}
+ if(R.ok){save();say('Changed elsewhere (the job or another tab): reloaded, your change is kept.'+rec)}else say('Changed elsewhere, reloaded. Your last change was not kept: '+R.why+'.'+rec);continue}
  if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file){PROJ.rev=j.rev;BASE=S.m}savedNow()}}
 function setMode(m){mode=m;for(const k of 'CPBDSN')if($('m'+k))$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m;document.querySelectorAll('#tools [data-m]').forEach(e=>e.hidden=!e.dataset.m.includes(m));draw()}
 function start(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t>sel.m.end){say('Start must be before the end');return}sel.m.start=t;marks.sort((a,b)=>a.start-b.start);save();say('Start moved to '+fmtc(t));render();return}

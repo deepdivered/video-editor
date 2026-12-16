@@ -42,3 +42,15 @@ class StaticReview(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Conflict409(unittest.TestCase):
+    def test_409_reads_local_state_after_the_refetch(self):
+        # re-review: an edit made while the server's marks are fetched is neither posted stale
+        # (saveSnap cleared too early) nor lost (mine read before the await)
+        with open(os.path.join(MARKER, 'index.html')) as f: html = f.read()
+        blk = html[html.index('if(r.status==409)'):]
+        blk = blk[:blk.index('takeServer(d,mine)')]
+        got = blk.index('await fetch(u)')
+        self.assertGreater(blk.index('saveSnap=null'), got)
+        self.assertGreater(blk.index('mine=marks'), got)
