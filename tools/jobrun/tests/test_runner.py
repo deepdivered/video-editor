@@ -438,6 +438,30 @@ class LuckyStepsTest(unittest.TestCase):
         self.assertIs(verify._steps("lucky"), cl.LUCKY_STEPS)
 
 
+class LuckyNeedsTest(Base):
+    def test_lucky_start_keeps_clean_needs(self):
+        need = "Subtitle swear at 4:10 unsure"
+        projects.job_update(self.root, self.slug, needs=[need])
+        seen = {}
+
+        def lucky_review(projdir, req):
+            seen["during"] = list(self.job().get("needs") or [])
+            projects.add_needs(self.root, self.slug, [need, "Lucky: cut 1:00-1:05 (unsure)"])
+            return {"ok": True}
+        impl = ok_impl([], [s.id for s in cl.LUCKY_STEPS])
+        impl["lucky_review"] = lucky_review
+        projects.queue_request(self.root, "lucky", self.slug, {"movie": "m.mkv"})
+        self.assertEqual(runner.run_once(self.root, impl, **self.opts()), "done")
+        self.assertEqual(seen["during"], [need])
+        self.assertEqual(self.job()["needs"], [need, "Lucky: cut 1:00-1:05 (unsure)"])
+
+    def test_notes_start_still_clears_needs(self):
+        projects.job_update(self.root, self.slug, needs=["old"])
+        self.queue("notes")
+        runner.run_once(self.root, ok_impl([], NOTES_IDS), **self.opts())
+        self.assertEqual(self.job().get("needs"), [])
+
+
 class AutoRenderTest(Base):
     def lucky_impl(self, state="ready", marks=None):
         impl = ok_impl([], [s.id for s in cl.LUCKY_STEPS])

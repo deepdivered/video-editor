@@ -409,6 +409,9 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
             return "done"
         if started:
             projects.job_update(root, slug, state="running", step=step.id)
+        elif req.get("kind") == "lucky":  # Lucky's report adds to the clean job's open needs
+            projects.job_update(root, slug, state="running", step=step.id)
+            started = True
         else:  # clear old needs only when there is work to do
             projects.job_update(root, slug, state="running", step=step.id, needs=[])
             started = True
