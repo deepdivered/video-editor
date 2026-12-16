@@ -1,4 +1,4 @@
-# Handoff — video editor (updated 2026-12-15)
+# Handoff — video editor (updated 2026-12-16)
 
 Start a new chat in the "Video editor" project with "continue" and read this first.
 
@@ -21,7 +21,13 @@ Start a new chat in the "Video editor" project with "continue" and read this fir
 - Job runner undo: `sudo systemctl disable --now job-runner && sudo rm /etc/systemd/system/job-runner.service && sudo systemctl daemon-reload`; restore backups from hal9000-ops/backups/job-runner-20261215/ (marker files, scenefind.py.library, jobrun-before-r34/-r36); NEW-FILES.txt there lists the files added.
 - Mark tool list (Ed 2026-12-15): rows show short times (m:ss, one decimal when start and end share a second; full time on hover), d:N for blur/pan dot counts, Note button next to delete.
 - Ed's decisions 2026-12-15 (after Plan 2): test files deleted (clip, srt, 4 projects, 3 drafts, both finds folders); branch fast-forwarded into main and pushed (main = 20e4a8b); no full-film run until Plan 3 is built; write the Plan 3 plan now. Go into Plan 3: mark reasons = category name + a short note that never describes what is shown (also the parents-guide lines in Needs); Send notes re-scans only the parts whose marks changed; a replaced low-res draft is deleted automatically.
-- Later plans: 3 Approve & render, 4 music changer (optional, off by default), 5 Halloween migration. Then YouTube editor, then slideshow tool.
+- Plan 3 Approve & render LIVE (2026-12-16; plan docs/superpowers/plans/2026-12-16-approve-and-render.md, rulings P1–P31 and deferred minors in docs/superpowers/plans/2026-12-16-approve-and-render-rulings.md). Mark tool: Approve & render panel (approval list with category + short note per item, blockers = any open note, unchecked flags listed, name hint) and POST /api/render (Tailscale only, same-site JSON, needs the current rev). Runner: render job, 7 steps: render_check, render (`docker exec video-editor nice -n 19 python3 /work/tools/render_final.py <plan>`), check_file, check_mutes, check_joins, check_picture, render_report. Output never overwrites: '<title> - Clean.mp4', then Clean 2… A failed check gets ONE fix re-render (Ed's choice) and the report lists each added fix (e.g. a cut over possible nudity Ed never OK'd). Send notes re-scans only the changed spans (cache projects/<slug>/rescan.json); a replaced low-res draft is deleted when the job is ready. Mark reasons = category + short note, never describing what is shown.
+- Chat path for "render it": only after Ed says so, projects.queue_request(root, "render", slug, snapshot).
+- Known limits: delete projects/<slug>/rescan.json if VIT_THR, SAMPLE_EVERY or the detector change; render level 4.1 is wrong for 4K sources; the mark tool's approval ImportError fallback can hide a real import error.
+- Fixes found in the 2026-12-16 end-to-end test (all live): the runner guard ignored nothing → zombie ffmpeg in the container stalled the queue (guard now skips <defunct>); the mark tool (user claude-ops) could not open the runner's .lock (lock now opened read-only, and Ed had claude-ops added to group users: undo `sudo gpasswd -d claude-ops users`); /videos/out/drafts had no group write so old drafts could not be deleted (Ed: `chmod g+w`, undo `chmod g-w`). Backups: hal9000-ops/backups/approve-render-20261216/ (whole deploy, guard-zombie-fix/, lock-users-fix/).
+- Plan 3 tests passed: container smoke (length, h264 High 4.1 + aac 48k, mute silent, blur present, sync, Clean 2 never overwrites) and end to end on a 3-min Jerry Maguire clip (clean → Send notes → blocked by open note → render → runner restarted mid-render → one Clean file → fix re-render Clean 2, 0 failed checks). All test files deleted (Ed 2026-12-16).
+- Next: first full-length film (ask Ed which, by card), then Plan 4 music changer.
+- Later plans: 3 Approve & render (done), 4 music changer (optional, off by default), 5 Halloween migration. Then YouTube editor, then slideshow tool.
 
 ## Done: base container
 - Container `video-editor` BUILT and RUNNING on hal9000 (OMV Compose entry "video-editor", uuid c4d22189-a966-40bb-bfec-a795321791b8, file /Compose/video-editor/compose.yml).

@@ -1,0 +1,72 @@
+# Approve & render (Plan 3): rulings and deferred minors
+
+Decisions made during the build (2026-12-16) with what each costs if wrong, and review findings deferred. Copied from the build ledger before it was deleted.
+
+## Rulings
+- Ruling P1: draft.py's publish/finish_pending/next-number get a namer parameter (default = draft naming); render_final.py imports them from draft.py, no new module — keeps one publish path — cost: render_final depends on draft.py's location.
+- Ruling P2: an R36 overruled leave keeps its behaviour; its reason becomes "<Category>: Claude would leave" and its needs line drops Claude's text — Ed decision 1 wins over R36's text — cost: Ed no longer sees Claude's why on overrides.
+- Ruling P3: server.py imports tools/jobrun/approval.py and reasons.py via sys.path of ../jobrun (the live tree has both under work/tools) — no copy — cost: marker depends on jobrun being deployed alongside.
+- Ruling P4: the runner sets state "rendered" at the end of a render job (busy states unchanged); Retry works for render requests unchanged — cost: none expected.
+- Ruling P5: an open note = a mark with status "open" that is mode S or N, or any mode with a non-empty note written by Ed (by != "claude"); status "ok" or "done" never blocks — matches spec "open notes block it until done or OK'd" — cost: an Ed note on a C mark with status open blocks until answered.
+- Ruling P6: Task 5's host tests go in tools/jobrun/tests/test_render_final.py (like draft.py's tests in test_steps_draft.py) — no new test root — cost: none.
+- Ruling P7: notes job Needs line = 'Note at m:ss: answered'; mark.reply kept but through clean_story ('reply left out' if refused) — Ed decision 1 covers Needs lines — cost: Ed reads replies only on the mark, not in Needs.
+- Ruling P8: the page's guide-text line is fixed in Task 7 as planned, not now — nothing deploys before Task 8 — cost: none if Task 7 lands.
+- Ruling P9: Task 2 Minors 1 (cache write catches only OSError) and 2 (scan2 ranges with zero frames exits 2) go into round 1 — both can fail a job, which the plan forbids for the cache — cost: a slightly larger fix round.
+- Ruling P10: also in round 1 — _run_drafts next(...,None) (render checklist has no draft step) and the delete never fails the report step (log "could not delete") — deletes of Ed's files must be visible and must not flip a ready job — cost: small.
+- Ruling P11: the source duration comes from a probe of the movie, passed into approval_list by its callers (Task 6 render_check, Task 7 /api/approval); length None only when the probe fails, shown as "length unknown" — projects never stored a duration — cost: one probe per approval view.
+- Ruling P12: KEEP = S/N mark by claude with status "ok" (Ed OK'd Claude's leave) — matches the brief's parenthetical — cost: a relabel if wrong.
+- Ruling P5 amended: open note = any status "open" mark (as runner is_open_note) plus Ed's S/N/noted — P5 missed Claude marks waiting on Ed — cost: a render blocked by a mark Ed considers settled (he answers it).
+- Ruling P13: round 1 also clamps negative cut starts, merges sub-frame gaps, guards joins(dur=None), adds a drift test for hardcoded runner strings — a wrong approval list is Ed approving the wrong edit — cost: small.
+- Ruling P14: render_final maps timestamps (PTS minus cut time before it, keep [a,b)) instead of the brief's N/FRAME_RATE/TB, N/SR/TB — the brief's filters cannot meet its own 0.1 s sync and 0.5 s length checks over 30+ cuts — cost: a more complex filter expression; verified live in Task 8.
+- Ruling P15: round 1 also adds plain-path progress, drops chapters, refuses low-res plans when full:true — a silent 2-hour encode and a low-res "Clean" file are failures Ed would see — cost: small.
+- Ruling P16: render_final snaps merged cut edges to the video frame grid once and uses them in every path; approval.out_time moves to [a,b) — off-grid ms marks otherwise drift video vs audio — cost: each cut edge may move up to half a frame from Ed's mark (invisible).
+- Ruling P17: approval.out_time edit (Task 4 code) goes in Task 5 round 2 — same rule must hold in both — cost: none.
+- Ruling P18 (extends P11): nothing persists source fps/vstart/start/duration, so Task 6 (render_check) and Task 7 (/api/approval) probe the movie with steps_draft.probe and give approval_list that probe as proj["source"] (fps, vstart, start, duration); approval_list's t0 must default a missing vstart/start to 0.0 exactly like build_plan (fix in Task 6) — else the list silently falls back to unsnapped cuts — cost: one probe per view.
+- Ruling P19: no stale/missing-draft blocker for a render — the render reads the approved snapshot, not a draft, and the brief/spec never require one (the Task 4 reviewer's "per the brief" was wrong) — cost: Ed may approve without having watched the latest draft.
+- Ruling P20: the one fix re-render may widen any still-heard silenced mute, Ed's included, only in the run's fix-1.json (never his live marks), and the report names it — Ed chose "fix and re-render once" and a heard swear is the failure he wants fixed — cost: a mute a few frames wider than he set.
+- Ruling P21: a picture hit inside a blur/pan span becomes a fix cut ±0.5 s and the report says the blur missed — Ed never sees nudity, the brief says cut — cost: a half-second of story lost where his blur failed.
+- Ruling P22: join leak/flash extends the cut after the join — the frames checked are all after the join — cost: a leak before the join is not fixed (reported).
+- Ruling P23: round 1 also adds render_final to the guard pattern, no retry on 12 h timeout, movie realpath under /videos/in, filters in the render request, reasons on join fix marks — cost: small.
+- Ruling P24: the draft step (which already probes in the container) persists its probe as project source {fps (exact "n/d"), vstart, start, duration, size, mtime} (no rev bump); /api/approval uses that when size+mtime match the movie, vinfo only as a fallback — rounded fps/t0=0 re-opens the snapped-vs-unsnapped gap P17 closed — cost: a project with no draft yet shows the vinfo-based list. Goes into the Task 7 fix round. No container (cockpit.py) change.
+- Ruling P25: fold review Minors (render only from ready/rendered, notes-job refuses all busy states, 409 messages, panel focus, test patching, /api/project guide-text filter) into the P24 round — each is a way Ed approves or sends something he didn't see — cost: small.
+- Ruling P26: "unsure first in each group" = items starting in the same whole second, unsure ones first and bold — the brief gives no group size — cost: a relabel.
+- Ruling P27: the final whole-branch review and its fix wave run before Task 8's deploy (Task 8 is ops done by the controller, not code) — nothing unreviewed goes live — cost: none.
+- Ruling P28: the single fix wave goes to the Task 6 implementer (most findings in steps_render) — skill: one fixer with the full list — cost: none.
+- Ruling P29: P4 and P20 amended per I1/I2; Ed's KEEP and removed left_ranges beat P21's fix cut (report line only) — Ed's own leave decision outranks a detector hit he already reviewed — cost: a detector true positive inside a range Ed OK'd stays (he chose that).
+- Ruling P30: a small follow-up fix (NB1, NB2, M4, docstring) by the same implementer, then one scoped re-review, despite the skill's "no second wave" — NB1 breaks Ed's never-see-nudity rule and NB2 falsely fails most of his MKV library; deploying either would be worse — cost: one extra short round.
+- Ruling P31: for picture hits, KEEP counts only N marks Ed OK'd; an OK'd S (swear) span never keeps the picture — Ed OK'd a sound, not a picture — cost: a picture hit in a swear span he OK'd gets cut and listed.
+
+## Deferred minors
+- Task 1: minor (deferred): _check_review accepts job-only notes (Claude would leave / still heard / possible nudity) from Claude; restrict live to the seven
+- Task 1: minor (deferred): refused reply reads "Not changed: X. reply left out"
+- Task 1: minor (deferred): old projects keep pre-change free-text reasons (no migration) — say in handoff
+- Task 1: minor (deferred): DESCRIBE endings refuse "stripes", "butted in", "sexes" in story notes/replies (re-asked or left out)
+- Task 2: minor (deferred): range samples stop before b (last 0.5 s not resampled)
+- Task 2: minor (deferred): cache stamp ignores VIT_THR/SAMPLE_EVERY/detector changes
+- Task 2: minor (deferred): pic_marks stores whole mark dicts incl. pts (disk only)
+- Task 2: minor (deferred): PIC_MODES unused in verify.py
+- Task 2: minor (deferred): scan2 ranges past film end now pass as empty
+- Task 3: minor (deferred): pre-R29 drafts[] entries without name ignored (safe); test name for "fails before ready"; misnamed test var
+- Task 3: minor (deferred): unlinked-but-unrecorded files if mark_drafts_deleted raises (self-heals next report)
+- Task 3: minor (deferred): a draft published then failing validation is never noted in run-drafts.json (stays on disk)
+- Task 3: minor (deferred): add_draft any(...) branch leaves other same-name records if several exist (theoretical)
+- Task 4: minor (deferred): shapeless blur/unset pan inside a cut still blocks (conservative)
+- Task 4: minor (deferred): story text from old marks passes clean_story if free text avoids DESCRIBE words
+- Task 4: minor (deferred): ImportError fallback can mask a real import error
+- Task 4: minor (deferred): Claude S/N flag inside a cut still listed unchecked (drop like M/B/P inside cuts)
+- Task 4: minor (deferred): "Swear still heard at" format has no constant in verify.py, drift test uses a literal
+- Task 4: minor (deferred): no test that a status-less mark doesn't block; _clock(inf) raises
+- Task 5: minor (deferred): level 4.1 above 1080p (spec value kept); empty title gives "Draft - Clean.mp4"
+- Task 5: minor (deferred): _rate accepts "inf" (snap_cuts OverflowError); render_final docstring run-on; draft.frame_rate no 0-denominator guard
+- Task 6: minor (deferred): join frames left after a SIGKILL mid-check_joins until a rerun
+- Task 6: minor (deferred): non-Invalid exception on attempt 2 lacks the "First file kept" wording
+- Task 6: minor (deferred): report with published file gone appends a second renders[] record
+- Task 6: minor (deferred): "nothing was published" may be wrong if the 12 h kill lands mid-publish
+- Task 6: minor (deferred): times-only test does not cover the "Blur at … missed; cut instead" line
+- Task 7: minor (deferred): blocker jump picks the first mark with that start; clock/hms near-duplicates
+- Task 7: minor (deferred): busy/not-ready 409 leaves the panel open with Approve enabled; queue_render docstring clumsy; vinfo failures not cached (4 s per open)
+- Task 7: minor (deferred, pre-existing): notes-job check-then-queue not under the project lock (double-tap could queue two)
+- Final: minor (deferred): render_final may publish a pending result then render again if the plan hash is unstable (third file, unlikely)
+- Final: minor (deferred): retry_request writes "queued" before the file move (brief stale flash, server still refuses)
+- Final: minor (deferred): at needs you/render_report both Retry and Approve shown; nothing says Retry is cheaper when the report step crashed
+- Final: P30 follow-up 00d06ad re-reviewed clean (a2263cdb7f6d6ce2c). Final: minor (deferred): _tag_duration accepts nan/inf/negative tags (cosmetic "not measured")
