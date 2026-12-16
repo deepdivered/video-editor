@@ -592,6 +592,13 @@ class GuardTest(unittest.TestCase):
             lambda: guard.editor_busy(ps=lambda: "7 python3 scenefind.py\n")]),
             "video-editor: 7 python3 scenefind.py")
 
+    def test_editor_busy_ignores_zombies(self):
+        # dead children the container never reaped use nothing; they must not hold the queue
+        self.assertIsNone(guard.editor_busy(ps=lambda: "53579 [ffmpeg] <defunct>\n53620 [ffmpeg] <defunct>\n"))
+        self.assertEqual(
+            guard.editor_busy(ps=lambda: "53579 [ffmpeg] <defunct>\n88 ffmpeg -i a.mkv b.mp4\n"),
+            "video-editor: 88 ffmpeg -i a.mkv b.mp4")
+
     def test_editor_pattern_covers_runner_scripts(self):
         # M2: an orphaned Whisper/scan/draft process from a killed run must be waited for
         import re

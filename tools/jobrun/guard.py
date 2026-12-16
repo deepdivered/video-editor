@@ -35,7 +35,9 @@ def editor_busy(ps=_editor_ps):
         text = ps()
     except (OSError, subprocess.SubprocessError):
         return None
-    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    # skip zombies ("<defunct>"): finished children the container never reaped
+    lines = [l.strip() for l in (text or "").splitlines()
+             if l.strip() and not l.strip().endswith("<defunct>")]
     if not lines:
         return None
     return "%s: %s" % (EDITOR_CONTAINER, lines[0][:120])
