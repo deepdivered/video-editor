@@ -670,7 +670,8 @@ var RVUI = (function () {
     var f = PROJ.file;
     fetch('/api/marks?file=' + encodeURIComponent(f.replace('/', '_'))).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
       if (!d || !isProj() || PROJ.file !== f) return;
-      var mid = typeof window.midEdit === 'function' && window.midEdit();  // a drag on the picture
+      // a drag on the picture or an open note panel holds a mark object: never swap it out
+      var mid = pinOpen() || (typeof window.midEdit === 'function' && window.midEdit());
       var act = window.RV.pollAction({rev: PROJ.rev, dirty: !!(saving || saveSnap || mid), busy: busyState(PROJ.job)}, d);
       if (act === 'reload' && typeof window.takeServer === 'function') { window.takeServer(d); return; }
       PROJ.job = d.job; PROJ.words = d.words; PROJ.guide_items = d.guide_items;

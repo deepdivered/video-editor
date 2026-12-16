@@ -81,7 +81,7 @@ async function saveLoop(){while(saveSnap){const S=saveSnap;saveSnap=null;const u
  const rec=keep?' Your recording is kept: press End to save it.':'';
  if(!d||file!==S.file||!window.PROJ||PROJ.file!==S.file){await load();saveSnap=null;if(keep){cur=keep;draw()}say('Changed elsewhere, reloaded. Your last change was not kept.'+rec);continue}
  const R=takeServer(d,mine);if(keep){cur=keep;draw()}
- if(R.ok){save();say('Changed elsewhere (the job wrote marks): reloaded, your change is kept.'+rec)}else say('Changed elsewhere, reloaded. Your last change was not kept: '+R.why+'.'+rec)}continue}
+ if(R.ok){save();say('Changed elsewhere (the job or another tab): reloaded, your change is kept.'+rec)}else say('Changed elsewhere, reloaded. Your last change was not kept: '+R.why+'.'+rec)}continue}
  if(!r.ok||!j.ok){say('Save failed: '+(j.error||r.status));continue}if(PROJ&&PROJ.file===S.file){PROJ.rev=j.rev;BASE=S.m}savedNow()}}
 function setMode(m){mode=m;for(const k of 'CPBDSN')if($('m'+k))$('m'+k).classList.toggle('on',k==m);if(cur)cur.mode=m;document.querySelectorAll('#tools [data-m]').forEach(e=>e.hidden=!e.dataset.m.includes(m));draw()}
 function start(){if(sel&&!cur&&marks.includes(sel.m)){const t=+v.currentTime.toFixed(3);if(t>sel.m.end){say('Start must be before the end');return}sel.m.start=t;marks.sort((a,b)=>a.start-b.start);save();say('Start moved to '+fmtc(t));render();return}
