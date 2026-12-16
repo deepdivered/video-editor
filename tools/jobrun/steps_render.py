@@ -884,7 +884,9 @@ def render_report_impl(projdir, req):
     files.append(r["name"])
     failed = [x for key, _ in CHECKS for x in checks[key]]
     proj = projects.load(root, slug)
-    needs = ["File: %s, %s" % (r["name"], clock(length))] + failed
+    kept = [n for n in (proj.get("job") or {}).get("needs") or []
+            if isinstance(n, str) and n.startswith(ss.NOT_DONE)]  # still shown after a render
+    needs = kept + ["File: %s, %s" % (r["name"], clock(length))] + failed
     needs += first_lines
     needs += missed
     only = [x for x in outs["picture"].get("detector_only") or [] if isinstance(x, str)]

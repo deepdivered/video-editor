@@ -136,8 +136,24 @@ SCENE_FIELDS = ("kind", "start", "end", "body", "n", "notes")
 
 SKIPPED = "all scene types on Leave"
 SCAN_MAX = 999            # scenefind --max: keep every candidate
-NO_GUIDE_NEED = "no parents guide lists this film: scene list is detector-only"
-NO_SUBS_NEED = "subtitles need clicks: sound scan skipped"
+NOT_DONE = "NOT DONE:"   # these needs go first in every report; they never stop the job
+NO_GUIDE_NEED = ("NOT DONE: parents-guide check, no guide lists this film; "
+                 "scene list is from the detectors only.")
+NO_SUBS_NEED = ("NOT DONE: sex-sound scan, no hearing-impaired captions found (tried: %s). "
+                "Add a .srt with [sound] notes next to the movie and press Retry to run it.")
+NO_SUBS_PREFIX = "NOT DONE: sex-sound scan"
+SUBS_TRIED = "yts-subs, OpenSubtitles"
+
+
+def no_subs_need(tried=None):
+    """The NO_SUBS_NEED line naming the sources the fetch tried."""
+    return NO_SUBS_NEED % ((tried or "").strip() or SUBS_TRIED)
+
+
+def _tried(msg):
+    """The sources a sub fetch reported ("... (tried: a, b)" or "tried: a, b"), or None."""
+    m = re.search(r"tried: ([^)\n]+)", msg or "")
+    return m.group(1).strip() if m else None
 ALIGN_NEED = "subtitles not time-matched (shift 0 used): check sound-scan and swear times"
 
 _BR = re.compile(r"[\[\(][^\]\)]{2,60}[\]\)]")  # scenefind's bracketed sound note
@@ -238,9 +254,12 @@ def keep_scan(movie, src, stamp):
 def title_query(movie):
     """scenefind's search text for a movie file name.
 
-    Mirrors title_query() in scenefind.py (lines 49-52), which cannot be
+    Mirrors title_query() in scenefind.py (lines 49-56), which cannot be
     imported: it runs main() at import."""
     t = re.sub(r"[._]+", " ", os.path.splitext(movie)[0])
+    e = re.search(r"\bS(\d{1,2})E(\d{1,3})\b", t, re.I)
+    if e and e.start() > 0:      # a TV episode: "<series> SxxExx"
+        return "%s S%02dE%02d" % (t[:e.start()].strip(" ([-"), int(e.group(1)), int(e.group(2)))
     m = re.search(r"\b(19|20)\d\d\b", t)
     return (t[:m.start()] if m and m.start() > 0 else t).strip(" ([-")
 
@@ -498,10 +517,12 @@ def subs_impl(projdir, req):
     movie = req["movie"]
     notes, needs = [], []
     b = best_srt(movie)
+    tried = None
     if not (b and b[1] >= MIN_SOUND_NOTES):
         try:
             jid = _post("/api/sub_fetch", {"file": movie, "query": title_query(movie)})["id"]
             j = _wait_job(jid, SUB_FETCH_POLLS)
+            tried = _tried(j.get("msg")) or tried
             notes.append("sub fetch: %s %s" % (j.get("state"), j.get("msg") or ""))
         except Exception as e:
             notes.append("sub fetch failed: %s" % e)
@@ -517,7 +538,7 @@ def subs_impl(projdir, req):
     else:
         notes.append("no .srt next to the movie")
     if not hi:
-        needs.append(NO_SUBS_NEED)
+        needs.append(no_subs_need(tried))
     add_needs(req["root"], req["slug"], needs)
     return {"ok": True, "srt": srt, "hi": hi, "shift": shift, "drift": drift,
             "notes": "; ".join(n.strip() for n in notes), "needs": needs}
@@ -947,8 +968,8 @@ def validate_subs(data, projdir):
     needs = data.get("needs")
     if not isinstance(needs, list) or not all(_text(n) for n in needs):
         e.append("needs must be a list of strings")
-    elif data.get("srt") is None and NO_SUBS_NEED not in needs:
-        e.append("srt null needs the line %r" % NO_SUBS_NEED)
+    elif data.get("srt") is None and not any(n.startswith(NO_SUBS_PREFIX) for n in needs):
+        e.append("srt null needs a line starting %r" % NO_SUBS_PREFIX)
     return e
 
 

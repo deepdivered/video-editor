@@ -245,7 +245,7 @@ class WordsStepBase(Base):
             with open(path, "w") as f:
                 f.write(text)
         self.record("subs", {"ok": True, "srt": path, "hi": True, "shift": shift, "drift": drift,
-                             "notes": "", "needs": [] if path else [SW.ss.NO_SUBS_NEED]})
+                             "notes": "", "needs": [] if path else [SW.ss.no_subs_need()]})
 
     def wt_calls(self):
         if not os.path.exists(self.fake_calls):

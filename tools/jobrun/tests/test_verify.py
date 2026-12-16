@@ -297,6 +297,23 @@ class BriefTests(Base):
         self.assertFalse(os.path.exists(files["deep"]))
         self.assertTrue(os.path.exists(files["review-b01.json"]))
 
+    def test_not_done_lines_first_in_report(self):
+        nd1 = "NOT DONE: parents-guide check, no guide lists this film; scene list is from the detectors only."
+        nd2 = "NOT DONE: sex-sound scan, no hearing-impaired captions found (tried: yts-subs). Add a .srt with [sound] notes next to the movie and press Retry to run it."
+        self.write_project(marks=[], job={"state": "running", "needs": ["subs: pick a subtitle", nd2]})
+        cl.record(self.projdir, loose(STEP["guides"]), {"ok": True, "needs": [nd1]})
+        cl.record(self.projdir, loose(STEP["blur"]), {"ok": True, "needs": ["blur at 1:40: draw the blur"]})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": ["Swear still heard at 0:10"]})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
+                                       "flagged": [], "needs": []})
+        data = V.report_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"][:2], [nd1, nd2])
+        self.assertEqual(data["needs"][2:], ["blur at 1:40: draw the blur", "Swear still heard at 0:10",
+                                              "subs: pick a subtitle"])
+        self.assertEqual(self.project()["job"]["state"], "ready")
+
     def test_report_lists_needs(self):
         self.write_project(marks=[M("a", 10.0, 10.5), B("b1", 100.0, 105.0),
                                   {"id": "c1", "mode": "C", "start": 50.0, "end": 80.0,
@@ -1649,6 +1666,21 @@ class LuckyChainTest(Base):
         self.assertTrue(data["ok"])
         self.assertEqual(len(self.project()["drafts"]), 1)   # everything else as now
 
+    def test_clean_with_no_subs_still_chains_lucky(self):
+        nd = "NOT DONE: sex-sound scan, no hearing-impaired captions found (tried: yts-subs, OpenSubtitles). Add a .srt with [sound] notes next to the movie and press Retry to run it."
+        self._record_checks()
+        self.write_project(job={"state": "running", "step": "", "log": [],
+                                "needs": ["blur at 1:40: draw the blur", nd]})
+        self.req.update({"lucky": True, "auto_render": True, "filters": {"a": 1}})
+        data = V.report_impl(self.projdir, self.req)
+        files = [f for f in self.queued() if f.endswith("-lucky.json")]
+        self.assertEqual(len(files), 1)
+        with open(os.path.join(self.root, "queue", files[0])) as f:
+            self.assertTrue(json.load(f)["auto_render"])
+        job = self.project()["job"]
+        self.assertEqual((job["state"], job["step"]), ("queued", "report"))
+        self.assertEqual(data["needs"][0], nd)
+
     def test_clean_report_lucky_twice_queues_once(self):
         self._record_checks()
         self.req["lucky"] = True
@@ -1683,6 +1715,26 @@ class LuckyChainTest(Base):
 
 class LuckyReportTest(Base):
     kind = "lucky"
+
+    def test_lucky_report_keeps_not_done(self):
+        nd = "NOT DONE: sex-sound scan, no hearing-impaired captions found (tried: yts-subs, OpenSubtitles). Add a .srt with [sound] notes next to the movie and press Retry to run it."
+        self.record("lucky_review", {"ok": True, "items": 1, "ids": ["a"],
+                                     "lines": ["Lucky: cut 1:05 kept"], "needs": [],
+                                     "summary": "x"})
+        self.record("verify_mutes", {"ok": True, "draft": self.draft["name"], "attempt": 1,
+                                     "checked": 0, "passed": 0, "failed": [], "widened": [],
+                                     "unsure": [], "results": [], "needs": ["Swear still heard at 0:10"]})
+        self.record("verify_picture", {"ok": True, "checked": 0, "step": 0, "fixed": [],
+                                       "flagged": [], "needs": []})
+        self.record("lucky_recheck", {"ok": True, "items": 0, "ids": [], "lines": [],
+                                      "needs": [], "summary": "x"})
+        self.write_project(job={"state": "running", "step": "", "log": [],
+                                "needs": ["older need", nd]})  # the clean job's needs survive
+        data = V.report_impl(self.projdir, self.req)
+        self.assertEqual(data["needs"][0], nd)
+        self.assertIn("older need", data["needs"])
+        self.assertEqual(self.project()["job"]["needs"][0], nd)
+        self.assertEqual(self.project()["job"]["state"], "ready")   # not "needs you"
 
     def test_lucky_report_lists_lucky_lines(self):
         self.record("lucky_review", {"ok": True, "items": 2, "ids": ["a", "b"],

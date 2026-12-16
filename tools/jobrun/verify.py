@@ -384,6 +384,12 @@ def gather_needs(lists):
     return out
 
 
+def not_done_first(needs):
+    """"NOT DONE:" lines first (in order), then the rest (in order)."""
+    return ([n for n in needs if n.startswith(ss.NOT_DONE)]
+            + [n for n in needs if not n.startswith(ss.NOT_DONE)])
+
+
 def mark_counts(marks):
     counts = {}
     for m in marks:
@@ -1117,9 +1123,12 @@ def report_impl(projdir, req):
     lists.append((proj.get("job") or {}).get("needs"))
     cleared.update(ok_left_needs(proj.get("marks") or []))  # flags Ed checked stay cleared
     needs = [n for n in gather_needs(lists) if n not in cleared]
+    needs = not_done_first(needs)
     if cleared:
         projects.remove_needs(root, slug, sorted(cleared))
     ss.add_needs(root, slug, needs)
+    stored = (projects.load(root, slug).get("job") or {}).get("needs") or []
+    projects.job_update(root, slug, needs=not_done_first(stored))  # NOT DONE lines on top
     d, _ = _draft(projdir, req)
     entry = {"n": d["n"], "file": sd.DRAFT_DIR + "/" + d["name"],
              "made_at": _made(d["draft"]), "from_rev": d.get("rev", 0),

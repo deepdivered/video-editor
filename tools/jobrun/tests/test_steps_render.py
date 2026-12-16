@@ -703,6 +703,17 @@ class CheckTest(Base):
         self.assertIn(data["detector_only"][0], job["needs"])
         self.assertEqual(job["state"], "rendered")
 
+    def test_render_report_keeps_not_done(self):
+        nd = ss_nd = ("NOT DONE: parents-guide check, no guide lists this film; "
+                      "scene list is from the detectors only.")
+        projects.add_needs(self.root, self.slug, ["older need", nd])
+        self.steps_to("check_picture")
+        self.step("render_report")
+        job = self.project()["job"]
+        self.assertEqual(job["needs"][0], nd)
+        self.assertEqual(job["state"], "rendered")
+        self.assertTrue(any(x.startswith("File: ") for x in job["needs"]))
+
     def only_lines(self, n):
         self.claude(hits_plan("no"))
         self.steps_to("check_joins")

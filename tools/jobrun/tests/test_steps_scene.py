@@ -206,6 +206,19 @@ class CandidatesTest(Base):
         self.assertTrue(v({"ok": True, "candidates": [good, good]}, self.projdir))
 
 
+class TitleQueryTest(unittest.TestCase):
+    def test_episode_name_gives_series_and_sxxexx(self):
+        self.assertEqual(ss.title_query("Crystal Lake - S01E06 - Kill Them, Mommy WEBDL-1080p.mkv"),
+                         "Crystal Lake S01E06")
+        self.assertEqual(ss.title_query("Crystal.Lake.S01E06.1080p.mkv"), "Crystal Lake S01E06")
+        self.assertEqual(ss.title_query("Crystal Lake S01E06"), "Crystal Lake S01E06")
+
+    def test_movie_name_unchanged(self):
+        self.assertEqual(ss.title_query("Film (2001).mkv"), "Film")
+        self.assertEqual(ss.title_query("The.Big.Film.2001.1080p.mkv"), "The Big Film")
+        self.assertEqual(ss.title_query("No Year Here.mkv"), "No Year Here")
+
+
 class GuidesTest(Base):
     def test_guides_valid_with_4_sites_and_no_items(self):
         self.set_plan({"write": {"ok": True, "items": [],
@@ -213,6 +226,7 @@ class GuidesTest(Base):
         data = self.run_step("guides")
         self.assertEqual(data["items"], [])
         self.assertEqual(data["needs"], [ss.NO_GUIDE_NEED])
+        self.assertEqual(ss.NO_GUIDE_NEED, "NOT DONE: parents-guide check, no guide lists this film; scene list is from the detectors only.")
         proj = self.project()
         self.assertEqual(proj["job"]["needs"], ["older need", ss.NO_GUIDE_NEED])
         self.assertEqual(proj["guide_items"], [])
@@ -312,15 +326,24 @@ class SubsTest(Base):
         rev = self.project()["rev"]
         data = self.run_step("subs")
         self.assertIsNone(data["srt"])
-        self.assertEqual(data["needs"], [ss.NO_SUBS_NEED])
-        self.assertEqual(ss.NO_SUBS_NEED, "subtitles need clicks: sound scan skipped")
+        line = ss.no_subs_need("yts-subs, OpenSubtitles")
+        self.assertEqual(data["needs"], [line])
+        self.assertEqual(line, "NOT DONE: sex-sound scan, no hearing-impaired captions found "
+                         "(tried: yts-subs, OpenSubtitles). Add a .srt with [sound] notes next to "
+                         "the movie and press Retry to run it.")
         self.assertEqual([p for p, _ in self.api], ["/api/sub_fetch"])
         proj = self.project()
-        self.assertEqual(proj["job"]["needs"], ["older need", ss.NO_SUBS_NEED])
+        self.assertEqual(proj["job"]["needs"], ["older need", line])
         self.assertEqual(proj["rev"], rev)
         # running it again does not add the line twice
-        ss.add_needs(self.root, self.slug, [ss.NO_SUBS_NEED])
-        self.assertEqual(self.project()["job"]["needs"], ["older need", ss.NO_SUBS_NEED])
+        ss.add_needs(self.root, self.slug, [line])
+        self.assertEqual(self.project()["job"]["needs"], ["older need", line])
+
+    def test_subs_null_names_the_sources_the_fetch_tried(self):
+        self.jobs = [{"state": "error", "msg": "no captions (tried: yts-subs, OpenSubtitles TV)"}]
+        data = self.run_step("subs")
+        self.assertEqual(data["needs"], [ss.no_subs_need("yts-subs, OpenSubtitles TV")])
+        self.assertEqual(ss.validate_subs(data, self.projdir) if hasattr(ss, "validate_subs") else [], [])
 
     def test_subs_found_are_aligned_and_cached(self):
         srt = "1\n00:00:01,000 --> 00:00:02,000\n[moans] [gasps] [panting] (sighs) [music]\n"
