@@ -593,6 +593,33 @@ class CheckTest(Base):
         self.assertIn(data["detector_only"][0], job["needs"])
         self.assertEqual(job["state"], "rendered")
 
+    def only_lines(self, n):
+        self.claude(hits_plan("no"))
+        self.steps_to("check_joins")
+        self.rescan = [30.0 + 10 * k for k in range(n)]    # n separate ranges
+        data = self.step("check_picture")
+        self.assertEqual(len(data["detector_only"]), n)
+        self.step("render_report")
+        return data, self.project()["job"]["needs"]
+
+    def test_detector_only_needs_capped_at_three_plus_summary(self):
+        data, needs = self.only_lines(5)
+        got = [x for x in needs if x.startswith("Detector only")]
+        self.assertEqual(got, data["detector_only"][:3]
+                         + ["Detector only at 2 more places: Claude saw none"])
+
+    def test_detector_only_needs_three_or_fewer_has_no_summary(self):
+        data, needs = self.only_lines(3)
+        got = [x for x in needs if x.startswith("Detector only")]
+        self.assertEqual(got, data["detector_only"])
+
+    def test_old_picture_output_without_hit_fields_is_valid(self):
+        self.steps_to("check_joins")
+        data = self.step("check_picture")
+        for k in ("asked", "answers", "detector_only"):
+            data.pop(k)
+        self.assertEqual(cl.VALIDATORS["check_picture"](data, self.projdir), [])
+
     def test_picture_hit_unsure_cuts(self):
         self.claude(hits_plan("unsure"))
         self.steps_to("check_joins")

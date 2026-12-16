@@ -114,6 +114,7 @@ HIT_EVERY = 0.5      # s between the frames Claude sees of a picture hit range
 HIT_W = 640          # px
 HIT_FRAMES = 12      # most frames of one hit range (a long range is spaced out evenly)
 HIT_BATCH = 6        # hit ranges per Claude call
+DETECTOR_ONLY_NEEDS = 3   # detector-only lines listed in Needs; the rest are one summary line
 HITS = "hits"        # scratch folder for hit frames (deleted after the step)
 FIX_FILE = "fix-1.json"
 FIX_KEY = "fix"      # the runner's reruns budget: one fixed render per request
@@ -830,7 +831,11 @@ def render_report_impl(projdir, req):
     if first_line:
         needs.append(first_line)
     needs += missed
-    needs += [x for x in outs["picture"].get("detector_only") or [] if isinstance(x, str)]
+    only = [x for x in outs["picture"].get("detector_only") or [] if isinstance(x, str)]
+    needs += only[:DETECTOR_ONLY_NEEDS]
+    if len(only) > DETECTOR_ONLY_NEEDS:
+        needs.append("Detector only at %d more places: Claude saw none"
+                     % (len(only) - DETECTOR_ONLY_NEEDS))
     needs += [x for x in outs["file"].get("notes") or [] if isinstance(x, str)]
     needs.append(MUSIC_ON if proj.get("music_tools") else MUSIC_OFF)
     if proj.get("rev") != approved:
@@ -924,7 +929,8 @@ def validate_check_picture(data, projdir):
     if not all(f.get("kind") == "cut" and _num(f.get("start")) and _num(f.get("end"))
                and f["start"] < f["end"] for f in data["fixes"]):
         e.append("a picture fix is {kind: cut, start < end}")
-    asked, answers, only = data.get("asked"), data.get("answers"), data.get("detector_only")
+    # an output recorded before the hit check has none of these: empty
+    asked, answers, only = (data.get(k, []) for k in ("asked", "answers", "detector_only"))
     if not (isinstance(asked, list) and isinstance(answers, list) and isinstance(only, list)
             and all(sd._text(x) for x in only)):
         return e + ["asked, answers and detector_only must be lists"]
