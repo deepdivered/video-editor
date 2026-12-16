@@ -124,11 +124,12 @@ def source_t0(src):
     return max(0.0, vs - st)
 
 
-def joins(cuts, dur):
+def joins(cuts, dur, slack=0.0):
     """One join per cut end that is not the film's end: [{"src": b, "out": out_time(b)}].
-    With no duration (None) every cut end counts."""
+    A cut ending within `slack` s of the end counts as the end. With no duration (None)
+    every cut end counts."""
     return [{"src": b, "out": out_time(b, cuts)} for a, b in cuts
-            if not _num(dur) or b < dur]
+            if not _num(dur) or b < dur - slack]
 
 
 def expected_length(dur, cuts):
@@ -215,6 +216,15 @@ def _duration(proj):
     return None
 
 
+# the render's own naming (tools/draft.py safe_title, which this file cannot import: P3)
+_BAD_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_title(title):
+    t = _BAD_CHARS.sub("-", str(title or "")).strip(" .")
+    return re.sub(r"\s+", " ", t) or "Draft"
+
+
 def _clock(t):
     t = int(max(0, t))
     return "%d:%02d" % (t // 60, t % 60)
@@ -279,7 +289,8 @@ def approval_list(proj):
     items.sort(key=lambda i: (i["t0"], i["t1"]))
     dur = _duration(proj)
     title = proj.get("title") if isinstance(proj.get("title"), str) else ""
-    return {"title": title, "out_name_hint": "%s - Clean.mp4" % title,
+    return {"title": title,
+            "out_name_hint": "%s - Clean.mp4 (or the next free number)" % safe_title(title),
             "length": expected_length(dur, cuts) if dur else None,
             "items": items, "blockers": blockers(proj), "counts": counts,
             "unchecked": _unchecked(proj)}

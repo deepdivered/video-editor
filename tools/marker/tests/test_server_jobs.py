@@ -151,6 +151,7 @@ class Jobs(unittest.TestCase):
         # the mark tool took ids and rev: its next save is accepted
         mine = [dict(m, id=i) for m, i in zip(marks, ids)]; mine[1]['note'] = 'cut here'
         self.assertEqual(self.projects.save_marks(self.PROJ, slug, mine, 2), 3)
+        os.replace(os.path.join(self.PROJ, 'queue', q[0]), os.path.join(self.root, 'ran.json'))  # the runner took it
         self.projects.job_update(self.PROJ, slug, state='ready')
         s, _, b = self.post('/api/notes-job?slug=' + slug, {}); self.assertEqual(s, 200, b)
         self.assertEqual(self.projects.load(self.PROJ, slug)['rev'], 3)   # all have ids: no write
@@ -158,6 +159,7 @@ class Jobs(unittest.TestCase):
 
     def test_notes_job_refused_while_running(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        held = self.projects.queue_request(self.PROJ, 'clean', slug, {})   # the runner holds it
         self.projects.job_update(self.PROJ, slug, state='running')
         s, _, b = self.post('/api/notes-job?slug=' + slug, {})
         self.assertEqual(s, 409); self.assertEqual(json.loads(b), {'error': 'a job is running'})
@@ -168,6 +170,30 @@ class Jobs(unittest.TestCase):
             s, _, b = self.post('/api/notes-job?slug=' + slug, {})
             self.assertEqual(s, 409, st); self.assertIn('queued or running', json.loads(b)['error'])
         self.assertEqual([x for x in self.queue() if x.endswith('-notes.json')], [])
+        # M3: a busy state with no request in the queue is left over (a crash): not a lock-out
+        os.unlink(held)
+        self.projects.job_update(self.PROJ, slug, state='running')
+        self.assertEqual(self.post('/api/notes-job?slug=' + slug, {})[0], 200)
+        self.assertEqual(self.projects.load(self.PROJ, slug)['job']['state'], 'notes queued')
+
+    def test_queue_notes_is_one_locked_step(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        got = self.projects.queue_notes(self.PROJ, slug)
+        self.assertTrue(got['request'].endswith('-notes.json'))
+        self.assertEqual(self.projects.load(self.PROJ, slug)['job']['state'], 'notes queued')
+        with self.assertRaises(self.projects.RenderRefused) as e:   # a second tap
+            self.projects.queue_notes(self.PROJ, slug)
+        self.assertEqual(e.exception.code, 409)
+        self.assertEqual(len([x for x in self.queue() if x.endswith('-notes.json')]), 1)
+
+    def test_marks_get_says_a_busy_state_is_stale(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.projects.job_update(self.PROJ, slug, state='running')
+        j = json.loads(req(self.base + '/api/marks?file=proj_' + slug)[2])['job']
+        self.assertTrue(j['stale'])
+        self.projects.queue_request(self.PROJ, 'clean', slug, {})
+        j = json.loads(req(self.base + '/api/marks?file=proj_' + slug)[2])['job']
+        self.assertNotIn('stale', j)
 
     # ---- I5: Retry a job that needs you ----
     def failed_req(self, slug, kind='clean', stamp='20261215T100000'):
@@ -207,6 +233,24 @@ class Jobs(unittest.TestCase):
         self.assertIn(name, os.listdir(os.path.join(self.PROJ, 'queue', 'failed')))
         for bad in ('nope', '../x', ''):
             self.assertIn(self.post('/api/job-retry?slug=' + bad, {})[0], (400, 404))
+
+    def test_retry_takes_the_request_the_job_names(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        mine = self.failed_req(slug, stamp='20261214T100000')
+        self.failed_req(slug, stamp='20261215T100000')      # newer, but not this job's
+        self.projects.job_update(self.PROJ, slug, state='needs you', request=mine)
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {}); self.assertEqual(s, 200, b)
+        self.assertEqual(json.loads(b)['request'], mine)
+
+    def test_retry_of_a_finished_render_says_approve_again(self):
+        slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
+        self.failed_req(slug)                                  # an old failure of another job
+        self.projects.job_update(self.PROJ, slug, state='needs you', step='render_report',
+                                 request='20261216T100000-%s-render.json' % slug)
+        s, _, b = self.post('/api/job-retry?slug=' + slug, {})
+        self.assertEqual(s, 404)
+        self.assertIn('Approve', json.loads(b)['error'])
+        self.assertEqual([x for x in self.queue() if x.endswith('.json')], [])
 
     def test_retry_only_when_the_job_needs_you(self):
         slug = self.projects.new_project(self.PROJ, 'b.MP4', {})['slug']
@@ -388,10 +432,16 @@ class Render(unittest.TestCase):
         self.assertEqual(self.renders(), [])
 
     def test_render_refused_while_job_running(self):
+        held = self.projects.queue_request(self.PROJ, 'clean', self.slug, {})
         for st in ('running', 'queued', 'notes queued', 'render queued'):
             self.projects.job_update(self.PROJ, self.slug, state=st)
             s, _, b = self.render()
             self.assertEqual(s, 409, st); self.assertIn('queued or running', json.loads(b)['error'])
+        os.unlink(held)
+        # M3: the same busy state with nothing in the queue is a leftover: Ed can approve
+        self.projects.job_update(self.PROJ, self.slug, state='running')
+        self.assertEqual(self.render()[0], 200)
+        for x in self.renders(): os.unlink(os.path.join(self.PROJ, 'queue', x))
         self.projects.job_update(self.PROJ, self.slug, state='ready')
         self.projects.queue_request(self.PROJ, 'notes', self.slug, {'snapshot': []})
         self.assertEqual(self.render()[0], 409)  # a request waiting in the queue counts too
@@ -424,7 +474,7 @@ class Render(unittest.TestCase):
         for w in BAD: self.assertNotIn(w, low)
         a = json.loads(b)
         self.assertEqual(a['rev'], self.rev())
-        self.assertEqual(a['out_name_hint'], 'b - Clean.mp4')
+        self.assertEqual(a['out_name_hint'], 'b - Clean.mp4 (or the next free number)')
         self.assertEqual(a['length'], 600.0 - 25.0)
         self.assertEqual([(i['t0'], i['action'], i['category'], i['note']) for i in a['items']],
                          [(10.0, 'CUT', 'Nudity', 'detector hit'), (30.0, 'CUT', 'Sex scene', None),
@@ -475,6 +525,10 @@ class Render(unittest.TestCase):
         def fake(url, timeout=None): seen['t'] = timeout; return R()
         with mock.patch('urllib.request.urlopen', fake): self.server._vinfo('b.MP4')
         self.assertEqual(seen['t'], 4)
+
+    def test_render_after_a_render_with_failed_checks(self):
+        self.projects.job_update(self.PROJ, self.slug, state='needs you', step='render_report')
+        self.assertEqual(self.render()[0], 200)
 
     def test_render_refused_unless_ready_or_rendered(self):
         for st in ('needs you', 'failed', ''):

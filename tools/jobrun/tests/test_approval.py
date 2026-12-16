@@ -22,6 +22,15 @@ def pan(a, b, **kw):
     return mk("P", a, b, pts=[{"t": a, "x": .5, "y": .5, "dir": "l"}], **kw)
 
 
+class NameHintTest(unittest.TestCase):
+    def test_out_name_hint_uses_the_render_name(self):
+        import draft
+        for title in ("A/B: C?", "  x  ", "", "Heat (1995)"):
+            out = A.approval_list({"title": title, "marks": []})
+            self.assertEqual(out["out_name_hint"], "%s - Clean.mp4 (or the next free number)"
+                             % draft.safe_title(title))
+
+
 class TimeMapTest(unittest.TestCase):
     def test_merged_cuts_touching_and_overlapping(self):
         marks = [mk("C", 30, 40), mk("C", 10, 20), mk("C", 20, 25), mk("C", 35, 50),
@@ -42,6 +51,8 @@ class TimeMapTest(unittest.TestCase):
     def test_joins_cut_at_start_and_end(self):
         self.assertEqual(A.joins([[0, 5]], 100), [{"src": 5, "out": 0}])
         self.assertEqual(A.joins([[90, 100]], 100), [])
+        self.assertEqual(A.joins([[90, 99.8]], 100, slack=0.25), [])   # M2: near the end
+        self.assertEqual(A.joins([[90, 99.7]], 100, slack=0.25), [{"src": 99.7, "out": 90.0}])
         self.assertEqual(A.joins([[10, 20], [30, 35]], 100),
                          [{"src": 20, "out": 10}, {"src": 35, "out": 20}])
 
@@ -185,7 +196,7 @@ class ListTest(unittest.TestCase):
         ]
         out = A.approval_list(self.proj(marks))
         self.assertEqual(out["title"], "Big Movie")
-        self.assertEqual(out["out_name_hint"], "Big Movie - Clean.mp4")
+        self.assertEqual(out["out_name_hint"], "Big Movie - Clean.mp4 (or the next free number)")
         self.assertEqual(out["length"], 190)
         self.assertEqual([(i["t0"], i["action"]) for i in out["items"]],
                          [(10, "CUT"), (50, "BLUR"), (70, "PAN"), (90, "KEEP"), (120, "MUTE ONLY")])

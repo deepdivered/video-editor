@@ -79,7 +79,8 @@ class Base(unittest.TestCase):
                        if k not in ("root", "projdir", "request_id")}, f)
         # container layer
         self.plans, self.calls = [], []
-        self.info = None          # file_info override
+        self.info = None          # file_info override for the output
+        self.infos = {}           # file_info by path
         self.dbs = {}             # (round(a,2), round(b,2)) -> dB; default silent
         self.words = []
         self.rescan, self.vit = [], []
@@ -158,10 +159,16 @@ class Base(unittest.TestCase):
 
     def fake_info(self, path):
         self.calls.append(("info", path))
+        if path in self.infos:
+            return dict(self.infos[path])
+        if path.startswith("/videos/in/"):   # the source movie: picture and sound end together
+            return {"video": "h264", "audio": "ac3", "vstart": 0.0, "astart": 0.0,
+                    "vdur": DUR, "adur": DUR, "dur": DUR}
         if self.info:
-            return dict(self.info)
+            return dict({"vstart": 0.0, "astart": 0.0}, **self.info)
         L = self.expected()
-        return {"video": "h264", "audio": "aac", "vdur": L, "adur": L, "dur": L}
+        return {"video": "h264", "audio": "aac", "vstart": 0.0, "astart": 0.0,
+                "vdur": L, "adur": L, "dur": L}
 
     def fake_loudness(self, projdir, path, ranges):
         self.calls.append(("rms", path, [list(r) for r in ranges]))
@@ -275,7 +282,7 @@ class BriefTests(Base):
         self.assertEqual(data["skipped"], ["m0"])
         self.assertEqual([r["id"] for r in data["results"]], ["m1", "m2"])
         self.assertEqual(data["failed"], ["Mute at 0:30 (file 0:20): still heard"])
-        self.assertEqual(data["fixes"], [{"kind": "widen", "id": "m1"}])
+        self.assertEqual(data["fixes"], [{"kind": "widen", "id": "m1", "film": 30.0}])
         self.assertEqual(self.project()["marks"], self.live_marks)   # nothing written live
 
     def test_check_joins_requires_every_join(self):
@@ -298,7 +305,7 @@ class BriefTests(Base):
         self.steps_to("check_mutes")
         data = self.step("check_joins")
         frames = [c for c in self.calls if c[0] == "frames"]
-        self.assertEqual(frames[0][3][:3], [10.0, 10.25, 10.5])
+        self.assertEqual(frames[0][3][:3], [9.75, 10.0, 10.25])   # one frame before the join
         self.assertEqual(frames[0][3][-1], 15.0)
         self.assertEqual(frames[0][4], 960)
         self.assertTrue(data["ok"])
@@ -365,6 +372,7 @@ class BriefTests(Base):
         self.assertIn("Mute at 0:29 (file 0:19): still heard", proj["job"]["needs"])
         self.assertIn("First file Film (2001) - Clean.mp4 had 1 problem; fixed and made again "
                       "as Film (2001) - Clean 2.mp4", proj["job"]["needs"])
+        self.assertIn("Clean 2: mute at 0:30 widened", proj["job"]["needs"])
         # the second failure is reported; a resume makes no Clean 3
         for s in cl.RENDER_STEPS:
             os.unlink(cl.out_path(self.projdir, s))
@@ -386,7 +394,7 @@ class BriefTests(Base):
         with open(os.path.join(self.projdir, "fix-1.json")) as f:
             self.assertEqual(json.load(f), first)
         self.assertEqual(first["first"]["name"], "Film (2001) - Clean.mp4")
-        self.assertEqual(first["fixes"], [{"kind": "widen", "id": "m1"}])
+        self.assertEqual(first["fixes"], [{"kind": "widen", "id": "m1", "film": 30.0}])
 
     def test_published_file_is_recorded_before_the_checks(self):
         self.steps_to("render")
@@ -607,9 +615,100 @@ class CheckTest(Base):
         self.run_job()
         allowed = ("File: ", "Mute at ", "Join at ", "Possible nudity left in at ",
                    "Blur may miss at ", "Not checked: ", "Marks changed after you approved",
-                   "sound out of sync", "File check: ", "First file ")
+                   "sound out of sync", "File check: ", "First file ", "Clean 2: ",
+                   "Blur at ")
         for line in self.project()["job"]["needs"]:
             self.assertTrue(line.startswith(allowed), line)
+
+
+class FinalWaveTest(Base):
+    def test_job_records_its_request(self):
+        self.run_job()
+        self.assertEqual(self.project()["job"]["request"], "req1.json")
+
+    def test_clean_2_lists_every_fix_with_film_times(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0, by="claude", reason="Nudity: detector hit"),
+                             M("m1", 30.0, 31.0)]
+        self.dbs = {(20.0, 21.0): -20.0}                  # m1 heard in the first file only
+        self.rescan = [50.0]                              # file 50 = film 60, first file only
+        seen = []
+        real = self.fake_rescan
+
+        def rescan(projdir, path, ranges, step):
+            seen.append(path)
+            return real(projdir, path, ranges, step) if len(seen) == 1 else []
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "leaked picture", "conf": 0.8}},
+                     {"answer_all": True, "answer": {"ok": True, "issue": "none", "conf": 0.9}}])
+        with mock.patch.object(R, "rescan_hits", rescan):
+            self.assertEqual(self.run_job(), "done")
+        needs = self.project()["job"]["needs"]
+        self.assertIn("Clean 2: mute at 0:30 widened", needs)
+        self.assertIn("Clean 2: cut at 0:20 extended 0.5 s", needs)
+        self.assertIn("Clean 2: cut added 0:59\u20131:01 (possible nudity)", needs)
+        self.assertEqual(self.project()["job"]["state"], "rendered")
+
+    def keep_case(self, extra_marks, left_ranges=None):
+        self.req["marks"] = self.req["marks"] + extra_marks
+        if left_ranges is not None:
+            self.write_project(marks=self.live_marks, rev=7, left_ranges=left_ranges)
+        self.steps_to("check_joins")
+        self.rescan = [50.0]                              # file 50 = film 60
+        return self.step("check_picture")
+
+    def test_hit_in_a_part_ed_kept_is_a_line_only(self):
+        data = self.keep_case([{"id": "k1", "mode": "N", "start": 58.0, "end": 63.0,
+                                "by": "claude", "status": "ok"}])
+        self.assertEqual(data["failed"],
+                         ["Possible nudity left in at file 0:50 (film 1:00): you kept this part"])
+        self.assertEqual(data["fixes"], [])
+
+    def test_hit_in_a_left_range_ed_removed_is_a_line_only(self):
+        data = self.keep_case([], left_ranges=[{"start": 58.0, "end": 63.0}])
+        self.assertEqual(data["fixes"], [])
+        self.assertIn("you kept this part", data["failed"][0])
+        # a left range whose N mark is still there (Ed has not decided) gets the fix
+        self.setUp_fresh_checks()
+        data = self.keep_case([{"id": "n1", "mode": "N", "start": 58.0, "end": 63.0,
+                                "by": "claude"}], left_ranges=[{"start": 58.0, "end": 63.0}])
+        self.assertEqual(len(data["fixes"]), 1)
+
+    def setUp_fresh_checks(self):
+        import shutil
+        shutil.rmtree(os.path.join(self.projdir, "steps"))
+        self.req["marks"] = [dict(m) for m in self.snapshot]
+
+    def test_sync_uses_end_times_late_video_start(self):
+        # t0 > 0: the source's video starts 0.5 s after its sound; the file keeps that
+        self.infos["/videos/in/" + MOVIE] = {"video": "h264", "audio": "aac", "vstart": 0.5,
+                                             "astart": 0.0, "vdur": 599.5, "adur": 600.0,
+                                             "dur": 600.0}
+        self.steps_to("render")
+        self.info = {"video": "h264", "audio": "aac", "vstart": 0.5, "astart": 0.0,
+                     "vdur": 589.5, "adur": 590.0, "dur": 590.0}
+        self.assertEqual(self.step("check_file")["failed"], [])
+        self.info["adur"] = 590.3
+        self.assertEqual(self.step("check_file")["failed"], ["sound out of sync by 0.30 s"])
+
+    def test_sync_allows_the_sources_own_end_gap(self):
+        self.infos["/videos/in/" + MOVIE] = {"video": "h264", "audio": "aac", "vstart": 0.0,
+                                             "astart": 0.0, "vdur": 600.0, "adur": 600.5,
+                                             "dur": 600.5}
+        self.steps_to("render")
+        self.info = {"video": "h264", "audio": "aac", "vstart": 0.0, "astart": 0.0,
+                     "vdur": 590.0, "adur": 590.5, "dur": 590.5}
+        self.assertEqual(self.step("check_file")["failed"], [])
+
+    def test_join_batch_of_three(self):
+        self.assertEqual(R.JOIN_BATCH, 3)
+        with open(os.path.join(os.path.dirname(R.__file__), "prompts", "joins.md")) as f:
+            self.assertIn("just before the join", f.read())
+
+    def test_cut_ending_near_the_film_end_has_no_join(self):
+        self.req["marks"] = [C("c1", 10.0, 20.0), C("c2", 590.0, DUR - 0.2)]
+        self.steps_to("check_mutes")
+        data = self.step("check_joins")
+        self.assertEqual([j["src"] for j in data["joins"]], [20.0])
 
 
 class TimeMapTest(unittest.TestCase):

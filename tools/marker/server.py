@@ -187,6 +187,7 @@ class H(BaseHTTPRequestHandler):
             try: P=projects.load(PROJ,slug)
             except (ValueError,OSError): return self.send(404,b'no')
             o={k:P.get(k) for k in ('marks','rev','words','job','music_tools')}; o['file']='proj/'+slug
+            o['job']=projects.job_view(PROJ,slug,P.get('job'))   # stale: true on a left-over busy state (M3)
             o['guide_items']=guide_lines(P.get('guide_items')); o['last_render']=last_render(P)
             if type(o['rev']) is not int: o['rev']=0
             return self.send(200,json.dumps(o).encode())
@@ -282,11 +283,8 @@ def _job_post(self,path,q):
             try: name=projects.retry_request(PROJ,slug)
             except projects.RetryRefused as e: return self.send(e.code,json.dumps({'error':str(e)}).encode())
             return self.send(200,json.dumps({'ok':True,'slug':slug,'request':name}).encode())
-        st=(projects.load(PROJ,slug).get('job') or {}).get('state')
-        if st=='running': return self.send(409,b'{"error":"a job is running"}')
-        if st in projects.BUSY_STATES: return self.send(409,b'{"error":"a job for this film is already queued or running"}')
-        snap=projects.notes_snapshot(PROJ,slug)
-        projects.queue_request(PROJ,'notes',slug,{'snapshot':snap['snapshot']}); projects.set_job_state(PROJ,slug,'notes queued')
+        try: snap=projects.queue_notes(PROJ,slug)   # check, snapshot and queue under one lock (M5)
+        except projects.JobRefused as e: return self.send(e.code,json.dumps(e.body).encode())
         # rev, ids and marks: when its marks equal these (ids aside) the mark tool takes the ids and rev
         return self.send(200,json.dumps({'ok':True,'slug':slug,'rev':snap['rev'],'ids':snap['ids'],'marks':snap['marks']}).encode())
     except ValueError as e:

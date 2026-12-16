@@ -31,15 +31,18 @@ render  (heavy) The plan is steps_draft.build_plan's from the snapshot (same mut
         is not tried again (checklist.Stop). When the fixed render fails, the error
         says the first file was made and kept.
 check_file  (heavy) ffprobe of the output: h264 picture, aac sound, length = expected
-        +-0.5 s, picture and sound stream lengths within 0.1 s ("sound out of sync by
-        X s"). Reported only, never fixed.
+        +-0.5 s, and the sound-end minus picture-end gap (per stream: start_time +
+        duration) within 0.1 s of the source's own gap, probed the same way ("sound out
+        of sync by X s"). Reported only, never fixed.
 check_mutes  (heavy) Each M mark of the snapshot mapped through approval.out_time (one
         wholly inside a cut is skipped, one partly inside is checked on its kept part);
         verify.py's mute check on the output: loudness (RMS above -50 dBFS fails,
         except a lowered gain_db mute) and Whisper +-0.5 s for ticked words. A failed
         silenced mute is a fix (widened by verify.WIDEN each side).
-check_joins  (batch, heavy) One join per cut end (approval.joins). Frames at out + 0.0,
-        0.25 ... 5.0 s, 960 wide, into scratch/joins/<id>/; one Claude batch of 8
+check_joins  (batch, heavy) One join per cut end (approval.joins; a cut ending within
+        max(0.25 s, one frame) of the film end has none). Frames at out - 0.25 (just
+        before the join), out + 0.0, 0.25 ... 5.0 s, 960 wide, into
+        scratch/joins/<id>/; Claude batches of 3
         joins (prompts/joins.md) answers {id, ok, issue, conf} for every join; the
         frames are deleted when the step ends, however it ends. Whisper re-hears +-2 s
         around each join for ticked words (reported only). "leaked picture" and
@@ -51,14 +54,16 @@ check_picture  (heavy) NudeNet + ViT rescan of the whole output (verify.rescan_h
         range is a fix: a C mark over the film range +-0.5 s (by claude, unsure,
         "Nudity: possible nudity left in"); one inside a blur or pan too (ruling P21:
         Ed never sees nudity), and the report then says "Blur at m:ss missed; cut
-        instead".
+        instead". A hit in a part Ed already decided (a Claude S/N flag he OK'd, or a
+        left range whose N mark he deleted) is a line only, never a fix (ruling P29).
 render_report  Fixes from the checks of the first file -> fix-1.json (the snapshot with
         the fixes applied) and one Rerun("render", keys=["fix"]): the runner's reruns
         record caps it, so a request makes at most two files (Clean, then Clean 2; the
         first is kept). Problems that have no fix (sync, jump in look, swear at a join)
         never cause a re-render. Then projects.add_render for each file
         made, job.needs = the file and its length, each failed check, the first file's
-        line, the "<Blur> at m:ss missed; cut instead" lines, the "Not checked" line and the rev line ("Marks changed after you
+        line, one "Clean 2: ..." line per fix with film times (ruling P20), the "<Blur> at m:ss
+        missed; cut instead" lines, the "Not checked" line and the rev line ("Marks changed after you
         approved (rev A -> B) ..." when the live rev moved on), and job state "rendered"
         (no failed check) or "needs you" (ruling P4).
 """
@@ -93,7 +98,7 @@ JOIN_SPAN = 5.0      # s of frames after each join
 JOIN_EVERY = 0.25    # s between join frames
 JOIN_W = 960         # px
 JOIN_PAD = 2.0       # s each side of a join that Whisper re-hears
-JOIN_BATCH = 8
+JOIN_BATCH = 3      # joins per Claude call (each has 22 frames)
 JOINS = "joins"      # scratch folder for join frames (deleted after the step)
 EXTEND = 0.5         # s a leaking cut is extended past its join
 HIT_PAD = 0.5        # s each side of a picture hit range that the fix cut covers
@@ -155,13 +160,28 @@ def where(r, cuts):
 
 
 def join_times(out, length, span=JOIN_SPAN, every=JOIN_EVERY):
+    """One frame just before the join, then out + 0, every, ... span (inside the file)."""
     n = int(round(span / every))
-    return [round(out + k * every, 3) for k in range(n + 1) if out + k * every < length]
+    return [round(out + k * every, 3) for k in range(-1, n + 1)
+            if 0 <= out + k * every < length]
 
 
 # ---- checks (pure) ----
 
-def file_problems(info, expected):
+def end_gap(info):
+    """Sound end minus picture end (s), from per-stream start + duration; None if unknown."""
+    v, a = info.get("vdur"), info.get("adur")
+    if not (_num(v) and _num(a)):
+        return None
+    vs = info.get("vstart") if _num(info.get("vstart")) else 0.0
+    as_ = info.get("astart") if _num(info.get("astart")) else 0.0
+    return (as_ + a) - (vs + v)
+
+
+def file_problems(info, expected, source=None):
+    """Lines for the rendered file's problems. Sync compares the file's sound-end minus
+    picture-end gap with the source's own gap (source: file_info of the movie; a source gap
+    that cannot be measured counts as 0)."""
     out = []
     if info.get("video") != "h264":
         out.append("File check: picture is %s, not h264" % (info.get("video") or "missing"))
@@ -174,11 +194,12 @@ def file_problems(info, expected):
         out.append("File check: length %s, %s expected"
                    % (clock(length) if _num(length) else "unknown", clock(expected)))
     if info.get("audio"):
-        v, a = info.get("vdur"), info.get("adur")
-        if not (_num(v) and _num(a)):
+        gap = end_gap(info)
+        own = end_gap(source or {}) if (source or {}).get("audio") else None
+        if gap is None:
             out.append("File check: sound sync not measured")
-        elif abs(v - a) > SYNC_SLACK:
-            out.append("sound out of sync by %.2f s" % abs(v - a))
+        elif abs(gap - (own or 0.0)) > SYNC_SLACK:
+            out.append("sound out of sync by %.2f s" % abs(gap - (own or 0.0)))
     return out
 
 
@@ -195,6 +216,37 @@ def cut_category(marks, a, b):
             if key:
                 return key
     return None
+
+
+def kept_spans(marks, left_ranges):
+    """Film spans Ed already decided to keep: Claude's S/N flags he OK'd (status ok, the
+    approval list's KEEP) and the job's left ranges whose N mark he deleted (left_ranges
+    with no N mark over them in the snapshot)."""
+    out = [sd._span(m) for m in marks if m.get("mode") in ("S", "N") and m.get("by") == "claude"
+           and m.get("status") == "ok" and sd._span(m)]
+    ns = [sd._span(m) for m in marks if m.get("mode") == "N" and sd._span(m)]
+    for r in left_ranges or []:
+        if not (isinstance(r, dict) and _num(r.get("start")) and _num(r.get("end"))):
+            continue
+        if not any(a <= r["end"] and b >= r["start"] for a, b in ns):
+            out.append((r["start"], r["end"]))
+    return out
+
+
+def fix_lines(fixes):
+    """One Needs line per fix in Clean 2, film times only (ruling P20)."""
+    out = []
+    for f in fixes or []:
+        if not isinstance(f, dict):
+            continue
+        if f.get("kind") == "widen" and _num(f.get("film")):
+            out.append("Clean 2: mute at %s widened" % sd.mmss(f["film"]))
+        elif f.get("kind") == "extend" and _num(f.get("src")):
+            out.append("Clean 2: cut at %s extended %g s" % (sd.mmss(f["src"]), EXTEND))
+        elif f.get("kind") == "cut" and _num(f.get("start")) and _num(f.get("end")):
+            out.append("Clean 2: cut added %s\u2013%s (possible nudity)"
+                       % (sd.mmss(f["start"]), sd.mmss(f["end"])))
+    return out
 
 
 def apply_fixes(marks, fixes, dur):
@@ -234,9 +286,11 @@ def run_render(projdir, plan_file):
 
 
 def file_info(path):
-    """{video, audio (codec names or None), vdur, adur, dur} of a container path (ffprobe)."""
+    """{video, audio (codec names or None), vstart, astart, vdur, adur, dur} of a container
+    path (ffprobe; per-stream start_time and duration, format duration)."""
     r = subprocess.run(["docker", "exec", ss.EDITOR, "ffprobe", "-v", "error", "-show_entries",
-                        "stream=codec_type,codec_name,duration:format=duration", "-of", "json",
+                        "stream=codec_type,codec_name,start_time,duration:format=duration",
+                        "-of", "json",
                         path], capture_output=True, text=True, timeout=PROBE_TIMEOUT)
     if r.returncode != 0:
         raise cl.Invalid(["ffprobe %s: %s" % (path, r.stderr.strip()[-300:])])
@@ -245,6 +299,8 @@ def file_info(path):
     v = next((s for s in streams if s.get("codec_type") == "video"), {})
     a = next((s for s in streams if s.get("codec_type") == "audio"), {})
     return {"video": v.get("codec_name"), "audio": a.get("codec_name"),
+            "vstart": sd._float(v.get("start_time"), None),
+            "astart": sd._float(a.get("start_time"), None),
             "vdur": sd._float(v.get("duration"), None), "adur": sd._float(a.get("duration"), None),
             "dur": sd._float((j.get("format") or {}).get("duration"), None)}
 
@@ -455,11 +511,12 @@ def _render(projdir, req, ctx):
 def check_file_impl(projdir, req):
     r, ctx = _rendered(projdir, req)
     info = file_info(r["file"])
+    source = file_info(ctx["chk"]["movie"])   # its own sound/picture end gap is kept
     expected = approval.expected_length(ctx["dur"], ctx["cuts"])
-    failed = file_problems(info, expected)
+    failed = file_problems(info, expected, source)
     length = next((x for x in (info.get("dur"), info.get("vdur")) if _num(x)), expected)
     return {"ok": True, "file": r["name"], "length": length, "expected": expected,
-            "info": info, "failed": failed, "fixes": [],
+            "info": info, "source": source, "failed": failed, "fixes": [],
             "summary": "%s, %s: %s" % (r["name"], clock(length),
                                        "; ".join(failed) or "file checks passed")}
 
@@ -492,7 +549,7 @@ def check_mutes_impl(projdir, req):
             failed.append("Mute at %s (file %s): still heard" % (sd.mmss(m["film"]),
                                                                  sd.mmss(m["start"])))
             if sd.mute_gain(m, ctx["words"]) is None:  # a lowered mute is never widened
-                fixes.append({"kind": "widen", "id": m["id"]})
+                fixes.append({"kind": "widen", "id": m["id"], "film": m["film"]})
     if silent:
         failed.append(NO_SOUND)
     return dict(base, checked=len(results), results=results, failed=failed, fixes=fixes,
@@ -522,8 +579,10 @@ def check_joins_impl(projdir, req):
 def _check_joins(projdir, req):
     r, ctx = _rendered(projdir, req)
     length = _length(projdir, r)
+    # a cut ending within a frame or a join frame step of the end is the end (no join there)
+    slack = max(JOIN_EVERY, 1.0 / sd._ratio(ctx["src"]["fps"], 25.0))
     js = [{"id": "j%d" % i, "src": round(j["src"], 3), "out": round(j["out"], 3)}
-          for i, j in enumerate(approval.joins(ctx["cuts"], ctx["dur"]), 1)]
+          for i, j in enumerate(approval.joins(ctx["cuts"], ctx["dur"], slack), 1)]
     cut_of = {round(b, 3): (a, b) for a, b in ctx["cuts"]}
     base = {"ok": True, "file": r["name"], "joins": js}
     if not js:
@@ -582,13 +641,24 @@ def check_picture_impl(projdir, req):
         o = out_span(sp[0], sp[1], cuts) if sp else None
         if o:
             covered[m["mode"]].append(o)
+    kept = kept_spans(ctx["marks"], projects.load(req["root"], req["slug"]).get("left_ranges"))
+
     def inside(t, mode):
         return any(a <= t <= b for a, b in covered[mode])
+
+    def ed_kept(t):
+        f = approval.src_time(t, cuts)
+        return any(a <= f <= b for a, b in kept)
     times = sorted(times)
+    lines, fixes = [], []
+    # Ed already decided these parts: a line, never a fix cut (ruling P29)
+    for rg in V.hit_ranges([t for t in times if ed_kept(t)], length):
+        lines.append((rg["start"], "Possible nudity left in at %s: you kept this part"
+                      % where(rg, cuts)))
+    times = [t for t in times if not ed_kept(t)]
     groups = (("Blur may miss", [t for t in times if inside(t, "B")]),
               ("Pan may miss", [t for t in times if not inside(t, "B") and inside(t, "P")]))
     left = [t for t in times if not inside(t, "B") and not inside(t, "P")]
-    lines, fixes = [], []
 
     def fix_cut(rg, **extra):
         a, b = approval.src_time(rg["start"], cuts), approval.src_time(rg["end"], cuts)
@@ -643,9 +713,10 @@ def render_report_impl(projdir, req):
     files, first_line, missed = [], None, []
     if r["attempt"] == 2:
         fix = ss._read_json(fix_path(projdir)) or {}
-        missed = ["%s at %s missed; cut instead" % (f["missed"], sd.mmss(f["film"]))
-                  for f in fix.get("fixes") or []
-                  if isinstance(f, dict) and f.get("missed") and _num(f.get("film"))]
+        missed = fix_lines(fix.get("fixes")) + [
+            "%s at %s missed; cut instead" % (f["missed"], sd.mmss(f["film"]))
+            for f in fix.get("fixes") or []
+            if isinstance(f, dict) and f.get("missed") and _num(f.get("film"))]
         first = fix.get("first")
         if isinstance(first, dict) and sd._text(first.get("file")):
             projects.add_render(root, slug, {k: first.get(k) for k in (

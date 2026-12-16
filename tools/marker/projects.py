@@ -144,16 +144,21 @@ def update_marks(root, slug, fn):
 
     Returns the new rev. When the result equals the stored marks nothing is written (rev unchanged)."""
     with _lock(root, slug):
-        proj = load(root, slug)
-        before = proj.get('marks') or []
-        marks = copy.deepcopy(before)
-        for m in marks:
-            if isinstance(m, dict) and not m.get('id'):
-                m['id'] = _new_id()
-        after = fn(marks)
-        if after == before:
-            return proj.get('rev', 0)
-        return _update(root, slug, {'marks': after})['rev']
+        return _update_marks(root, slug, fn)
+
+
+def _update_marks(root, slug, fn):
+    """update_marks for a caller that already holds the project lock."""
+    proj = load(root, slug)
+    before = proj.get('marks') or []
+    marks = copy.deepcopy(before)
+    for m in marks:
+        if isinstance(m, dict) and not m.get('id'):
+            m['id'] = _new_id()
+    after = fn(marks)
+    if after == before:
+        return proj.get('rev', 0)
+    return _update(root, slug, {'marks': after})['rev']
 
 
 NOTE_SNAPSHOT_KEYS = ('id', 'mode', 'start', 'end', 'status', 'note', 'gain_db', 'pts')
@@ -167,6 +172,12 @@ def notes_snapshot(root, slug):
 
     Under the lock, id-less marks get an id first (update_marks); that writes and bumps rev
     once only when some mark had no id. With every id present nothing is written."""
+    with _lock(root, slug):
+        return _notes_snapshot(root, slug)
+
+
+def _notes_snapshot(root, slug):
+    """notes_snapshot for a caller that already holds the project lock."""
     got, ids, stored = [], [], []
 
     def fn(marks):
@@ -175,7 +186,7 @@ def notes_snapshot(root, slug):
                   if isinstance(m, dict) and m.get('status') == 'open']
         ids[:] = [m.get('id') if isinstance(m, dict) else None for m in marks]
         return marks
-    rev = update_marks(root, slug, fn)
+    rev = _update_marks(root, slug, fn)
     return {'snapshot': got, 'rev': rev, 'ids': ids, 'marks': stored}
 
 
@@ -214,13 +225,18 @@ def merge_claude_marks(root, slug, new_marks, ids=None):
     return update_marks(root, slug, fn)
 
 
-def job_update(root, slug, state=None, step=None, log=None, needs=None):
-    """Set job fields under the project lock. Never changes rev. Returns the project."""
+def job_update(root, slug, state=None, step=None, log=None, needs=None, request=None):
+    """Set job fields under the project lock. Never changes rev. Returns the project.
+
+    request: the queue file name of the job (the runner sets it when a job starts), so Retry
+    takes back exactly that request."""
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
         if state is not None:
             job['state'] = state
+        if request is not None:
+            job['request'] = request
         if step is not None:
             job['step'] = step
         if needs is not None:
@@ -515,19 +531,30 @@ def _requests_for(folder, slug):
 
 
 def retry_request(root, slug):
-    """Move this project's newest request in queue/failed/ back to queue/ (same name, so the
-    runner resumes the same run folder) and set job state "queued". Refused (RetryRefused)
-    when a request for it is already queued or running, the job does not need you, or none
-    failed. Returns the name."""
+    """Move the request of the job that needs you (job.request; the newest of this project's
+    in queue/failed/ for a job that names none) back to queue/ (same name, so the runner
+    resumes the same run folder) and set job state "queued". Refused (RetryRefused) when a
+    request for it is already queued or running, the job does not need you, or its request
+    is not in failed/ (a render that finished with failed checks: approve again). Returns
+    the name."""
     qd = os.path.join(root, 'queue')
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
-        if job.get('state') == 'running' or _requests_for(qd, slug):
+        if _requests_for(qd, slug):
             raise RetryRefused(409, 'a job for this film is already queued or running')
         if job.get('state') != 'needs you':
             raise RetryRefused(409, 'only a job that needs you can be retried')
         failed = _requests_for(os.path.join(qd, 'failed'), slug)
+        mine = job.get('request')
+        if isinstance(mine, str) and mine:
+            if mine not in failed:
+                if job.get('step') == 'render_report':
+                    raise RetryRefused(404, 'this render finished; its problems are under Needs. '
+                                            'Fix the marks and tap Approve & render again')
+                raise RetryRefused(404, 'the job that stopped is not in the failed list; '
+                                        'start it again')
+            failed = [mine]
         if not failed:
             raise RetryRefused(404, 'no failed job to retry')
         name = failed[-1]
@@ -549,6 +576,53 @@ class RenderRefused(Exception):
 
 BUSY_STATES = ('running', 'queued', 'notes queued', 'render queued')
 APPROVE_STATES = ('ready', 'rendered')
+JobRefused = RenderRefused   # the same answer for Send notes
+
+
+def stale_busy(root, slug, job):
+    """A busy job state with no request of this film in queue/ is left over (M3). The runner
+    keeps a request in queue/ from before it sets "running" until after the job's last
+    write, and every queueing writes the file before or with the state, under the project
+    lock: so no file means nothing is queued or running for the film."""
+    return (isinstance(job, dict) and job.get('state') in BUSY_STATES
+            and not _requests_for(os.path.join(root, 'queue'), slug))
+
+
+def job_view(root, slug, job):
+    """The job as the page sees it: stale: true on a left-over busy state."""
+    job = dict(job or {})
+    if stale_busy(root, slug, job):
+        job['stale'] = True
+    return job
+
+
+def can_approve(root, slug, job):
+    """Approve & render is open after a finished job (ready, rendered), after a render
+    whose checks failed (needs you at render_report), or on a left-over busy state."""
+    job = job or {}
+    return (job.get('state') in APPROVE_STATES
+            or (job.get('state') == 'needs you' and job.get('step') == 'render_report')
+            or stale_busy(root, slug, job))
+
+
+def queue_notes(root, slug):
+    """Send notes, under the project lock: refused (JobRefused 409) while a request of the
+    film is queued or running; else the open-notes snapshot (notes_snapshot), a notes
+    request and job state "notes queued". Returns dict(snapshot, rev, ids, marks, request)."""
+    with _lock(root, slug):
+        job = dict(load(root, slug).get('job') or {})
+        if _requests_for(os.path.join(root, 'queue'), slug):
+            raise JobRefused(409, {'error': 'a job is running' if job.get('state') == 'running'
+                                   else 'a job for this film is already queued or running'})
+        snap = _notes_snapshot(root, slug)
+        path = queue_request(root, 'notes', slug, {'snapshot': snap['snapshot']})
+        proj = load(root, slug)
+        job = dict(proj.get('job') or {})
+        job['state'] = 'notes queued'
+        job['updated'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        proj['job'] = job
+        _write(root, slug, proj)
+        return dict(snap, request=os.path.basename(path))
 
 
 def queue_render(root, slug, rev, blockers):
@@ -561,9 +635,9 @@ def queue_render(root, slug, rev, blockers):
     with _lock(root, slug):
         proj = load(root, slug)
         job = dict(proj.get('job') or {})
-        if job.get('state') in BUSY_STATES or _requests_for(os.path.join(root, 'queue'), slug):
+        if _requests_for(os.path.join(root, 'queue'), slug):  # a busy state alone may be left over (M3)
             raise RenderRefused(409, {'error': 'a job for this film is already queued or running'})
-        if job.get('state') not in APPROVE_STATES:  # the page's canApprove
+        if not can_approve(root, slug, job):  # the page's canApprove
             raise RenderRefused(409, {'error': 'only a finished job (ready or rendered) can be approved'})
         stored = proj.get('rev', 0)
         if rev != stored:

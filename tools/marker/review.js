@@ -81,7 +81,8 @@ var RV = (function () {
   }
 
   // ---- a job writing the marks while a tab is open (I2) ----
-  function jobBusy(j) { return !!(j && j.state && j.state !== 'ready' && j.state !== 'done' && j.state !== 'rendered'); }
+  // A busy state the server marks stale (no request of the film in the queue: left over) is not busy (M3).
+  function jobBusy(j) { return !!(j && j.state && !j.stale && j.state !== 'ready' && j.state !== 'done' && j.state !== 'rendered'); }
   // What a poll result means. local {rev, dirty (a save is pending), busy (the job ran at the
   // last look)}, server {rev, job}: 'reload' the marks when they changed (newer rev) or the job
   // just finished, and nothing is unsaved; else only 'status' (an unsaved change gets the 409).
@@ -94,8 +95,12 @@ var RV = (function () {
   // The mark tool's job line offers Retry only for a job stopped with "needs you" (I5).
   function canRetry(j) { return !!(j && j.state === 'needs you'); }
   // ---- Approve & render (Plan 3) ----
-  // The Approve & render button shows once a job has finished: a ready draft, or after a render.
-  function canApprove(j) { return !!(j && (j.state === 'ready' || j.state === 'rendered')); }
+  // The Approve & render button shows once a job has finished: a ready draft, after a render, after a render
+  // whose checks failed ("needs you" set by render_report), or on a left-over busy state (projects.can_approve).
+  function canApprove(j) {
+    return !!(j && (j.state === 'ready' || j.state === 'rendered' || (j.state === 'needs you' && j.step === 'render_report') ||
+      (j.stale && j.state !== 'needs you')));
+  }
   // m:ss, or h:mm:ss from one hour (whole seconds, rounded down).
   function clock(t) {
     t = Math.max(0, Math.floor(+t || 0));

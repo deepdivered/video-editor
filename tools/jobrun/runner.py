@@ -375,7 +375,10 @@ def run_job(req, steps, impl, busy=guard.heavy_busy, ram_ok=guard.ram_ok,
         if started:
             projects.job_update(root, slug, state="running", step=step.id)
         else:  # clear old needs only when there is work to do
-            projects.job_update(root, slug, state="running", step=step.id, needs=[])
+            # job.request names this request, so Retry takes back exactly it (final review I1)
+            rid = req.get("request_id")
+            projects.job_update(root, slug, state="running", step=step.id, needs=[],
+                                request=rid + ".json" if rid else None)
             started = True
         fn = impl.get(step.id)
         if fn is None:
@@ -442,7 +445,7 @@ def _file_failed(root, path, slug, why):
     _say("request %s: %s: moved to failed/" % (name, why))
     if _project_exists(root, slug):
         try:
-            projects.job_update(root, slug, state="needs you",
+            projects.job_update(root, slug, state="needs you", request=name,
                                 needs=["request %s: %s" % (name, why)])
         except Exception:
             _say(traceback.format_exc())

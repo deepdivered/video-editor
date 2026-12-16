@@ -66,6 +66,11 @@ class T(unittest.TestCase):
         self.assertEqual([(r['n'], r['checks']) for r in proj['renders']][-1], (3, {'file': []}))
         self.assertEqual(len(proj['renders']), 3)
 
+    def test_job_update_records_the_request(self):
+        p = P.new_project(self.root, 'A.mp4', {})
+        P.job_update(self.root, p['slug'], state='running', request='x-a-clean.json')
+        self.assertEqual(P.load(self.root, p['slug'])['job']['request'], 'x-a-clean.json')
+
     def test_slugify_brackets(self):
         self.assertEqual(P.slugify('Halloween (2007) [Bluray-1080p]'), 'halloween-2007-bluray-1080p')
         self.assertEqual(P.slugify('../x'), 'x')

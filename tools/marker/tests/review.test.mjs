@@ -609,6 +609,12 @@ test('canApprove only when the job is ready or rendered; rendered is not busy', 
   for (const s of ['ready', 'rendered']) assert.equal(RV.canApprove({state: s}), true, s);
   for (const s of ['running', 'queued', 'render queued', 'needs you', 'notes queued']) assert.equal(RV.canApprove({state: s}), false, s);
   assert.equal(RV.canApprove(null), false);
+  // a render whose checks failed: Ed may approve again (I1); any other needs-you may not
+  assert.equal(RV.canApprove({state: 'needs you', step: 'render_report'}), true);
+  assert.equal(RV.canApprove({state: 'needs you', step: 'render'}), false);
+  // M3: a busy state the server says is left over does not lock Ed out
+  assert.equal(RV.canApprove({state: 'running', stale: true}), true);
+  assert.equal(RV.jobBusy({state: 'running', stale: true}), false);
   assert.equal(RV.jobBusy({state: 'rendered'}), false);
   assert.equal(RV.jobBusy({state: 'render queued'}), true);
 });
