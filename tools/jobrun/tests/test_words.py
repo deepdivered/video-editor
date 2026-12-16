@@ -229,6 +229,10 @@ class WordsStepBase(Base):
         with open(os.path.join(self.projdir, "request.json"), "w") as f:
             json.dump({k: self.req[k] for k in ("kind", "slug", "movie", "filters")}, f)
         self.srt = os.path.join(self._tmp.name, "film.en.srt")
+        self.finds = os.path.join(self._tmp.name, "finds")  # never the live finds folder
+        p = mock.patch.object(SW.ss, "FINDS_DIR", self.finds)
+        p.start()
+        self.addCleanup(p.stop)
 
     def whisper(self, words):
         with open(self.fake_words, "w") as f:
@@ -438,7 +442,38 @@ class OffsetTest(unittest.TestCase):
     def test_sound_notes_and_short_words_do_not_vote(self):
         toks = W.subtitle_tokens([{"i": 0, "t0": 10.0, "t1": 12.0,
                                    "text": "[ Giggles ] ♪ Don't stop ♪"}])
-        self.assertEqual([t for t, _ in toks], ["dont", "stop"])
+        self.assertEqual([t for t, _, _ in toks], ["dont", "stop"])
+        # a cue's first spoken word starts at the cue's start, the rest by position
+        self.assertEqual([(t, f) for _, t, f in toks], [(10.0, True), (10.0 + 2 * 20 / 26, False)])
+
+    def test_cut_differs_after_511_s_is_none(self):
+        # the reviewer's case: Whisper's tail moved +3 s after 511 s and +8 s after 580 s
+        # (a different cut); most votes still agree, but not 80 % and not every piece
+        text, film = clip()
+        moved = [dict(w, t0=w["t0"] + (3 if w["t0"] > 511 else 0) + (5 if w["t0"] > 580 else 0))
+                 for w in film]
+        self.assertIsNone(W.subtitle_offset(W.parse_srt(text), moved))
+        moved = [dict(w, t0=w["t0"] + 3 if w["t0"] > 511 else w["t0"]) for w in film]
+        self.assertIsNone(W.subtitle_offset(W.parse_srt(text), moved))
+
+    def test_a_piece_that_disagrees_is_none(self):
+        lines, words = synthetic(40, shift=1.0, step=40.0)  # 100..1660 s
+        for w, l in zip(words, lines):
+            if l["t0"] >= 1200:
+                w["t0"] += 2.0  # the last piece is 2 s off (10 of 40 votes)
+        self.assertIsNone(W.subtitle_offset(lines, words))
+
+    def test_first_words_alone_when_enough(self):
+        # 8 one-word cues (first words, exact) and long cues whose later words are noisy
+        lines, words = synthetic(8, shift=4.0)
+        for k in range(8):
+            t0 = 2000.0 + k * 70
+            lines.append({"i": 100 + k, "t0": t0, "t1": t0 + 6.0,
+                          "text": "ok then wordy%s more" % chr(97 + k)})
+            words.append(ww("wordy%s" % chr(97 + k), t0 + 4.0 + (0.5 if k % 2 else -0.5),
+                            t0 + 4.4))
+        shift, drift, n, spread = W.subtitle_offset(lines, words)
+        self.assertEqual((shift, n, spread), (4.0, 8, 0.0))
 
 
 class AlignChoiceTest(unittest.TestCase):
@@ -486,6 +521,13 @@ class SelfAlignStepTest(WordsStepBase):
                              "needs": [SW.ss.ALIGN_NEED]})
         projects.add_needs(self.root, self.slug, [SW.ss.ALIGN_NEED])
         self.whisper(film)
+        self.scan({"ok": True, "candidates": [], "sound_notes": 25})
+
+    def scan(self, data):
+        path = cl.out_path(self.projdir, STEP["scan"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(data, f)
 
     def test_failed_align_is_replaced_by_whisper_alignment(self):
         data = self.run_step("words")
@@ -509,8 +551,53 @@ class SelfAlignStepTest(WordsStepBase):
         # the one Whisper did not hear: unsure in marks (unchecked) and a needs line
         est = data["mutes"][0]
         self.assertAlmostEqual(est["wt"], 550.4, delta=0.5)
-        self.assertEqual(data["needs"], ["Swear at 9:10 not heard: check"])
+        # the sound-scan read the unaligned subtitle: a narrower need replaces ALIGN_NEED
+        off = "Sound-scan used unaligned subtitles (off by 12.5 s): check scene times"
+        self.assertEqual(data["needs"], [off, "Swear at 9:10 not heard: check"])
         self.assertIn("Swear at 9:10 not heard: check", proj["job"]["needs"])
+        self.assertIn(off, proj["job"]["needs"])
+        # the fit is cached where steps_scene.align / scenefind read it
+        with open(os.path.join(self.finds, SW.ss.finds_slug(MOVIE), "align.json")) as f:
+            cache = json.load(f)
+        self.assertEqual((cache["name"], cache["shift"], cache["drift"]),
+                         ("film.en.srt", data["shift"], data["drift"]))
+        with mock.patch.object(SW.ss, "_post") as post:
+            self.assertEqual(SW.ss.align(MOVIE, "film.en.srt")[:2],
+                             (data["shift"], data["drift"]))
+            post.assert_not_called()
+
+    def test_scan_skipped_or_without_notes_just_clears(self):
+        for scan in ({"ok": True, "skipped": "all scene types on Leave", "candidates": []},
+                     {"ok": True, "candidates": [], "sound_notes": 0}):
+            self.scan(scan)
+            data = SW.words_impl(self.projdir, self.req)
+            self.assertEqual(data["needs_cleared"], [SW.ss.ALIGN_NEED])
+            self.assertEqual(data["needs"], ["Swear at 9:10 not heard: check"])
+            self.assertEqual(STEP["words"].validate(data, self.projdir), [])
+
+    def test_resumed_step_logs_the_time_match_once(self):
+        SW.words_impl(self.projdir, self.req)
+        SW.words_impl(self.projdir, self.req)
+        log = projects.load(self.root, self.slug)["job"]["log"]
+        self.assertEqual(sum(1 for l in log if "from Whisper" in l), 1)
+
+    def test_different_cut_keeps_the_align_need(self):
+        _, film = clip()
+        self.whisper([dict(w, t0=w["t0"] + 3, t1=w["t1"] + 3) if w["t0"] > 511 else w
+                      for w in film])
+        data = self.run_step("words")
+        self.assertEqual((data["align"]["align_source"], data["shift"], data["needs_cleared"]),
+                         ("none", 0.0, []))
+        self.assertIn(SW.ss.ALIGN_NEED, projects.load(self.root, self.slug)["job"]["needs"])
+        self.assertFalse(os.path.exists(os.path.join(self.finds, SW.ss.finds_slug(MOVIE))))
+
+    def test_editor_disagreeing_over_1_s_gets_a_need(self):
+        self.record("subs", {"ok": True, "srt": self.srt, "hi": True, "shift": -11.0,
+                             "drift": 0.0, "notes": "", "needs": []})
+        data = self.run_step("words")
+        self.assertEqual((data["align"]["align_source"], data["needs_cleared"]), ("whisper", []))
+        self.assertEqual(data["needs"][0],
+                         "Subtitle timing: editor and Whisper disagree by 1.5 s; Whisper used")
 
     def test_validator_rechecks_the_time_match(self):
         data = SW.words_impl(self.projdir, self.req)

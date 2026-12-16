@@ -941,6 +941,22 @@ def validate_verify_mutes(data, projdir):
         e.append("passed must be checked minus failed")
     if "added" in data and not _ids(data["added"]):
         e.append("added must be a list of mark ids")
+    elif data.get("added"):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
+        slug = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(projdir))))
+        try:
+            have = {m.get("id") for m in projects.load(root, slug).get("marks") or []
+                    if isinstance(m, dict) and m.get("mode") == "M"}
+        except (OSError, ValueError) as x:
+            return e + ["cannot read project: %s" % x]
+        gone = [i for i in data["added"] if i not in have]
+        if gone:
+            e.append("added mutes not in the project's marks: %s" % gone)
+    loose_ = data.get("loose", [])
+    if not (isinstance(loose_, list) and all(
+            isinstance(x, dict) and sd._num(x.get("start")) and sd._num(x.get("end"))
+            and 0 <= x["start"] < x["end"] for x in loose_)):
+        e.append("loose must be a list of {start, end} (start < end)")
     if data.get("rerun") is True:
         if (not (data["widened"] or data.get("added"))
                 or not set(data["unsure"]) <= set(failed)):

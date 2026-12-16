@@ -31,15 +31,21 @@ Pairing    mutes(), two passes (see its docstring): first inside each line's
            matches that no hit took (words the subtitle left out or bleeped)
            are also muted: source 'whisper', hit null. Every mute gets
            pre/post margins (start clamped at 0).
-Offset     subtitle_offset (ruling R34) times the subtitle against the
+Offset     subtitle_offset (rulings R34, R35) times the subtitle against the
            whole-film Whisper words by itself: distinctive subtitle words
-           (>= 5 letters, else >= 4; once in the subtitle within +-60 s and
-           once in Whisper within +-60 s) vote offset = Whisper start -
-           estimated subtitle start; the densest votes give a constant
-           offset, MAD rejects outliers; with clusters in >= 2 time pieces far
-           apart a line (drift) is fitted and kept when it explains more votes
-           or fits them tighter. Accepted only with >= 8 pairs and a spread
-           (1.4826 * MAD of the kept votes) <= 0.6 s; else None.
+           (>= 5 letters, else >= 4; a cue's first word >= 3; once in the
+           subtitle within +-60 s and once in Whisper within +-60 s) vote
+           offset = Whisper start - estimated subtitle start. A cue's first
+           word starts at the cue's start and weighs 3, the rest 1 (their
+           start is a character-position estimate); the first words alone are
+           fitted first when there are >= 8. The heaviest dense votes
+           give a constant offset, weighted MAD rejects outliers; with
+           clusters in >= 2 time pieces far apart a line (drift) is fitted and
+           kept when it explains more votes or fits them tighter. Accepted
+           only with >= 8 pairs kept, >= 80 % of the votes kept, a spread
+           (1.4826 * weighted MAD of the kept votes) <= 0.6 s, and every
+           600 s piece with >= 3 votes within 1 s (median) of the match (a
+           different cut fails this); else None.
 """
 import bisect
 import re
@@ -275,17 +281,20 @@ def words_list(rows, cats):
              "muted": True} for r in rows]
 
 
-# ---- subtitle self-alignment (ruling R34) ----
+# ---- subtitle self-alignment (rulings R34, R35) ----
 
 MIN_PAIRS = 8        # votes needed to accept a self-alignment
 MAX_SPREAD = 0.6     # s: robust spread of the kept votes
+MIN_KEPT = 0.8       # share of the votes the time match must keep
+PIECE_MAX = 1.0      # s: largest |median residual| of any time piece
 REACH = 60.0         # s: a word must be unique (and is looked for) within this
 DENSE = 1.0          # s: width of the densest-votes window
 REJECT_MIN = 0.3     # s: outlier cut never tighter than this
-SEG = 600.0          # s: time pieces for drift clusters
-SEG_MIN = 3          # votes a piece needs to count as a cluster
+SEG = 600.0          # s: time pieces for drift clusters and the piece check
+SEG_MIN = 3          # votes a piece needs to count
 DRIFT_SEP = 600.0    # s: first and last cluster at least this far apart
 MAX_DRIFT = 0.05     # |drift| larger than this (5 %) is not believed
+FIRST_W = 3.0        # weight of a cue's first word (its start is the cue's start)
 _NOTE = re.compile(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|♪")
 _TOKEN = re.compile(r"[A-Za-z0-9'’]+")
 
@@ -296,17 +305,21 @@ def norm_token(s):
 
 
 def subtitle_tokens(lines):
-    """[(token, estimated start)] of parse_srt lines (raw times); sound notes, music
-    signs and bracketed text are left out. Start by character position as estimate()."""
+    """[(token, estimated start, first)] of parse_srt lines (raw times); sound notes, music
+    signs and bracketed text are left out. A cue's first spoken word starts at the cue's
+    start (first True); later words by character position as estimate()."""
     out = []
     for line in lines:
         text = line["text"]
         n = max(1, len(text))
         spoken = _NOTE.sub(lambda m: " " * len(m.group(0)), text)
+        first = True
         for m in _TOKEN.finditer(spoken):
             tok = norm_token(m.group(0))
             if tok:
-                out.append((tok, line["t0"] + (line["t1"] - line["t0"]) * m.start() / n))
+                t = line["t0"] if first else line["t0"] + (line["t1"] - line["t0"]) * m.start() / n
+                out.append((tok, t, first))
+                first = False
     return out
 
 
@@ -324,116 +337,156 @@ def _near(times, t, reach):
 
 
 def offset_votes(lines, whisper_words, min_len=5, reach=REACH):
-    """[(subtitle time, offset)]: one vote per subtitle word of >= min_len characters
-    that occurs once in the subtitle and once in Whisper within +-reach s."""
+    """[(subtitle time, offset, weight)]: one vote per subtitle word that occurs once in the
+    subtitle and once in Whisper within +-reach s and is at least min_len characters long
+    (a cue's first word: at least 3). First words weigh FIRST_W, the rest 1."""
     sub = subtitle_tokens(lines)
-    sidx = _index(sub)
+    sidx = _index((tok, t) for tok, t, _ in sub)
     widx = _index((norm_token(w.get("w", "")), float(w["t0"])) for w in whisper_words
                   if isinstance(w, dict) and isinstance(w.get("t0"), (int, float)))
     votes = []
-    for tok, t in sub:
-        if len(tok) < min_len or len(_near(sidx[tok], t, reach)) != 1:
+    for tok, t, first in sub:
+        if len(tok) < (min(3, min_len) if first else min_len):
+            continue
+        if len(_near(sidx[tok], t, reach)) != 1:
             continue
         cand = _near(widx.get(tok, []), t, reach)
         if len(cand) == 1:
-            votes.append((t, cand[0] - t))
+            votes.append((t, cand[0] - t, FIRST_W if first else 1.0))
     return sorted(votes)
 
 
-def _dense(offs, width=DENSE):
-    """Median of the most votes that fit in a window `width` s wide."""
-    offs = sorted(offs)
-    best, j = (0, 0), 0
-    for i in range(len(offs)):
-        while offs[i] - offs[j] > width:
+def _wmedian(pairs):
+    """Weighted median of [(value, weight)]."""
+    pairs = sorted(pairs)
+    half, acc = sum(w for _, w in pairs) / 2.0, 0.0
+    for v, w in pairs:
+        acc += w
+        if acc >= half:
+            return v
+    return pairs[-1][0]
+
+
+def _dense(votes, width=DENSE):
+    """Weighted median of the heaviest set of votes that fits in a `width` s window."""
+    vs = sorted((o, w) for _, o, w in votes)
+    best, j, acc, top = (0, 0), 0, 0.0, -1.0
+    for i in range(len(vs)):
+        acc += vs[i][1]
+        while vs[i][0] - vs[j][0] > width:
+            acc -= vs[j][1]
             j += 1
-        if i - j + 1 > best[1] - best[0]:
-            best = (j, i + 1)
-    return statistics.median(offs[best[0]:best[1]])
+        if acc > top:
+            top, best = acc, (j, i + 1)
+    return _wmedian(vs[best[0]:best[1]])
+
+
+def _res(votes, shift, drift):
+    return [(o - (shift + drift * t), w) for t, o, w in votes]
 
 
 def _sigma(res):
-    return 1.4826 * statistics.median(abs(r) for r in res) if res else 0.0
+    """1.4826 * weighted median |residual| of [(residual, weight)]."""
+    return 1.4826 * _wmedian([(abs(r), w) for r, w in res]) if res else 0.0
 
 
 def _kept(votes, shift, drift):
     """Votes within 3 robust sigma (at least REJECT_MIN s) of the line; sigma from the
     votes within 2 s of it."""
-    res = [o - (shift + drift * t) for t, o in votes]
-    cut = max(REJECT_MIN, 3 * _sigma([r for r in res if abs(r) <= 2.0]))
-    return [v for v, r in zip(votes, res) if abs(r) <= cut]
+    res = _res(votes, shift, drift)
+    cut = max(REJECT_MIN, 3 * _sigma([(r, w) for r, w in res if abs(r) <= 2.0]))
+    return [v for v, (r, _) in zip(votes, res) if abs(r) <= cut]
 
 
 def _line(votes):
-    """Least-squares (shift, drift) of offset = shift + drift * t."""
-    n = len(votes)
-    mt = sum(t for t, _ in votes) / n
-    mo = sum(o for _, o in votes) / n
-    var = sum((t - mt) ** 2 for t, _ in votes)
-    d = sum((t - mt) * (o - mo) for t, o in votes) / var if var else 0.0
+    """Weighted least-squares (shift, drift) of offset = shift + drift * t."""
+    sw = sum(w for _, _, w in votes)
+    mt = sum(t * w for t, _, w in votes) / sw
+    mo = sum(o * w for _, o, w in votes) / sw
+    var = sum(w * (t - mt) ** 2 for t, _, w in votes)
+    d = sum(w * (t - mt) * (o - mo) for t, o, w in votes) / var if var else 0.0
     return mo - d * mt, d
 
 
 def _spread(votes, shift, drift):
-    return _sigma([o - (shift + drift * t) for t, o in votes])
+    return _sigma(_res(votes, shift, drift))
 
 
 def _constant(votes):
-    kept = _kept(votes, _dense([o for _, o in votes]), 0.0)
-    shift = statistics.median(o for _, o in kept)
+    kept = _kept(votes, _dense(votes), 0.0)
+    shift = _wmedian([(o, w) for _, o, w in kept])
     kept = _kept(votes, shift, 0.0)
-    return statistics.median(o for _, o in kept), 0.0, kept
+    return _wmedian([(o, w) for _, o, w in kept]), 0.0, kept
+
+
+def _pieces(votes):
+    out = {}
+    for v in votes:
+        out.setdefault(int(v[0] // SEG), []).append(v)
+    return out
 
 
 def _drifting(votes):
     """(shift, drift, kept) from clusters in time pieces far apart, or None."""
-    pieces = {}
-    for t, o in votes:
-        pieces.setdefault(int(t // SEG), []).append((t, o))
     clusters = []
-    for vs in pieces.values():
+    for vs in _pieces(votes).values():
         if len(vs) >= SEG_MIN:
-            c = _dense([o for _, o in vs])
-            near = [(t, o) for t, o in vs if abs(o - c) <= DENSE / 2]
+            c = _dense(vs)
+            near = [v for v in vs if abs(v[1] - c) <= DENSE / 2]
             if len(near) >= SEG_MIN:
-                clusters.append((statistics.median(t for t, _ in near), c, len(near)))
+                clusters.append((statistics.median(v[0] for v in near), c,
+                                 sum(v[2] for v in near)))
     if len(clusters) < 2 or (max(c[0] for c in clusters)
                              - min(c[0] for c in clusters)) < DRIFT_SEP:
         return None
-    seed = [(t, c) for t, c, n in clusters for _ in range(n)]
-    shift, drift = _line(seed)
-    kept = _kept(votes, shift, drift)
-    if len(kept) < 2:
+    shift, drift = _line(clusters)
+    for _ in range(2):
+        kept = _kept(votes, shift, drift)
+        if len(kept) < 2:
+            return None
+        shift, drift = _line(kept)
+    if abs(drift) > MAX_DRIFT:
         return None
-    shift, drift = _line(kept)
-    kept = _kept(votes, shift, drift)
-    if len(kept) < 2 or abs(drift) > MAX_DRIFT:
-        return None
-    shift, drift = _line(kept)
-    return shift, drift, kept
+    return shift, drift, _kept(votes, shift, drift)
 
 
-def subtitle_offset(lines, whisper_words, min_pairs=MIN_PAIRS, max_spread=MAX_SPREAD):
-    """(shift, drift, n_pairs, spread) that time the subtitle lines (parse_srt, raw
-    times) to the whole-film Whisper words [{w, t0, t1, p}] as t' = t * (1 + drift) +
-    shift, or None when fewer than min_pairs votes agree or they spread more than
-    max_spread s. See the module docstring (Offset)."""
-    votes = offset_votes(lines, whisper_words, 5)
-    if len(votes) < min_pairs:
-        votes = offset_votes(lines, whisper_words, 4)
+def _pieces_agree(votes, shift, drift):
+    """Every time piece with >= SEG_MIN votes has |median residual| <= PIECE_MAX: one time
+    match for the whole film (a different cut gives pieces that disagree)."""
+    return all(abs(statistics.median(r for r, _ in _res(vs, shift, drift))) <= PIECE_MAX
+               for vs in _pieces(votes).values() if len(vs) >= SEG_MIN)
+
+
+def _fit(votes, min_pairs, max_spread):
     if len(votes) < min_pairs:
         return None
     shift, drift, kept = _constant(votes)
     spread = _spread(kept, shift, drift)
     d = _drifting(votes)
-    if d is not None:
+    if d is not None and d[2]:
         ds = _spread(d[2], d[0], d[1])
         if len(d[2]) > len(kept) or (len(d[2]) == len(kept) and ds < spread):
             shift, drift, kept = d
             spread = ds
-    if len(kept) < min_pairs or spread > max_spread:
+    if (len(kept) < min_pairs or spread > max_spread or len(kept) < MIN_KEPT * len(votes)
+            or not _pieces_agree(votes, shift, drift)):
         return None
     return round(shift, 3), round(drift, 7), len(kept), round(spread, 3)
+
+
+def subtitle_offset(lines, whisper_words, min_pairs=MIN_PAIRS, max_spread=MAX_SPREAD):
+    """(shift, drift, n_pairs, spread) that time the subtitle lines (parse_srt, raw
+    times) to the whole-film Whisper words [{w, t0, t1, p}] as t' = t * (1 + drift) +
+    shift, or None: fewer than min_pairs votes kept, a spread over max_spread s, less than
+    MIN_KEPT of the votes kept, or a time piece that disagrees (a different cut). The cues'
+    first words alone are tried first (exact starts) when they give min_pairs votes; else
+    all votes, first words weighted. See the module docstring (Offset)."""
+    votes = offset_votes(lines, whisper_words, 5)
+    if len(votes) < min_pairs:
+        votes = offset_votes(lines, whisper_words, 4)
+    first = [v for v in votes if v[2] > 1]
+    return ((_fit(first, min_pairs, max_spread) if len(first) >= min_pairs else None)
+            or _fit(votes, min_pairs, max_spread))
 
 
 # ---- profile ----

@@ -573,6 +573,17 @@ class LooseSwearTest(Base):
         self.assertEqual([(x["start"], x["end"], x["unsure"]) for x in s],
                          [(550.22, 550.72, True)])
 
+    def test_validator_checks_loose_and_added(self):
+        self.words = [word("Shit.", 550.3, 550.6)]
+        data = V.verify_mutes_impl(self.projdir, self.req)
+        self.assertEqual(V.validate_verify_mutes(data, self.projdir), [])
+        self.assertTrue(V.validate_verify_mutes(dict(data, loose=[{"start": 5.0}]),
+                                                self.projdir))
+        self.assertTrue(V.validate_verify_mutes(dict(data, loose=[{"start": 5, "end": 4}]),
+                                                self.projdir))
+        self.assertTrue(V.validate_verify_mutes(dict(data, added=["mnothere1"]),
+                                                self.projdir))
+
     def test_inside_a_cut_is_not_loose(self):
         self.write_project(marks=[M("e", 562.88, 564.68),
                                   {"id": "c", "mode": "C", "start": 549.0, "end": 552.0,

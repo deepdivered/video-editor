@@ -12,11 +12,15 @@ words   Always runs (All Leave does not skip it). Ticked words come from the
         out or bleep swears). Time match (ruling R34): words.subtitle_offset
         times the subs step's .srt against those words; choose_align uses it
         when the editor's align failed, or when it disagrees with the editor's
-        by more than 1 s over the subtitle (both logged to job.log); else the
-        editor's shift/drift. When the self-alignment replaces a failed align,
-        the subs step's ALIGN_NEED is removed from job.needs
-        (projects.remove_needs, no rev bump) and listed in needs_cleared (the
-        report step leaves it out). The hits get the chosen shift/drift, and
+        by more than 1 s over the subtitle (both logged to job.log, once, and
+        the need DISAGREE_NEED); else the editor's shift/drift. A used
+        self-alignment is written to scenefind's align.json cache (ruling
+        R35) so later scans use it. When it replaces a failed align, the subs
+        step's ALIGN_NEED is removed from job.needs (projects.remove_needs,
+        no rev bump) and listed in needs_cleared (the report step leaves it
+        out); if the scan step's sound-scan read the subtitle (not skipped,
+        sound notes > 0) the need SCAN_OFF_NEED (off by N.N s) takes its
+        place. The hits get the chosen shift/drift, and
         word_times.py then hears the hit windows (line +-1.5 s; skipped when
         there are no hits). Both results are cached in scratch/ with a .done
         marker naming movie and windows, so a resumed job does not hear them
@@ -27,14 +31,15 @@ words   Always runs (All Leave does not skip it). Ticked words come from the
         project.words (projects.set_words, no rev bump) and records {ok,
         ticked:{word: cat}, srt, shift, drift (the ones used), align:
         {align_source: editor|whisper|none, shift, drift, n_pairs, spread,
-        editor, self}, needs_cleared, hits, mutes, words, windows,
+        off, editor, self}, needs_cleared, hits, mutes, words, windows,
         whisper_words, unchecked, needs, notes}.
 Valid   ticked equals request.json's ticked words; srt equals the subs
         output; align/shift/drift/needs_cleared equal choose_align re-run on
         the subs output and the cached whole-film words; hits equals a
-        recount from that .srt; every hit index has exactly one row and that
-        row's word (and its form) is the hit's word; extra whisper-only rows
-        (hit null) are allowed; every subtitle-estimate row has its need;
+        recount from that .srt; the time-match needs are there; every hit
+        index has exactly one row and that row's word (and its form) is the
+        hit's word; extra whisper-only rows (hit null) are allowed; every
+        subtitle-estimate row has its need;
         words has the Plan 1 shape [{word, cat, t, end, muted}], one per mute.
 """
 import os
@@ -55,6 +60,8 @@ NO_WORDS = "no words ticked"
 ALIGN_SOURCES = ("editor", "whisper", "none")
 ALIGN_DISAGREE = 1.0   # s: self-alignment overrides the editor's when they differ more
 NOT_HEARD_NEED = "Swear at %s not heard: check"
+SCAN_OFF_NEED = "Sound-scan used unaligned subtitles (off by %.1f s): check scene times"
+DISAGREE_NEED = "Subtitle timing: editor and Whisper disagree by %.1f s; Whisper used"
 WHOLE_FILM = [[0.0, None]]
 
 
@@ -147,7 +154,50 @@ def choose_align(subs, lines, fit):
     use = own if source == "whisper" else ed
     return {"align_source": source, "shift": use["shift"], "drift": use["drift"],
             "n_pairs": own["n_pairs"] if own else 0, "spread": own["spread"] if own else None,
+            "off": round(disagreement(ed, own, lines), 3) if own else None,
             "editor": ed, "self": own}
+
+
+def scan_used_subtitles(scan):
+    """Did the scan step's sound-scan read the subtitle? (not skipped and > 0 sound notes;
+    no recorded scan output counts as yes)."""
+    if not isinstance(scan, dict):
+        return True
+    return "skipped" not in scan and bool(scan.get("sound_notes"))
+
+
+def align_needs(align, scan):
+    """(needs_cleared, needs) for the time match (ruling R35). A failed editor align that
+    the self-alignment replaced clears ALIGN_NEED; if the sound-scan read the unaligned
+    subtitle a narrower need says by how much. An editor match the self-alignment
+    overrode gets the disagreement need."""
+    if align["align_source"] != "whisper":
+        return [], []
+    if align["editor"]["failed"]:
+        return [ss.ALIGN_NEED], ([SCAN_OFF_NEED % align["off"]]
+                                 if scan_used_subtitles(scan) else [])
+    return [], [DISAGREE_NEED % align["off"]]
+
+
+def _scan_output(projdir):
+    try:
+        return ss._step_output(projdir, "scan")
+    except (cl.Invalid, StopIteration):
+        return None
+
+
+def cache_align(movie, srt, align):
+    """Write the self-alignment into scenefind's align.json (the format steps_scene.align
+    and scenefind read), so later scans use it."""
+    out = os.path.join(ss.FINDS_DIR, ss.finds_slug(movie))
+    try:
+        os.makedirs(out, exist_ok=True)
+        ss._write_json(os.path.join(out, "align.json"), {
+            "name": os.path.basename(srt), "shift": align["shift"], "drift": align["drift"],
+            "msg": "self-aligned from Whisper (%d word pairs, spread %.2f s)"
+                   % (align["n_pairs"], align["spread"])})
+    except OSError:
+        pass  # the cache only saves a later scan the misaligned subtitle
 
 
 def align_log(a):
@@ -182,18 +232,21 @@ def words_impl(projdir, req):
     film = _whisper_words(projdir, movie, WHOLE_FILM, "word-times-film") if cats else []
     align = choose_align(subs, lines, W.subtitle_offset(lines, film) if cats and lines else None)
     shift, drift = align["shift"], align["drift"]
-    cleared = []
+    cleared, align_need = align_needs(align, _scan_output(projdir))
     if align["align_source"] == "whisper":
-        projects.job_update(root, slug, log=align_log(align))
-        if align["editor"]["failed"]:
-            projects.remove_needs(root, slug, [ss.ALIGN_NEED])
-            cleared = [ss.ALIGN_NEED]
+        line = align_log(align)
+        if line not in ((projects.load(root, slug).get("job") or {}).get("log") or []):
+            projects.job_update(root, slug, log=line)  # once, also when the step resumes
+        cache_align(req["movie"], srt, align)
+        if cleared:
+            projects.remove_needs(root, slug, cleared)
+        ss.add_needs(root, slug, align_need)
     base = {"ok": True, "ticked": cats, "srt": srt, "shift": shift, "drift": drift,
             "align": align, "needs_cleared": cleared}
     if not cats:
         projects.set_words(root, slug, [])
         return dict(base, hits=0, mutes=[], words=[], windows=0, whisper_words=0, unchecked=0,
-                    needs=[], notes=NO_WORDS)
+                    needs=align_need, notes=NO_WORDS)
     rx = W.forms_regex(list(cats))
     hits = W.subtitle_hits(text, rx, shift, drift) if text is not None else []
     windows = W.hit_windows(hits)
@@ -204,6 +257,7 @@ def words_impl(projdir, req):
     projects.set_words(root, slug, found)
     needs = not_heard_needs(rows)
     ss.add_needs(root, slug, needs)
+    needs = align_need + needs
     unchecked = sum(1 for r in rows if r["unchecked"])
     extra = sum(1 for r in rows if r["hit"] is None)
     return dict(base, hits=len(hits), mutes=rows, words=found, windows=len(windows),
@@ -278,16 +332,16 @@ def _align_errors(data, subs, ticked, projdir):
     except (OSError, ValueError, TypeError, KeyError) as x:
         return ["cannot re-check the time match: %s" % x]
     e = []
-    for k in ("align_source", "shift", "drift", "n_pairs"):
+    for k in ("align_source", "shift", "drift", "n_pairs", "off"):
         if a.get(k) != want[k]:
             e.append("align %s %r, expected %r" % (k, a.get(k), want[k]))
     if (data.get("shift"), data.get("drift")) != (want["shift"], want["drift"]):
         e.append("shift/drift differ from the time match used")
-    cleared = data.get("needs_cleared")
-    should = [ss.ALIGN_NEED] if want["align_source"] == "whisper" and want["editor"][
-        "failed"] else []
-    if cleared != should:
+    should, need = align_needs(want, _scan_output(projdir))
+    if data.get("needs_cleared") != should:
         e.append("needs_cleared must be %r" % should)
+    if not (isinstance(data.get("needs"), list) and all(n in data["needs"] for n in need)):
+        e.append("needs must have the time-match lines %r" % need)
     return e
 
 
