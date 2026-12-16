@@ -337,7 +337,9 @@ class ValidatorTest(Base):
         good = [{"id": "m1", "status": "done", "reply": "Moved it.", "change": {"end": 12.5}},
                 {"id": "m1", "status": "done", "reply": "Kissing only.", "change": None},
                 {"id": "m1", "status": "done", "reply": "ok",
-                 "change": {"start": 1, "end": 2, "mode": "mute", "gain_db": -6}}]
+                 "change": {"start": 1, "end": 2, "mode": "mute", "gain_db": -6}},
+                {"id": "m1", "status": "done", "reply": "Please check.", "change": None,
+                 "needs_ed": True}]
         for a in good:
             cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [a]})
         bad = [{"id": "m1"},
@@ -347,7 +349,11 @@ class ValidatorTest(Base):
                {"id": "m1", "status": "done", "reply": "x", "change": {"by": "claude"}},
                {"id": "m1", "status": "done", "reply": "x", "change": {"end": "12"}},
                {"id": "m1", "status": "done", "reply": "x", "change": {"mode": 3}},
-               {"id": "m1", "status": "done", "reply": "x", "change": [1]}]
+               {"id": "m1", "status": "done", "reply": "x", "change": [1]},
+               {"id": "m1", "status": "done", "reply": "x", "change": {"mode": "fade"}},
+               {"id": "m1", "status": "done", "reply": "x", "change": None, "needs_ed": 1},
+               {"id": "m1", "status": "done", "reply": "x", "change": {"end": 3},
+                "needs_ed": True}]
         for a in bad:
             with self.assertRaises(cl.Invalid, msg=str(a)):
                 cl.record(self.projdir, STEP_NOTES, {"ok": True, "answers": [a]})

@@ -325,6 +325,7 @@ def scene_keys():
     with open(FILTERS_JSON, encoding="utf-8") as f:
         return tuple(json.load(f)["scenes"])
 NOTE_CHANGE_KEYS = ("start", "end", "mode", "gain_db")
+NOTE_MODES = ("cut", "mute", "blur", "pan")   # change.mode words (mark modes C M B P)
 
 
 def _check_review(a):
@@ -368,8 +369,12 @@ def _check_note(a):
             for k in ("start", "end", "gain_db"):
                 if k in ch and not _num(ch[k]):
                     e.append("change.%s must be a number" % k)
-            if "mode" in ch and not _text(ch["mode"]):
-                e.append("change.mode must be a string")
+            if "mode" in ch and ch["mode"] not in NOTE_MODES:
+                e.append("change.mode must be one of %s" % "/".join(NOTE_MODES))
+    if "needs_ed" in a and not isinstance(a["needs_ed"], bool):
+        e.append("needs_ed must be true or false")
+    if a.get("needs_ed") is True and ch is not None:
+        e.append("needs_ed: true goes with change: null")
     return e
 
 

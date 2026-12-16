@@ -52,6 +52,32 @@ review      claude_step.run_batched over the candidates (batches of 8) with
             recorded guides output), scene_actions. When every scene action
             is "leave" it records {ok, answers:[]} without asking and removes
             a stale scratch/review-ids.json (ruling R10).
+
+notes       (notes job) The marks are snapshot once per run in
+            scratch/notes-snapshot.json (taken under the lock with
+            projects.update_marks, which gives id-less marks an id; reused on
+            retry/restart). Items: snapshot marks with status "open" (the mark
+            tool's open notes: a note, an S/N mark, or pins): {id, mode
+            (word), start, end, by, note, reason?, pins?}. claude_step.run_batched (batches of 8,
+            prompts/notes.md, input movie) must answer every id; answers are
+            {id, status: "done", reply, change: null | {start?, end?, mode?,
+            gain_db?}, needs_ed?}. All answers go in ONE projects.update_marks
+            write, each touching only its own mark (by id):
+              - reply goes to mark.reply, status "done";
+              - change (mode word -> C/M/B/P) is applied to that mark only,
+                Ed's marks too (the prompt tells Claude to change his marks
+                only when his note asks); a new pan, or a blur without a
+                shape, adds a need line (Ed sets it in the mark tool);
+              - a mark that differs from the snapshot (Ed edited it after
+                sending notes) gets the reply but no change, plus the need
+                "Mark changed since notes were sent: m:ss" when a change was
+                given; it stays open if Ed rewrote its note;
+              - needs_ed: true (Claude could not act) or a change that gives
+                no valid span: reply only, status stays "open", a need line;
+              - an answer for a mark that is gone is dropped with a log line.
+            A mark already equal to its answered form (a restart after the
+            write) is left alone, so a rerun writes nothing twice.
+            Output {ok, answers, done, changed, open, dropped, needs}.
 """
 import json
 import os
@@ -512,6 +538,162 @@ def review_impl(projdir, req):
     return claude_step.run_batched("review", cands, "review", inputs, projdir)
 
 
+# ---- notes ----
+
+NOTE_MARK_MODES = {"cut": "C", "mute": "M", "blur": "B", "pan": "P"}
+MODE_WORDS = {"C": "cut", "M": "mute", "B": "blur", "P": "pan", "S": "sound note",
+              "N": "note", "D": "delete blur"}
+CHANGED_NEED = "Mark changed since notes were sent: %s"
+NOTE_NEED = "Note at %s: %s"
+BAD_CHANGE_NEED = "Note at %s: change not applied (%s): %s"
+PAN_NEED = "pan at %s: set the edge and centre in the mark tool"  # as steps_draft.pan_needs
+BLUR_NEED = "blur at %s: draw the blur in the mark tool"
+
+
+def mmss(t):
+    t = int(max(0, t)) if _num(t) else 0
+    return "%d:%02d" % (t // 60, t % 60)
+
+
+def is_open_note(m):
+    """An open request for the notes job: status "open", as the mark tool counts them
+    for Send notes (a note, an S/N mark, or pins; the job never sets status)."""
+    return isinstance(m, dict) and m.get("status") == "open"
+
+
+def note_item(m):
+    """What Claude is shown for one open note (no frames, times only)."""
+    it = {"id": m["id"], "mode": MODE_WORDS.get(m.get("mode"), m.get("mode")),
+          "start": m.get("start"), "end": m.get("end"),
+          "by": "claude" if m.get("by") == "claude" else "ed", "note": m.get("note") or ""}
+    if m.get("by") == "claude" and _text(m.get("reason")):
+        it["reason"] = m["reason"]
+    if m.get("pins"):
+        it["pins"] = m["pins"]
+    return it
+
+
+def notes_snapshot(projdir, root, slug):
+    """The marks as they were when this run first asked about the notes (kept in scratch)."""
+    path = _scratch(projdir, "notes-snapshot.json")
+    snap = _read_json(path)
+    if isinstance(snap, dict) and isinstance(snap.get("marks"), list):
+        return snap["marks"]
+    got = []
+
+    def fn(marks):  # update_marks gives id-less marks an id (written only if it did)
+        got[:] = marks
+        return marks
+    projects.update_marks(root, slug, fn)
+    _write_json(path, {"marks": got})
+    return got
+
+
+def _change_errors(m):
+    st, en = m.get("start"), m.get("end")
+    if not (_num(st) and _num(en) and st >= 0):
+        return "start and end must be seconds"
+    if m.get("mode") in ("C", "M", "B", "P") and not st < en:
+        return "end must be after start"
+    if not st <= en:
+        return "end must not be before start"
+    return None
+
+
+def answered(snap, a):
+    """(the snapshot mark with answer a applied, outcome, need line or None).
+
+    outcome: "changed", "done" or "open"."""
+    m = dict(snap, reply=a["reply"].strip())
+    at = mmss(snap.get("start"))
+    if a.get("needs_ed"):
+        m["status"] = "open"
+        return m, "open", NOTE_NEED % (at, m["reply"])
+    ch = a.get("change") or {}
+    if not ch:
+        m["status"] = "done"
+        return m, "done", None
+    new = dict(m, status="done")
+    for k in ("start", "end", "gain_db"):
+        if k in ch:
+            new[k] = ch[k]
+    if "mode" in ch:
+        new["mode"] = NOTE_MARK_MODES[ch["mode"]]
+        if new["mode"] in ("B", "P") and not isinstance(new.get("pts"), list):
+            new["pts"] = []
+    why = _change_errors(new)
+    if why:
+        m["status"] = "open"
+        return m, "open", BAD_CHANGE_NEED % (at, why, m["reply"])
+    need = None
+    if new["mode"] == "P" and snap.get("mode") != "P":
+        need = PAN_NEED % mmss(new["start"])
+    elif new["mode"] == "B" and not any(isinstance(q, dict) and q.get("w") for q in new["pts"]):
+        need = BLUR_NEED % mmss(new["start"])   # the blur step tracks only untouched claude marks
+    return new, "changed", need
+
+
+def apply_notes(root, slug, snapshot, answers, log):
+    """Write every answer in one locked update_marks; returns the outcome lists."""
+    snap = {m["id"]: m for m in snapshot if isinstance(m, dict) and m.get("id")}
+    res = {"done": [], "changed": [], "open": [], "dropped": [], "needs": []}
+
+    def fn(marks):
+        for k in res:
+            del res[k][:]
+        where = {m.get("id"): i for i, m in enumerate(marks) if isinstance(m, dict)}
+        for a in answers:
+            i = where.get(a["id"])
+            if i is None or a["id"] not in snap:
+                res["dropped"].append(a["id"])
+                continue
+            cur, before = marks[i], snap[a["id"]]
+            want, outcome, need = answered(before, a)
+            if cur == before or cur == want:   # untouched, or already applied (restart)
+                marks[i] = want
+            else:                              # Ed edited it after sending notes
+                outcome = "done"
+                marks[i] = dict(cur, reply=want["reply"])
+                if a.get("needs_ed"):
+                    outcome, need = "open", NOTE_NEED % (mmss(cur.get("start")), want["reply"])
+                    marks[i]["status"] = "open"
+                elif cur.get("note") != before.get("note"):
+                    outcome, need = "open", None   # his newer note still waits for an answer
+                else:
+                    marks[i]["status"] = "done"
+                    need = (CHANGED_NEED % mmss(before.get("start"))
+                            if a.get("change") else None)
+            res[outcome].append(a["id"])
+            if outcome == "changed":
+                res["done"].append(a["id"])
+            if need:
+                res["needs"].append(need)
+        return marks
+    projects.update_marks(root, slug, fn)
+    for i in res["dropped"]:
+        log("notes: answer for mark %s dropped: the mark no longer exists" % i)
+    return res
+
+
+def notes_impl(projdir, req):
+    root, slug = req["root"], req["slug"]
+    proj = projects.load(root, slug)
+    src = (proj.get("source") or {}).get("file")
+    movie = src if _text(src) else CONTAINER_IN + "/" + str(req.get("movie"))
+    snapshot = notes_snapshot(projdir, root, slug)
+    items = [note_item(m) for m in snapshot if is_open_note(m) and m.get("id")]
+    data = claude_step.run_batched("notes", items, "notes", {"movie": movie}, projdir)
+    if not items:
+        return dict(data, done=[], changed=[], open=[], dropped=[], needs=[],
+                    summary="no open notes")
+    res = apply_notes(root, slug, snapshot, data["answers"],
+                      lambda line: projects.job_update(root, slug, log=line))
+    add_needs(root, slug, res["needs"])
+    return dict(data, summary="%d notes answered, %d marks changed, %d left open, %d dropped"
+                % (len(items), len(res["changed"]), len(res["open"]), len(res["dropped"])),
+                **res)
+
+
 # ---- validators ----
 
 def _ok(data):
@@ -625,7 +807,7 @@ def validate_candidates(data, projdir):
 
 
 IMPLS = {"guides": guides_impl, "subs": subs_impl, "scan": scan_impl, "scan2": scan2_impl,
-         "candidates": candidates_impl, "review": review_impl}
+         "candidates": candidates_impl, "review": review_impl, "notes": notes_impl}
 VALIDATORS = {"guides": validate_guides, "subs": validate_subs, "scan": validate_scan,
               "scan2": validate_scan2, "candidates": validate_candidates}
 
@@ -633,7 +815,7 @@ VALIDATORS = {"guides": validate_guides, "subs": validate_subs, "scan": validate
 def register(register_impl):
     """Install the impls (via the runner's register_impl) and validators.
 
-    The review validator comes from claude_step.register_validators()."""
+    The review and notes validators come from claude_step.register_validators()."""
     for sid, fn in IMPLS.items():
         register_impl(sid, fn)
     for sid, fn in VALIDATORS.items():

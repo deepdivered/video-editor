@@ -380,7 +380,13 @@ def slow(projdir, req):
     open(started, "w").close()
     time.sleep(30)
 
-runner.register_impl("notes", slow)
+_load = runner._load_impls
+
+def load_then_slow():  # the real impls load in main(); the slow stand-in replaces notes
+    _load()
+    runner.register_impl("notes", slow)
+
+runner._load_impls = load_then_slow
 sys.exit(runner.main(["--once", "--root", root]))
 """
 
