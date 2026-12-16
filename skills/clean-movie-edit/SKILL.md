@@ -13,7 +13,7 @@ First read the Project doc claude/project-rules.md (rules + file index). Full de
 - Confirm with Ed before deleting anything, even if he says delete: give the exact file name and what it is, then wait for his yes.
 - One heavy job at a time on hal9000 (renders, Whisper, scans, sound separation). Check what is running first.
 - Never touch Jellyfin or the library. Work in scratch folders. Render to a NEW file name and keep the old one until Ed approves.
-- Ed does not want to see nudity: check frames yourself and report times only.
+- Ed does not want to see nudity: check frames yourself; never show him nude frames. Reports may describe what is on screen (Ed, 2026-12-16).
 - Concise, batch questions, no extra work. Links clickable, never in code blocks. No undo commands for the hal9000 connector.
 
 ## What counts (Ed's rules)

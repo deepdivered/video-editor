@@ -33,7 +33,7 @@ Ed wants a Start job option where Claude also does Ed's review step: the work Cl
 - C: Claude reviews in chat instead (what was done by hand today). Rejected: not a button Ed can press, and it needs a chat.
 
 ## Constraints
-- Times only: no line, note or reason describes nudity or bodies (reasons.clean_story).
+- (Ed 2026-12-16, later) Descriptions allowed: lines, notes and reasons may say what is on screen. Claude still checks frames itself and never shows Ed nude frames.
 - One heavy job at a time (guard); Claude steps use the existing claude_step runner and retry rules.
 - A lucky job never deletes Ed's own marks (by "ed"), and never changes a mark Ed has set OK or done.
 - Approve & render stays Tailscale-only and needs no lucky flag. Auto render queues the request from the runner, never from the page.

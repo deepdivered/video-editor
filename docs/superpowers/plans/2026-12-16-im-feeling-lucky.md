@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Times only: no line, note, reason or log describes nudity or bodies; every Claude-written note goes through `reasons.clean_story`.
+- (Changed by Ed 2026-12-16: lines and notes may describe what is on screen; Ed is never shown nude frames.) Every Claude-written note goes through `reasons.clean_story` (length and empty checks).
 - A lucky job never changes or deletes a mark with `by` other than `"claude"`, nor any mark with status `"ok"` or `"done"`.
 - Unsure = cut (Ed). The report lists each unsure cut.
 - Checkbox copy is exactly "I'm feeling lucky" and "Auto render". Both are off every time the Start job picker opens, and Auto render shows only while I'm feeling lucky is ticked.

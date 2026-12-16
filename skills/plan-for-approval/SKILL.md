@@ -5,7 +5,7 @@ description: "Use before any render: present Ed's edit plan in plain words (time
 
 # Plan for Ed's approval
 
-First read claude/project-rules.md. Ed should not need to know any times or tools. Never start a render before he approves the list. Ed does not want to see nudity: describe scenes in neutral words, times only.
+First read claude/project-rules.md. Ed should not need to know any times or tools. Never start a render before he approves the list. Ed does not want to see nudity: never show him nude frames; describing what is on screen is fine (Ed, 2026-12-16).
 
 ## Format (concise, batched into ONE message)
 - Lead with the result in one line: what the new file will be and its approximate length.
