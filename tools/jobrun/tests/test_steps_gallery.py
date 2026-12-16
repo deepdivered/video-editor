@@ -392,6 +392,22 @@ class Fixes(Base):
         self.assertLessEqual(len(g["frames"]), 400)
         self.assertTrue(all(f.get("thinned") is True for f in g["frames"]))
 
+    def test_movie_falls_back_to_request_movie(self):
+        # as steps_lucky._movie: source.file, else /videos/in/<req movie>
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}])
+        path = os.path.join(self.root, self.slug, "project.json")
+        with open(path) as f:
+            proj = json.load(f)
+        del proj["source"]
+        with open(path, "w") as f:
+            json.dump(proj, f)
+        out = self.run_steps(self.req(movie="Film (2001).mkv"))
+        self.assertTrue(out["gallery_publish"]["id"])
+        self.assertEqual({m for m, _ in self.grabs}, {"/videos/in/Film (2001).mkv"})
+        self.assertEqual(G._movie({"movie": "x.mkv"}, {"source": {"file": SRC}}), SRC)
+        with self.assertRaises(cl.Stop):
+            G._movie({}, {})
+
     def test_new_gallery_replaces_old_gallery_ready_line(self):
         self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}],
                          needs=["Gallery ready: https://old/x/index.html", "Other"])

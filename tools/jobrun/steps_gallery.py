@@ -310,7 +310,7 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
 def build_gallery(projdir, req, frames, question, render_button, kind=KIND):
     """Grab, blur and publish one gallery's files (no project change)."""
     proj = projects.load(req["root"], req["slug"])
-    movie = _movie(proj)
+    movie = _movie(req, proj)
     gid = _gid(req["slug"], projdir, kind)
     got, size = grab(projdir, gid, movie, gallery.cap(frames))
     final = blur(projdir, gid, got, size, step_id="gallery_%s_blur" % kind)
@@ -321,11 +321,18 @@ def build_gallery(projdir, req, frames, question, render_button, kind=KIND):
 
 # ---- the gallery job's steps ----
 
-def _movie(proj):
+CONTAINER_IN = "/videos/in"
+
+
+def _movie(req, proj):
+    """The film as steps_lucky._movie finds it: source.file, else /videos/in/<req movie>."""
     src = (proj.get("source") or {}).get("file") if isinstance(proj.get("source"), dict) else None
-    if not (isinstance(src, str) and src.strip()):
-        raise cl.Stop(["the project has no source film"])
-    return src
+    if isinstance(src, str) and src.strip():
+        return src
+    name = req.get("movie")
+    if isinstance(name, str) and name.strip():
+        return CONTAINER_IN + "/" + name
+    raise cl.Stop(["the project has no source film"])
 
 
 def _recorded(projdir, step_id):
@@ -354,7 +361,7 @@ def _question(req, frames):
 
 def gallery_frames_impl(projdir, req):
     proj = projects.load(req["root"], req["slug"])
-    movie = _movie(proj)
+    movie = _movie(req, proj)
     length = film_length(movie)
     if not length:
         raise cl.Invalid(["could not read the film's length: %s" % movie])
@@ -489,7 +496,7 @@ def gallery_apply_impl(projdir, req):
                "render": render, "summary": RESTART_LINE}
         _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
         return _finish_apply(root, slug, gid, out)
-    movie = _movie(proj)
+    movie = _movie(req, proj)
     length = film_length(movie)
     if not length:
         raise cl.Invalid(["could not read the film's length: %s" % movie])
