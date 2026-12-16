@@ -566,3 +566,16 @@ test('canRetry: only a job that needs you gets the Retry button (I5)', () => {
   for (const s of ['running', 'queued', 'ready', 'notes queued', '', undefined]) assert.equal(RV.canRetry({state: s}), false, s);
   assert.equal(RV.canRetry(null), false);
 });
+
+test('reapply: an id-less mark the job changed is not kept twice or reported kept (re-review)', () => {
+  const B = (kw = {}) => Object.assign({mode: 'B', start: 100, end: 105, by: 'claude', pts: []}, kw);
+  const server = [B({id: 'mb1', unsure: true})];
+  let r = RV.reapply([B()], [B({end: 108})], server);                    // edit of the id-less mark
+  assert.equal(r.ok, false); assert.match(r.why, /changed the same mark/);
+  r = RV.reapply([B()], [], server);                                    // delete of it
+  assert.equal(r.ok, false); assert.match(r.why, /changed the same mark/);
+});
+
+test('pollAction never reloads onto an older server rev (re-review)', () => {
+  assert.equal(RV.pollAction({rev: 5, dirty: false, busy: true}, {rev: 4, job: {state: 'ready'}}), 'status');
+});

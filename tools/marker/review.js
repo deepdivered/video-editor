@@ -87,8 +87,9 @@ var RV = (function () {
   // just finished, and nothing is unsaved; else only 'status' (an unsaved change gets the 409).
   function pollAction(local, server) {
     var newer = typeof server.rev === 'number' && server.rev > local.rev;
+    var older = typeof server.rev === 'number' && server.rev < local.rev;  // a stale read: never go back
     var finished = !!local.busy && !jobBusy(server.job);
-    return (newer || finished) && !local.dirty ? 'reload' : 'status';
+    return (newer || finished) && !older && !local.dirty ? 'reload' : 'status';
   }
   // The mark tool's job line offers Retry only for a job stopped with "needs you" (I5).
   function canRetry(j) { return !!(j && j.state === 'needs you'); }
