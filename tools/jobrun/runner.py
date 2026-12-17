@@ -758,6 +758,18 @@ def _applied_render(projdir):
     return data.get("gallery") if isinstance(data, dict) and data.get("render") is True else None
 
 
+def _applied_follow_up(projdir):
+    """The apply job's follow-up gallery {render_button} when an edge went past the last frame
+    Ed saw, else None."""
+    try:
+        with open(cl.out_path(projdir, cl.APPLY_STEPS[0]), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    f = data.get("follow_up") if isinstance(data, dict) else None
+    return f if isinstance(f, dict) else None
+
+
 def run_once(root, impl=None, **opts):
     """Process at most one request.
 
@@ -818,6 +830,11 @@ def run_once(root, impl=None, **opts):
             gid = _applied_render(projdir)
             if gid:
                 _auto_render(root, slug, extra={"gallery": gid})
+            follow = _applied_follow_up(projdir)
+            if follow is not None:   # Ed 12-17: the edge goes on past what he saw
+                projects.queue_request(root, "gallery", slug, {
+                    "scope": "edges", "render_button": follow.get("render_button") is True,
+                    "prev_state": "ready"})
         if result == "done" and kind == "lucky":
             mode = cl.mode_of(body)
             if mode == "lucky":

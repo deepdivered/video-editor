@@ -826,7 +826,8 @@ class WaitingTest(Base):
 
         # the Render click (a new gallery): the same chain, then the render is queued with its id
         rid2 = "test-movie-review-20261216T140000Z"
-        self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]}, rid=rid2,
+        self.review(answer={"render": True, "frames": [{"t": 104.5, "choice": "skip"},
+                                                       {"t": 105.0, "choice": "keep"}]}, rid=rid2,
                     render_button=True)
         import shutil   # both applies are stamped in the same second here: same run folder name
         shutil.rmtree(os.path.join(self.root, self.slug, "runs"))
@@ -838,6 +839,33 @@ class WaitingTest(Base):
             body = json.load(f)
         self.assertEqual(body["gallery"], rid2)
         self.assertEqual(self.job()["state"], "render queued")
+
+    def galleries(self):
+        return [n for n in self.in_queue() if n.endswith("-gallery.json")]
+
+    def test_not_clean_at_the_last_frame_shown_queues_one_more_edge_gallery(self):
+        # Ed 12-17: the bad part went on past what he saw: ask again, render waits for it
+        self.review(answer={"render": True, "frames": [{"t": 104.5, "choice": "skip"},
+                                                       {"t": 105.0, "choice": "skip"}]},
+                    render_button=True)
+        runner.watch(self.root)
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(self.renders(), [])
+        self.assertEqual(len(self.galleries()), 1)
+        with open(os.path.join(self.qd, self.galleries()[0])) as f:
+            body = json.load(f)
+        self.assertEqual((body["scope"], body["render_button"]), ("edges", True))
+        self.assertIn("Gallery: the cut goes on past the last frame you saw at 1:45.0; "
+                      "one more edge gallery queued", self.job()["log"])
+
+    def test_clean_at_the_last_frame_shown_needs_no_more_gallery(self):
+        self.review(answer={"frames": [{"t": 104.5, "choice": "skip"},
+                                       {"t": 105.0, "choice": "keep"}]})
+        runner.watch(self.root)
+        res, _ = self.run_apply()
+        self.assertEqual(res, "done")
+        self.assertEqual(self.galleries(), [])
 
     def test_forged_render_without_button_does_not_render(self):
         self.review(answer={"render": True, "frames": [{"t": 105.0, "choice": "skip"}]})

@@ -17,6 +17,12 @@ class T(unittest.TestCase):
         with open(f) as fh: self.assertEqual(json.load(fh), {'a': 1})
         self.assertEqual(os.listdir(self.root), ['x.json'])
 
+    def test_verdict_is_the_nearest_answer(self):
+        p = {'ed_verdicts': [{'t': 10.0, 'choice': 'keep'}, {'t': 10.5, 'choice': 'skip'}]}
+        self.assertEqual(P.verdict(p, 10.1), 'keep')
+        self.assertEqual(P.verdict(p, 10.4), 'skip')
+        self.assertIsNone(P.verdict(p, 11.0))
+
     def test_ed_verdicts_newest_wins_and_clean_spans(self):
         # Ed 2026-12-17: his Clean / Not clean is final; kept per film time, newest wins
         slug = P.new_project(self.root, 'A.mp4', {})['slug']

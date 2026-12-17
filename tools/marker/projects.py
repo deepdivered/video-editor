@@ -436,6 +436,12 @@ def answered(proj, t):
     return any(abs(v['t'] - t) <= ANSWERED for v in _verdicts(proj))
 
 
+def verdict(proj, t):
+    """Ed's answer ('keep'/'skip') for the frame nearest film time t within ANSWERED, else None."""
+    near = [v for v in _verdicts(proj) if abs(v['t'] - t) <= ANSWERED and v.get('choice') in ('keep', 'skip')]
+    return min(near, key=lambda v: abs(v['t'] - t))['choice'] if near else None
+
+
 def clean_spans(proj):
     """Film spans Ed marked Clean (each Keep frame +-CLEAN_PAD, touching ones joined)."""
     out = []

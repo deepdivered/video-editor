@@ -315,6 +315,37 @@ class AskEd(Base):
             runner.IMPLS["ask_ed"](self.projdir, self.req)
         self.assertEqual(len(self.builds), 2)
 
+    def ask_frames(self):
+        from jobrun import gallery
+        items = [{"id": "f", "start": 10, "end": 12}, {"id": "l", "start": 50, "end": 60}]
+        return gallery.ask_frames(items, 600.0)
+
+    def test_ask_ed_leaves_out_frames_ed_answered(self):
+        # Ed 12-17: never asked again; his earlier answers count for the frames left out
+        self.review_with_unsure()
+        projects.add_verdicts(self.root, self.slug, [
+            {"t": f["t"], "choice": "skip"} for f in self.ask_frames() if f["mark_id"] == "l"])
+        with self.assertRaises(cl.Paused) as cm:
+            runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.assertEqual({f["mark_id"] for f in self.builds[0]["frames"]}, {"f"})
+        self.answer(cm.exception.gallery_id, lambda fr: "keep")
+        data = self.run_step("ask_ed")
+        self.assertFalse([l for l in data["lines"] if "not fully answered" in l], data["lines"])
+        ms = {m["id"]: m for m in self.marks()}
+        self.assertTrue(ms["l"]["touched"])           # decided by Ed's earlier Not clean
+        self.assertLessEqual(ms["l"]["start"], 50.0)
+
+    def test_ask_ed_everything_answered_makes_no_gallery(self):
+        self.review_with_unsure()
+        projects.add_verdicts(self.root, self.slug, [
+            {"t": f["t"], "choice": "keep" if f["mark_id"] == "f" else "skip"}
+            for f in self.ask_frames()])
+        data = runner.IMPLS["ask_ed"](self.projdir, self.req)
+        self.assertEqual(self.builds, [])
+        self.assertEqual((data["ok"], data["asked"]), (True, 2))
+        self.assertFalse([l for l in data["lines"] if "not fully answered" in l], data["lines"])
+        self.assertEqual(runner.IMPLS["ask_ed"](self.projdir, self.req), data)   # never twice
+
     def test_ask_ed_applies_answer_on_resume(self):
         self.review_with_unsure()
         with self.assertRaises(cl.Paused) as cm:

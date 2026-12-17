@@ -569,6 +569,22 @@ def _finish_apply(root, slug, gid, out):
 RESTART_LINE = "Gallery answer was applied before a restart"
 
 
+def past_last_frame(frames, answer):
+    """Film times of the outermost frame shown on an edge (earliest before a start, latest
+    after an end) that Ed answered Not clean: the bad part may go on past it."""
+    chosen = {round(float(r["t"]), 3): r.get("choice") for r in (answer or {}).get("frames") or []
+              if isinstance(r, dict) and isinstance(r.get("t"), (int, float))}
+    outer = {}
+    for f in frames:
+        side, t = f.get("side"), f.get("t")
+        if side not in ("start", "end") or not isinstance(t, (int, float)):
+            continue
+        k = (f.get("mark_id"), side)
+        if k not in outer or (t < outer[k] if side == "start" else t > outer[k]):
+            outer[k] = t
+    return sorted(t for t in outer.values() if chosen.get(round(float(t), 3)) == "skip")
+
+
 def gallery_apply_impl(projdir, req):
     """apply_answer on the live marks in one update_marks; Ed-changed C marks get touched.
     Output {ok, gallery, lines, needs, render}; kept in scratch/gallery/apply.json first, so a
@@ -618,8 +634,17 @@ def gallery_apply_impl(projdir, req):
     projects.add_verdicts(root, slug, answer.get("frames"))   # final: never asked again
     lines = got["lines"]
     needs = [l for l in lines if l.startswith("Marks changed")]
+    past = past_last_frame(frames, answer) if shown.get("kind") == KIND else []
+    follow = None
+    if past:
+        # Ed 12-17: Not clean on the last frame he saw: the edge is not found yet, so one more
+        # edge gallery (only frames he has not answered); a render waits for that one's Send
+        follow = {"render_button": render or shown.get("render_button") is True}
+        render = False
+        lines = lines + ["Gallery: the cut goes on past the last frame you saw at %s; "
+                         "one more edge gallery queued" % ", ".join(gallery.ts(t) for t in past)]
     out = {"ok": True, "gallery": gid, "lines": lines, "needs": needs,
-           "render": render,
+           "render": render, "follow_up": follow,
            "summary": "%d change%s from the gallery" % (len(lines), "" if len(lines) == 1 else "s")}
     _write_atomic(recp, json.dumps({"out": out}, ensure_ascii=False))
     if needs:

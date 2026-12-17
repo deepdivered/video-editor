@@ -274,20 +274,42 @@ def _ask(step_id, projdir, req):
         return rec["out"]
     gid = rec.get("gallery_id")
     gdir = os.path.join(steps_gallery.SHOW_ROOT, gid) if isinstance(gid, str) and gid else None
-    if gdir is None or not os.path.isdir(gdir):
-        movie = _movie(req, projects.load(root, slug))
+    if not rec.get("prior_only") and (gdir is None or not os.path.isdir(gdir)):
+        proj = projects.load(root, slug)
+        movie = _movie(req, proj)
         length = steps_gallery.film_length(movie)
         if not length:
             raise cl.Invalid(["could not read the film's length: %s" % movie])
-        res = steps_gallery.build_gallery(projdir, req, gallery.ask_frames(items, length),
-                                          QUESTION, False, kind="ask")
-        _write(path, {"gallery_id": res["id"], "url": res["url"], "length": length})
-        raise cl.Paused(res["id"])
-    answer = _read(os.path.join(gdir, "answer.json"))
-    if answer is None:
-        raise cl.Paused(gid)
-    shown = _read(os.path.join(gdir, "gallery.json")) or {}
-    frames = [f for f in shown.get("frames") or [] if isinstance(f, dict)]
+        every = gallery.ask_frames(items, length)
+        # Ed 12-17: a frame he already answered is never asked again; that answer counts
+        prior = [{"t": f["t"], "choice": projects.verdict(proj, f["t"])} for f in every
+                 if projects.verdict(proj, f["t"])]
+        done_t = {p["t"] for p in prior}
+        ask = [f for f in every if f["t"] not in done_t]
+        if not ask:
+            rec = {"gallery_id": "ask-prior-%s" % step_id, "length": length, "prior_only": True,
+                   "frames": every, "prior": prior}
+            _write(path, rec)
+        else:
+            res = steps_gallery.build_gallery(projdir, req, ask, QUESTION, False, kind="ask")
+            _write(path, {"gallery_id": res["id"], "url": res["url"], "length": length,
+                          "frames": every, "prior": prior})
+            raise cl.Paused(res["id"])
+        gid = rec["gallery_id"]
+    prior = [p for p in rec.get("prior") or [] if isinstance(p, dict)]
+    if rec.get("prior_only"):
+        answer, frames = {"frames": []}, [f for f in rec.get("frames") or [] if isinstance(f, dict)]
+    else:
+        answer = _read(os.path.join(gdir, "answer.json"))
+        if answer is None:
+            raise cl.Paused(gid)
+        shown = _read(os.path.join(gdir, "gallery.json")) or {}
+        frames = [f for f in shown.get("frames") or [] if isinstance(f, dict)]
+        if rec.get("frames"):   # the frames left out (answered before) are part of the question
+            have = {f.get("t") for f in frames}
+            frames = frames + [f for f in rec["frames"] if isinstance(f, dict) and f.get("t") not in have]
+    new_rows = list(answer.get("frames") or [])
+    answer = dict(answer, frames=new_rows + prior)
     proj = projects.load(root, slug)
     if projects.applied(proj, gid):   # killed after the marks write (token, never rev)
         out = {"ok": True, "asked": len(items), "gallery": gid,
@@ -313,7 +335,7 @@ def _ask(step_id, projdir, req):
         return after
     base = {k: v for k, v in rec.items() if k != "out"}
     projects.update_marks(root, slug, fn, token=gid)   # the token is written with the marks
-    projects.add_verdicts(root, slug, answer.get("frames"))   # Ed's word is final
+    projects.add_verdicts(root, slug, new_rows)   # Ed's word is final
     out = {"ok": True, "asked": len(items), "gallery": gid, "lines": got["lines"],
            "needs": got["needs"], "summary": "%d asked, answer applied" % len(items)}
     return _done(root, slug, path, base, gid, out)
