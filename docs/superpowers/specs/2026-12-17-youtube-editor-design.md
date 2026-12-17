@@ -1,0 +1,91 @@
+# YouTube editor — design (2026-12-17)
+
+## Intent
+Ed makes his own YouTube videos by **telling Claude what he wants in chat**. Claude builds the edit.
+A web page exists **only for the moments Ed's eyes or taste are needed** (order, approve, pick, point),
+the same idea as the movie editor's gallery. Everything else is dictated. Nothing full-size is rendered
+without Ed's OK.
+
+## Goals
+- Inputs Ed starts from (any mix):
+  1. Ed talking to camera (one recording, cut down, then covered with B-roll and text).
+  2. Several clips to join, in an order Ed sets.
+  3. Green-screen recording (background swapped).
+  4. Split layout: Ed on one side, an image or text on the other.
+- Building blocks (from the old Cockpit's feature set): B-roll over a line while Ed's voice keeps
+  playing; picture pans (Ken Burns) for images; intro and outro; text on screen (titles, lower thirds,
+  side text, captions); music with dip under speech; cuts from the transcript.
+- B-roll sources: Ed's own folder first (`/srv/mergerfs/storage/storage/videos/library/broll`), then
+  free / open-use stock video clips (downloaded into a library folder, licence and source kept with each
+  clip).
+- Outputs: long 16:9 video, plus Shorts (9:16) cut from it when Ed asks.
+
+## The feedback page (only these five things)
+1. **Order clips** — Ed drags his clips (and inserted pictures) into order before the first build.
+2. **Preview** — a low-res cut of the whole edit with a numbered list of items (each B-roll, text,
+   pan, intro/outro, cut). Per item: OK, Redo, or a note (with a time).
+3. **Picks** — when it is taste, 2–3 options side by side (B-roll clips, text styles, music,
+   thumbnail); Ed taps one.
+4. **Tap on a frame** — on a still: where text sits, a pan's start and end box, which side Ed is on
+   in a split, where Ed sits over a green-screen background.
+5. **Render** — one button; only this makes the full-size file.
+- Each page shows on top what kind of check it is and what to look for (Ed's rule from the gallery).
+- Send → Claude gets an alert (watcher) and keeps working; Ed's answers are final and never re-asked.
+- Works on Ed's phone over Tailscale; big buttons, one line of nav, gap between nav and bulk buttons.
+
+## Non-goals
+- No editing controls on the page (no timeline, no sliders, no settings screens). Changes are dictated.
+- Not a replacement for the Video Cockpit or the movie editor; both stay as they are.
+- No paid AI services, no uploading to YouTube (later, separately, if Ed asks).
+
+## Anti-goals (a failure even if it works)
+- The page grows into a control panel.
+- A full-size render happens without Ed's Render tap.
+- Ed is asked the same thing twice.
+- B-roll without a known free/open licence ends up in a video.
+
+## Constraints
+- Runs on hal9000. Own systemd service and own port, reachable over Tailscale only for anything that
+  starts work (same trusted-header rule as the mark tool). One heavy job at a time, `nice -n 19`; check
+  RAM after starting (swap has been full).
+- Renders inside the existing `video-editor` container (FFmpeg 7.1, Blender 4.3, MLT); originals are
+  never touched, outputs get new names (`<title> - YT.mp4`, then `YT 2`…), Shorts `<title> - Short N.mp4`.
+- Secrets (any stock-site API keys) in `/portainer/Files/AppData/Config/video-editor/secrets/`.
+- Tests first; deploy only when idle; backups + an undo for each server change.
+
+## Approaches considered
+- A. Fold it into the movie editor's pages. Not picked: a different job needs its own page.
+- B. A Claude mode inside the old Cockpit page. Fights "no controls on the page". Not picked.
+- C. A new app from scratch. Not picked: rebuilds what already works.
+- **Picked (Ed 2026-12-17): its own job and its own page, reusing what is already built.**
+  "Reuse and things you made, but this is a different job and does not need the same GUI."
+
+## How (decided)
+- Its own page (designed for these five feedback moments, not the gallery's layout) and its own job
+  kind, but reusing the built pieces: the job runner (tools/jobrun: queue, one job at a time, steps,
+  resume, Needs lines), the Send → alert → watcher flow, "Ed's answers are final" (stored per item,
+  never re-asked), the lanshow way of publishing a page over Tailscale, and the Cockpit's proven render
+  code (captions, green screen, insert box, music dip, pans, Blender title, B-roll finder).
+- An edit is one project file (`edit.json`): sources, order, segments/cuts, overlays (B-roll, text,
+  pan, split, green screen), music, intro/outro, Ed's answers. Claude changes it from Ed's dictation;
+  the page only reads it and posts Ed's answers.
+- Renders in the `video-editor` container.
+
+## Settled after the builder check (2026-12-17)
+- Licences (Ed): only clips that need **no credit** — public domain, CC0, Pexels/Pixabay-style. CC-BY and
+  anything with an unknown licence are filtered out. Each downloaded clip keeps its source URL and licence
+  next to it. Ed's own `library/broll` clips are always allowed.
+- Music (Ed): his `videos/library/music` folder first (38 files today), plus free music that needs no
+  credit (same rule), each new track offered as a Pick.
+- Recordings (my call): Ed drops them in `videos/in` (as with the Cockpit); no upload on the page.
+  Finished files go to `videos/out`; projects live in the work folder, one folder per video.
+- Access (my call): the whole page is tailnet-only (it shows raw footage); Send and Render also need the
+  Tailscale login header like the mark tool.
+- Intro / outro / text look (my call): from `library/intro`, `library/outro` (and `photos`, `stickers`);
+  text styles are offered as Picks the first time and then remembered as defaults.
+- Shorts (my call): each Short is its own job with its own preview and Render tap; the 9:16 crop follows
+  Ed's face (Cockpit face-follow), and asks for a tap on a frame where he is off-centre (split, green screen).
+
+## Left to the builder
+- Exact file layout, edit.json fields, page markup, the low-res preview size, how stock clips are
+  searched (which free sites), queue mechanics inside the new app.
