@@ -90,6 +90,7 @@ body.rvj-on{overflow:hidden}
 #bar .row{display:flex;flex-wrap:wrap;gap:5px;flex:1 1 100%;align-items:center}
 #bar #rtr button{flex:1 1 0}#bar #rtr #pp{flex:2 1 0;font-weight:700}
 #bar #rmode button{flex:1 1 auto;padding:7px 6px}
+#rmode .ic{display:block;font-size:22px;line-height:1.1}#rmode .iw{display:block;font-size:11px}
 #bar #redit button{flex:1 1 auto;padding:7px 5px}#bar #redit #en{margin-right:6px}
 #tools .thelp{color:#9aa3af;font-size:13px;flex:1 1 100%}
 #dpad{display:inline-flex;gap:5px;flex-wrap:wrap}
