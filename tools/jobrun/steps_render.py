@@ -277,6 +277,15 @@ def fix_lines(fixes, n=2):
     return out
 
 
+def _clean_stop(clean, src):
+    """Where a cut extended from src must stop: the start of the first span Ed marked Clean."""
+    end = src + EXTEND
+    for a, b in clean:
+        if a < end and b > src:
+            end = min(end, max(src, a))
+    return round(end, 3)
+
+
 def apply_fixes(marks, fixes, dur):
     """A new snapshot: the marks with the fixes applied (never the live marks)."""
     out = [dict(m) for m in marks]
@@ -287,7 +296,7 @@ def apply_fixes(marks, fixes, dur):
     for k, f in enumerate(fixes, 1):
         if f.get("kind") == "extend":
             out.append({"id": "fix-%d" % k, "mode": "C", "start": f["src"],
-                        "end": round(min(dur, f["src"] + EXTEND), 3), "by": "claude",
+                        "end": round(min(dur, f.get("end") or f["src"] + EXTEND), 3), "by": "claude",
                         "unsure": True, "conf": 0.5, "fix": "join",
                         "reason": reasons.reason(f.get("category") or "nudity",
                                                  "check the edges")})
@@ -686,6 +695,7 @@ def _check_joins(projdir, req):
     if not js:
         return dict(base, asked=[], answers=[], failed=[], fixes=[], summary="no joins")
     folder = os.path.join(projdir, "scratch", JOINS)
+    clean = projects.clean_spans(projects.load(req["root"], req["slug"]))
     items, failed, fixes = [], [], []
     for j in js:
         frames = grab_frames(r["file"], join_times(j["out"], length),
@@ -709,9 +719,13 @@ def _check_joins(projdir, req):
         if a is None:
             failed.append("%s: could not be checked" % at)
         elif not a["ok"]:
-            failed.append("%s: %s" % (at, a["issue"]))
-            if a["issue"] in FIXABLE_JOIN:
+            end = _clean_stop(clean, j["src"])
+            kept = a["issue"] in FIXABLE_JOIN and end <= j["src"] + 0.04   # Ed's word is final
+            failed.append("%s: %s%s" % (at, a["issue"], ": you kept this part" if kept else ""))
+            if a["issue"] in FIXABLE_JOIN and not kept:
                 fix = {"kind": "extend", "src": j["src"]}
+                if end < j["src"] + EXTEND:
+                    fix["end"] = end
                 cat = cut_category(ctx["marks"], *cut_of.get(j["src"], (j["src"], j["src"])))
                 if cat:
                     fix["category"] = cat

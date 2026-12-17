@@ -610,6 +610,28 @@ class CheckTest(Base):
         fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
         self.assertEqual(approval.merged_cuts(fixed, "25/1", 0.0), [[10.0, 20.52]])  # on the grid
 
+    def test_join_leak_into_ed_clean_is_not_extended(self):
+        # Ed marked film 20.2 Clean (19.95-20.45): the leak is a line, the cut is not extended
+        self.steps_to("check_mutes")
+        self.write_project(marks=self.live_marks, rev=7, ed_verdicts=[{"t": 20.2, "choice": "keep"}])
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "leaked picture", "conf": 0.8}}])
+        data = self.step("check_joins")
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["failed"], ["Join at file 0:10 (film 0:20): leaked picture: "
+                                          "you kept this part"])
+
+    def test_join_extend_stops_at_ed_clean(self):
+        # Ed's Clean starts at 20.25 (20.5 keep): the cut grows only up to it
+        self.steps_to("check_mutes")
+        self.write_project(marks=self.live_marks, rev=7, ed_verdicts=[{"t": 20.5, "choice": "keep"}])
+        self.claude([{"answer_all": True,
+                      "answer": {"ok": False, "issue": "leaked picture", "conf": 0.8}}])
+        data = self.step("check_joins")
+        self.assertEqual(data["fixes"], [{"kind": "extend", "src": 20.0, "end": 20.25}])
+        fixed = R.apply_fixes(self.req["marks"], data["fixes"], DUR)
+        self.assertEqual(fixed[-1]["end"], 20.25)
+
     def test_join_jump_is_reported_not_fixed(self):
         self.steps_to("check_mutes")
         self.claude([{"answer_all": True,
