@@ -58,6 +58,11 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   (44 px hit area) that snap word by word; start/end ◀ ▶ nudge one word per tap; pinch zooms the words.
   Picture boxes: quick buttons (Left half, Right half, Full screen, Lower third, Top) first; the selected
   box shows finger-sized corner handles; snaps to edges and centre lines.
+  Neighbours (Ed 2026-12-17): only the selected block/box has handles; handles sit just inside their own
+  block when it touches another; touching blocks also get one shared-edge handle that moves the boundary
+  (one longer, the other shorter, no gap/overlap); tiny blocks get handles outside them; tapping where
+  things overlap cycles the selection (selected name shown above the timeline); picture boxes snap to
+  each other's edges so side-by-side pictures line up.
 - **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
   message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
   [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
