@@ -88,7 +88,8 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   next to it. Ed's own `library/broll` clips are always allowed.
 - Music (Ed): his `videos/library/music` folder first (38 files today), plus free music that needs no
   credit (same rule), each new track offered as a Pick.
-- Recordings (my call): Ed drops them in `videos/in` (as with the Cockpit); no upload on the page.
+- Recordings and assets (Ed): videos go in `videos/in`; everything else in the `videos/library` folders (broll, music, intro, outro, photos, stickers); no upload on the page.
+- Page approved from the mockup (show/yt-mockup-20261217): numbered items pinned to Ed's words, OK/Redo/Note, inline picks, tap on frame, Send + Render.
   Finished files go to `videos/out`; projects live in the work folder, one folder per video.
 - Access (my call): the whole page is tailnet-only (it shows raw footage); Send and Render also need the
   Tailscale login header like the mark tool.
