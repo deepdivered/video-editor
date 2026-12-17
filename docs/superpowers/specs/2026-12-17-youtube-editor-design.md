@@ -50,6 +50,10 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   per kind — Cut, Picture/text, Video clip, Sound (Intro/Outro at the ends). Each block sits under the
   words it covers; drag its ends to change the words; tap it for its box on the picture, file pick or
   note. Add = pick the mode, drag along the words.
+  Stretches without words show in the word row as grey blocks with their real length
+  ([no speech], [music]) and are dragged over like words (e.g. a title over the first silent seconds).
+  The I/O lane has a slot before time 0 and after the end: intros/title cards there add new time
+  (push the video later) instead of covering footage.
 - **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
   message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
   [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
