@@ -1,6 +1,20 @@
-# Handoff — video editor (updated 2026-12-16)
+# Handoff — video editor (updated 2026-12-17)
 
 Start a new chat in the "Video editor" project with "continue" and read this first.
+
+## PAUSED 2026-12-17 (Ed: "pause this, save where we are"). Nothing running.
+Gallery review + "Ed's word is final" work is DONE, live and pushed (main = 0e9f37a). Deployed to work/tools (jobrun, lanshow, marker); job-runner and marker-tool restarted; all suites green (jobrun 683, marker, lanshow + node).
+What is live now:
+- Gallery (lanshow/page.py): small one-line scene and Back/Next buttons, gap under Back/Next, "Hold to remove blur" (raw-<id> copy shown only while held), title on top (EDGE CHECK / NUDITY CHECK) plus a line saying what to look for; edge galleries ask Clean / Not clean, nudity-check (ask) galleries keep Keep/Skip.
+- Blur: unsafe after 2 looks -> one big blur of all boxes -> still unsafe -> whole-frame blur. Nothing is shown as "hidden: could not blur safely" any more.
+- Ed's verdicts (marker/projects.py: add_verdicts, answered, verdict, clean_spans; project.json "ed_verdicts"): every gallery answer is kept per film time. Edge and nudity galleries leave out frames he answered (his answer counts). The render's check_picture and check_joins never cut or extend into a span he marked Clean; they only report "you kept this part". Memory: ed-verdict-is-final.
+- Edge follow-up: Not clean on the outermost frame of an edge -> the runner queues one more edge gallery (only new frames); a Send & Render waits for that one.
+- Test clip zz-lucky-test-3: final file "zz-lucky-test - Clean 11.mp4" (2:56) at rev 16, cuts 1:32.75-2:05.35, 2:28.55-2:29.05, 2:29.55-2:30.15, 3 mutes; checks only report spots Ed kept. Older test renders Clean..Clean 10 and its galleries are still on the server: ask Ed before deleting. Marks backups: hal9000-ops/backups/video-editor-gallery-deploy-20261216/ (zz-lucky-test-3-marks-*.json).
+- How Claude starts jobs from chat: /api/render and /api/gallery refuse without the Tailscale login header; use the module directly in work/tools/marker: projects.queue_render(ROOT, slug, rev, jobrun.approval.blockers) (sys.path . and ..) or projects.queue_gallery(ROOT, slug, mark=None, render_button=False). Only after Ed says render.
+- Watching Ed's Sends: a Monitor on show/*/answer.json + job-runner journal (re-arm every 30 min).
+- marker/projects.py on the server is root:users 644: deploy with `sudo install -o root -g users -m 644`.
+Known limits: the two newest fixes (nudity-gallery skip, edge follow-up) are tested only in unit tests, not on a real film; nothing has run on a full-length movie since. Whisper-AT not obtainable (Dropbox links dead, only a QQ-login mirror).
+NEXT (Ed's order): 1) dialogue-only swear mutes using stems:cpu (CDX23; memory dialogue-only-mutes); 2) scene detector (PySceneDetect; memory scene-detector-purpose); 3) restore-old-methods plan (audit items 1, 2, 5-9, 11-13); 4) Plan B (home job screen, several videos into one edit, job notes, start a job from chat); 5) Plan 4 music changer; 6) Plan 5 Halloween (with audit items 3, 4). Also open: lucky edge check missing scene ends; cleanup of test files (ask Ed); a first full-movie run of the gallery flow.
 
 ## In progress: movie editor (mark tool upgrade), 2026-12-15
 - Design: docs/superpowers/specs/2026-12-15-movie-editor-design.md (approved by Ed). Plan 1 of 5: docs/superpowers/plans/2026-12-15-movie-editor-core.md. Work is on branch `movie-editor-core`, fast-forwarded into main 2026-12-15.
@@ -26,7 +40,7 @@ Start a new chat in the "Video editor" project with "continue" and read this fir
 - Known limits: delete projects/<slug>/rescan.json if VIT_THR, SAMPLE_EVERY or the detector change; render level 4.1 is wrong for 4K sources; the mark tool's approval ImportError fallback can hide a real import error.
 - Fixes found in the 2026-12-16 end-to-end test (all live): the runner guard ignored nothing → zombie ffmpeg in the container stalled the queue (guard now skips <defunct>); the mark tool (user claude-ops) could not open the runner's .lock (lock now opened read-only, and Ed had claude-ops added to group users: undo `sudo gpasswd -d claude-ops users`); /videos/out/drafts had no group write so old drafts could not be deleted (Ed: `chmod g+w`, undo `chmod g-w`). Backups: hal9000-ops/backups/approve-render-20261216/ (whole deploy, guard-zombie-fix/, lock-users-fix/).
 - Plan 3 tests passed: container smoke (length, h264 High 4.1 + aac 48k, mute silent, blur present, sync, Clean 2 never overwrites) and end to end on a 3-min Jerry Maguire clip (clean → Send notes → blocked by open note → render → runner restarted mid-render → one Clean file → fix re-render Clean 2, 0 failed checks). All test files deleted (Ed 2026-12-16).
-- RUNNING (started 2026-12-16 07:38): first full-length clean job, Ed's pick Crystal Lake S01E06 (project crystal-lake-s01e06-kill-them-mommy-webdl-1080p). When ready: Ed reviews in the mark tool, Send notes, then Approve & render. Then Plan 4 music changer.
+- (2026-12-16, finished) first full-length clean job, Ed's pick Crystal Lake S01E06 (project crystal-lake-s01e06-kill-them-mommy-webdl-1080p). When ready: Ed reviews in the mark tool, Send notes, then Approve & render. Then Plan 4 music changer.
 - Later plans: 3 Approve & render (done), 4 music changer (optional, off by default), 5 Halloween migration. Then YouTube editor, then slideshow tool.
 
 ## Done: base container
