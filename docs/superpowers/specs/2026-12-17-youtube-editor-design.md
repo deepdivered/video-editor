@@ -71,6 +71,7 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   pictures/text drawn in their boxes, B-roll plays over Ed (his voice kept), music/sounds play under with
   a dip while he talks, picture magic approximated with a CSS filter. Close, not frame-perfect: the
   Preview button makes the real low-res render.
+  A round ? button next to the mode letters opens a legend of every letter, colour and handle (Ed).
 - **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
   message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
   [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
