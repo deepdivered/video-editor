@@ -17,6 +17,16 @@ class PageTest(unittest.TestCase):
         self.assertIn('Send &amp; Render', page.build(FR, "Q?", True))
         self.assertNotIn('Send answer', h)
 
+    def test_edge_gallery_asks_clean_or_not(self):
+        h = page.build(FR, "Q?", False, clean=True)
+        for t in ('>Clean<', '>Not clean<', '>All clean<', '>None clean<', 'tick Clean/Not clean'):
+            self.assertIn(t, h)
+        for t in ('>Keep<', '>Skip<', 'Keep all', 'Cut all'):
+            self.assertNotIn(t, h)
+        self.assertIn("pick(this.checked?'keep':null)", h)    # Clean still means keep
+        self.assertIn("setAll('skip')", h)                    # None clean still means cut
+        self.assertIn('>Keep<', page.build(FR, "Q?", False))  # unsure-spot galleries unchanged
+
     def test_hidden_tile(self):
         h = page.build([{"file": None, "t": 2.0, "label": "0:02.0", "group": "g"}], "Q", False)
         self.assertIn('hidden: could not blur safely', h)

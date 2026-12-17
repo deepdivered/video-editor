@@ -323,6 +323,7 @@ class Publish(Base):
         with open(os.path.join(d, "index.html")) as f:
             html = f.read()
         self.assertNotIn("send(true)", html)   # no Render button on a review gallery
+        self.assertIn(">Not clean<", html)     # Ed: edge galleries ask Clean / Not clean
         self.assertIn("1:37.0", html)          # frame labels
         job = self.job()
         self.assertEqual(job["gallery"], {"id": gid, "url": url, "kind": "review",
@@ -364,7 +365,7 @@ class Publish(Base):
             html = f.read()
         self.assertIn('"file": null', html)
         self.assertIn("hidden: could not blur safely", html)
-        self.assertIn("Keep", html)
+        self.assertIn("Clean", html)
         self.assertIn("Gallery ready: " + pub["url"], self.job()["needs"])
 
     def test_no_cuts_no_gallery(self):

@@ -16,7 +16,7 @@ lanshow.serve joins the scenes into answer.json.
 """
 import json
 
-# Placeholders (__F__, __Q__, __RB__, __RENDER__) are swapped in, so no %-escaping is needed.
+# Placeholders (__F__, __Q__, __RB__, __RENDER__, __KEEP__, __SKIP__, __KALL__, __CALL__) are swapped in, so no %-escaping is needed.
 _TEMPLATE = r"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <style>body{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;margin:0;background:#000;color:#eee;font:16px sans-serif;text-align:center}
 img{max-width:100vw;max-height:70vh;display:block;margin:0 auto;cursor:crosshair}.dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#f0f;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center;cursor:pointer}.dt{position:absolute;margin:12px 0 0 -11px;background:rgba(0,0,0,.75);color:#fff;font-size:13px;padding:1px 5px;border-radius:4px;white-space:nowrap;pointer-events:none}
@@ -30,10 +30,10 @@ textarea{-webkit-user-select:text;user-select:text;width:90vw;max-width:700px;he
 <div id=q></div><div id=sh><button id=ps onclick=scene(-1)>&#9664; Previous scene</button><b id=sn></b><button id=ns onclick=scene(1)>Next scene &#9654;</button></div><div id=n></div><div id=wrap style="position:relative;display:inline-block"><img id=i title="tap the picture to put a comment dot there"><div id=hid>hidden: could not blur safely</div><div id=dots></div></div>
 <div><button id=ub>Hold to remove blur</button></div><div id=strip></div>
 <div id=nv><button onclick=go(-1)>&larr; Back</button>
-<label><input type=checkbox id=ck onchange="pick(this.checked?'keep':null)"><span>Keep</span></label>
-<label><input type=checkbox id=cs onchange="pick(this.checked?'skip':null)"><span>Skip</span></label>
+<label><input type=checkbox id=ck onchange="pick(this.checked?'keep':null)"><span>__KEEP__</span></label>
+<label><input type=checkbox id=cs onchange="pick(this.checked?'skip':null)"><span>__SKIP__</span></label>
 <button onclick=go(1)>Next &rarr;</button></div>
-<div><button id=ka onclick="setAll('keep')">Keep all</button><button id=ca onclick="setAll('skip')">Cut all</button></div>
+<div><button id=ka onclick="setAll('keep')">__KALL__</button><button id=ca onclick="setAll('skip')">__CALL__</button></div>
 <textarea id=note placeholder="Note for this frame (optional)" oninput="setNote(this.value)"></textarea><br>
 <button id=sb onclick=send(false)>Send this scene</button>__RENDER__<div id=st></div>
 <script>
@@ -74,7 +74,7 @@ document.onkeydown=e=>{if(e.target&&e.target.tagName=='TEXTAREA')return;if(e.key
 function lock(v){PENDING=v;['sb','sr'].forEach(id=>{const b=$(id);if(b)b.disabled=v||!!SENT[S[si]]})}
 async function send(render){const sc=S[si];if(SENT[sc]||PENDING)return;
  const a={question:Q,scene:sc,render:!!render,frames:cur().map(j=>({t:F[j].t,choice:C[j]||null,note:N[j]||'',dots:P[j]||[]}))};
- if(!render&&a.frames.every(f=>!f.choice&&!f.note&&!f.dots.length)){st.textContent='Nothing ticked yet: tick Keep/Skip or Keep all / Cut all first.';return}
+ if(!render&&a.frames.every(f=>!f.choice&&!f.note&&!f.dots.length)){st.textContent='Nothing ticked yet: tick __KEEP__/__SKIP__ or __KALL__ / __CALL__ first.';return}
  lock(true);   // no second post from a double tap
  try{const r=await fetch('answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(a)});
  let j={};try{j=await r.json()}catch(e){}
@@ -104,10 +104,17 @@ def _js(v):
     return json.dumps(v).replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
 
 
-def build(frames, question, render_button):
+_LABELS = {False: ("Keep", "Skip", "Keep all", "Cut all"),
+           True: ("Clean", "Not clean", "All clean", "None clean")}   # Ed: edge galleries
+
+
+def build(frames, question, render_button, clean=False):
+    """clean=True (edge galleries): the boxes ask Clean / Not clean; Clean still means keep."""
     fs = [{"file": f.get("file"), "raw": f.get("raw"), "t": f["t"], "label": f["label"], "group": f.get("group", ""),
            "scene": f.get("scene") if isinstance(f.get("scene"), int) else 1,
            "hidden": None if f.get("file") else f.get("hidden")} for f in frames]
-    return (_TEMPLATE.replace('__RENDER__', _RENDER_BTN if render_button else '')
+    k, sk, ka, ca = _LABELS[clean is True]
+    return (_TEMPLATE.replace('__KEEP__', k).replace('__SKIP__', sk).replace('__KALL__', ka)
+            .replace('__CALL__', ca).replace('__RENDER__', _RENDER_BTN if render_button else '')
             .replace('__RB__', 'true' if render_button else 'false')
             .replace('__F__', _js(fs)).replace('__Q__', _js(question)))

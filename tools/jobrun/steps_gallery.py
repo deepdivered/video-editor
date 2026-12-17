@@ -364,7 +364,8 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
          "scenes": max(len(nums), 1),
          "render_button": render_button is True, "made_at": made_at},
         ensure_ascii=False, indent=1))
-    _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button))
+    _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button,
+                                                                  clean=kind == KIND))
     n = sum(1 for f in shown if f["file"])
     return {"id": gid, "url": url_of(gid), "dir": d, "shown": n, "hidden": len(shown) - n,
             "made_at": made_at}
@@ -424,7 +425,7 @@ def _question(req, frames):
         head = "Check the edges of this cut (%s)." % g
     else:
         head = "Check the cut edges."
-    tail = " Keep = stays in the film, Skip = cut."
+    tail = " Is each frame clean? Clean = stays in the film, Not clean = cut."
     if req.get("render_button") is True:
         tail += " On the last scene, tap Send & Render when it looks right."
     return head + tail
