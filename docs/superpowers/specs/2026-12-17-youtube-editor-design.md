@@ -35,6 +35,12 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   per kind — Cut, Picture/text, Video clip, Sound (Intro/Outro at the ends). Each block sits under the
   words it covers; drag its ends to change the words; tap it for its box on the picture, file pick or
   note. Add = pick the mode, drag along the words.
+- **Clean-up in Claude's first pass** (Ed 2026-12-17), each shown as blocks Ed can drag or delete
+  (a deleted one stays deleted — his word is final): cut silence (pauses over ~0.5 s; Cockpit
+  cut-silence/auto-editor code) as C blocks; cut "um"/"uh" fillers found in the transcript as C blocks;
+  mute sniffs/breaths between words (muted, not cut, so the picture does not jump) as mute blocks in the
+  S lane; picture "magic" = automatic look fix for the whole video (exposure, white balance, contrast,
+  a little colour, light denoise, sharpen) with a hold-to-compare before/after button and an off switch.
 - **Transcript = hearing-impaired style subtitles** (Ed 2026-12-17: "use your hearing impaired
   transcript"): subtitle lines with times plus sound notes ([music], [laughs], [no speech]); shown in the
   editor like the movie tool's .en.hi.srt lines; Claude's first pass and every pin use these lines; also
