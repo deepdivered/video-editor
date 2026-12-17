@@ -14,7 +14,7 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 
 ## Global Constraints
 - The transcript is the timeline: every item is pinned to words (`start_word`, `end_word` indexes into `words`); times derive from them.
-- Drop folder `/srv/mergerfs/storage/storage/videos/in/youtube` (container `/videos/in/youtube`); assets only from `/videos/library/{broll,music,intro,outro,photos,stickers}`; outputs `/videos/out/<title> - YT.mp4`, then `- YT 2.mp4`…; preview `/videos/out/drafts/<title> - YT preview N (low-res).mp4`. Never overwrite, never touch originals.
+- Drop folder `/srv/mergerfs/storage/storage/videos/in/youtube` (container `/videos/in/youtube`); assets only from `/videos/library/{broll,music,sounds,intro,outro,photos,stickers}`; outputs `/videos/out/<title> - YT.mp4`, then `- YT 2.mp4`…; preview `/videos/out/drafts/<title> - YT preview N (low-res).mp4`. Never overwrite, never touch originals.
 - Nothing full-size renders unless Ed tapped Render (Plan 2) or said so in chat.
 - Ed's changes are final: an item he deleted or changed is never re-added or overruled by a later pass (`by: "ed"` items and `deleted` spans are kept).
 - Unclear or unplaceable script codes and unknown files → an item with `status: "ask"` and the question, never a guess.
