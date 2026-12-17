@@ -40,6 +40,13 @@ class PageTest(unittest.TestCase):
         self.assertEqual(h.count('"scene": 1'), 2)      # no scene: scene 1
         self.assertEqual(h.count('"scene": 2'), 1)
 
+    def test_hold_to_unblur_button_and_raw(self):
+        h = page.build([{"file": "f1.jpg", "raw": "raw-f1.jpg", "t": 1.0, "label": "0:01.0"},
+                        {"file": "f2.jpg", "t": 2.0, "label": "0:02.0"}], "Q", False)
+        self.assertIn('Hold to remove blur', h)
+        self.assertIn('"raw": "raw-f1.jpg"', h)
+        self.assertIn('"raw": null', h)                  # a clean frame has no raw copy
+
     def test_script_close_in_question_is_escaped(self):
         h = page.build(FR, "</script><b>", False)
         self.assertEqual(h.count('</script>'), 1)

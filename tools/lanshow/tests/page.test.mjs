@@ -46,7 +46,7 @@ async function load(render = false, fr = FR, saved = {}) {
   };
   const cur = { prompt: () => null };
   const api = new Function('document', 'fetch', 'prompt', src +
-    ';return {setAll,pick,go,send,scene,ready:READY,i:()=>k,addDot:(x,y,t)=>addDot(x,y,t),editDot,setNote:(v)=>setNote(v),P:()=>P};')(
+    ';return {peek,setAll,pick,go,send,scene,ready:READY,i:()=>k,addDot:(x,y,t)=>addDot(x,y,t),editDot,setNote:(v)=>setNote(v),P:()=>P};')(
     document, fetch, (m, d) => cur.prompt(m, d));
   api.setResp = (v) => { resp = v; };
   api.setFail = (v) => { fail = v; };
@@ -270,4 +270,28 @@ test('a double tap posts once; a failed send can be tapped again', async () => {
   await api.send();
   assert.equal(posts.length, 3);
   assert.match(els.sn.textContent, /Scene 3 of 3/);
+});
+
+test('hold to remove blur shows the raw frame only while held', async () => {
+  const fr = [{ file: 'b1.jpg', raw: 'raw-b1.jpg', t: 1.0, label: '0:01.0' },
+              { file: 'f2.jpg', raw: null, t: 2.0, label: '0:02.0' },
+              { file: null, raw: 'raw-h3.jpg', t: 3.0, label: '0:03.0' }];
+  const { api, els } = await load(false, fr);
+  assert.equal(els.ub.style.display, '');
+  api.peek(true);
+  assert.equal(els.i._src, 'raw-b1.jpg');
+  api.peek(false);
+  assert.equal(els.i._src, 'b1.jpg');
+  api.go(1);                                  // clean frame: no button, peek does nothing
+  assert.equal(els.ub.style.display, 'none');
+  api.peek(true);
+  assert.equal(els.i._src, 'f2.jpg');
+  api.go(1);                                  // hidden frame: hold shows it, release hides it
+  assert.equal(els.ub.style.display, '');
+  api.peek(true);
+  assert.equal(els.i._src, 'raw-h3.jpg');
+  assert.equal(els.i.style.display, 'block');
+  api.peek(false);
+  assert.equal(els.i.style.display, 'none');
+  assert.equal(els.hid.style.display, 'block');
 });

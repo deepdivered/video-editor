@@ -1,7 +1,7 @@
 """Gallery page builder (ported from the approved make_gallery.py).
 
 build(frames, question, render_button) -> one self-contained index.html string.
-Each frame: {"file": "f487.7.jpg" | None, "t": float, "label": "8:07.7", "group": str, "scene": int}.
+Each frame: {"file": "f487.7.jpg" | None, "raw": unblurred copy | None (Hold to remove blur), "t": float, "label": "8:07.7", "group": str, "scene": int}.
 file None = hidden tile; its optional "hidden" text says why (default "hidden: could not blur safely").
 The page shows one scene at a time ("Scene 2 of 7", Previous/Next scene buttons that send
 nothing and keep unsent ticks); Back/Next, the strip, Keep all and Cut all work in that scene.
@@ -23,11 +23,12 @@ img{max-width:100vw;max-height:70vh;display:block;margin:0 auto;cursor:crosshair
 label{margin:4px 12px;display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;font-size:15px}input[type=checkbox]{transform:scale(1.4);margin:4px 0 6px}
 button{font-size:20px;margin:4px 10px;padding:5px 14px}
 #sh{white-space:nowrap}#sh button{font-size:15px;margin:4px 3px;padding:4px 8px}#sn{font-size:16px}#nv{white-space:nowrap}#nv button{font-size:15px;margin:4px 3px;padding:4px 8px}#nv label{margin:4px 6px}
+#ub{font-size:15px;padding:4px 10px;-webkit-touch-callout:none;touch-action:none}
 #hid{display:none;width:min(90vw,640px);height:30vh;margin:0 auto;background:#444;color:#ddd;font-size:20px;line-height:30vh}
 #q{padding:6px 10px;color:#ff0}#strip{margin:6px 0}#strip span{display:inline-block;width:14px;height:10px;margin:1px;cursor:pointer}
 textarea{-webkit-user-select:text;user-select:text;width:90vw;max-width:700px;height:40px;font-size:15px}</style></head><body>
 <div id=q></div><div id=sh><button id=ps onclick=scene(-1)>&#9664; Previous scene</button><b id=sn></b><button id=ns onclick=scene(1)>Next scene &#9654;</button></div><div id=n></div><div id=wrap style="position:relative;display:inline-block"><img id=i title="tap the picture to put a comment dot there"><div id=hid>hidden: could not blur safely</div><div id=dots></div></div>
-<div id=strip></div>
+<div><button id=ub>Hold to remove blur</button></div><div id=strip></div>
 <div id=nv><button onclick=go(-1)>&larr; Back</button>
 <label><input type=checkbox id=ck onchange="pick(this.checked?'keep':null)"><span>Keep</span></label>
 <label><input type=checkbox id=cs onchange="pick(this.checked?'skip':null)"><span>Skip</span></label>
@@ -37,7 +38,7 @@ textarea{-webkit-user-select:text;user-select:text;width:90vw;max-width:700px;he
 <button id=sb onclick=send(false)>Send this scene</button>__RENDER__<div id=st></div>
 <script>
 const $=id=>document.getElementById(id);
-const q=$('q'),n=$('n'),i=$('i'),hid=$('hid'),dots=$('dots'),strip=$('strip'),ck=$('ck'),cs=$('cs'),note=$('note'),st=$('st'),sn=$('sn');
+const ub=$('ub'),q=$('q'),n=$('n'),i=$('i'),hid=$('hid'),dots=$('dots'),strip=$('strip'),ck=$('ck'),cs=$('cs'),note=$('note'),st=$('st'),sn=$('sn');
 const F=__F__, Q=__Q__, RB=__RB__; const C={}, N={}, P={}, SENT={}; let PENDING=false, ALL=false;
 const S=[...new Set(F.map(f=>f.scene||1))].sort((a,b)=>a-b);
 let si=0, k=0;
@@ -48,6 +49,7 @@ function draw(typing){const L=cur(),p=Math.max(0,L.indexOf(k)),f=F[k],sc=S[si],d
  sn.textContent=' Scene '+(si+1)+' of '+S.length+(done?'  Sent':'')+' ';
  $('ps').disabled=si==0;$('ns').disabled=si==S.length-1;
  if(f.file){i.src=f.file;i.style.display='block';hid.style.display='none'}else{i.style.display='none';hid.textContent=f.hidden||'hidden: could not blur safely';hid.style.display='block'}
+ ub.style.display=f.raw?'':'none';
  n.textContent=(f.group?f.group+'  ':'')+(p+1)+' / '+L.length+'  '+f.label+(N[k]?'  (note)':'')+(P[k]?'  ('+P[k].length+' dot'+(P[k].length>1?'s':'')+')':'');
  if(!typing)note.value=N[k]||'';
  const D=P[k]||[];dots.innerHTML=f.file?D.map((d,j)=>'<div class=dot style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%" onclick="event.stopPropagation();editDot('+j+')">'+(j+1)+'</div><div class=dt style="left:'+(d.x*100)+'%;top:'+(d.y*100)+'%">'+esc(d.text)+'</div>').join(''):'';
@@ -56,6 +58,8 @@ function draw(typing){const L=cur(),p=Math.max(0,L.indexOf(k)),f=F[k],sc=S[si],d
  ['sb','sr'].forEach(id=>{const b=$(id);if(b)b.disabled=done||PENDING});
  const U=unsent(),sr=$('sr');if(sr)sr.style.display=RB&&!done&&U.length==1&&U[0]==sc?'':'none';
  strip.innerHTML=L.map(j=>'<span title="'+esc(F[j].label)+'" onclick="k='+j+';draw()" style="background:'+(C[j]=='keep'?'#2a6':C[j]=='skip'?'#a33':'#555')+(N[j]||P[j]?';border-bottom:3px solid #fff':'')+(j==k?';outline:2px solid #ff0':'')+'"></span>').join('')}
+function peek(on){const f=F[k];if(!f.raw)return;if(!on)return draw();i.src=f.raw;i.style.display='block';hid.style.display='none';dots.innerHTML=''}
+ub.onpointerdown=e=>{e.preventDefault();peek(true)};ub.onpointerup=ub.onpointerleave=ub.onpointercancel=()=>peek(false);ub.oncontextmenu=e=>e.preventDefault();
 function show(x){si=x;k=cur()[0];draw()}
 function scene(d){const x=si+d;if(x>=0&&x<S.length)show(x)}
 function go(d){const L=cur();k=L[Math.max(0,Math.min(L.length-1,L.indexOf(k)+d))];draw()}
@@ -101,7 +105,7 @@ def _js(v):
 
 
 def build(frames, question, render_button):
-    fs = [{"file": f.get("file"), "t": f["t"], "label": f["label"], "group": f.get("group", ""),
+    fs = [{"file": f.get("file"), "raw": f.get("raw"), "t": f["t"], "label": f["label"], "group": f.get("group", ""),
            "scene": f.get("scene") if isinstance(f.get("scene"), int) else 1,
            "hidden": None if f.get("file") else f.get("hidden")} for f in frames]
     return (_TEMPLATE.replace('__RENDER__', _RENDER_BTN if render_button else '')

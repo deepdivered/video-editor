@@ -229,7 +229,7 @@ def blur(projdir, gid, frames, size, step_id="gallery_blur"):
     """Claude's looks and the pixelate rounds. Returns frames with file = the frame to show
     (raw or blurred) or None (hidden), boxes (pixel boxes applied) and notes."""
     W, H = size or (FRAME_W, FRAME_W * 9 // 16)
-    state = {f["id"]: dict(f, boxes=[], notes=[]) for f in frames}
+    state = {f["id"]: dict(f, boxes=[], notes=[], raw=f["file"] or None) for f in frames}
     for f in state.values():
         if not f["file"]:
             f["file"] = None
@@ -296,9 +296,14 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
             name = f["id"]
             shutil.copyfile(f["file"], os.path.join(d, name))
             os.chmod(os.path.join(d, name), 0o664)
+        raw = None    # Ed's "Hold to remove blur": the unblurred frame, for blurred or hidden ones
+        if f.get("raw") and (f.get("boxes") or not f.get("file")) and os.path.isfile(f["raw"]):
+            raw = "raw-" + f["id"]
+            shutil.copyfile(f["raw"], os.path.join(d, raw))
+            os.chmod(os.path.join(d, raw), 0o664)
         row = {"t": f["t"], "label": gallery.ts(f["t"], 1), "group": f.get("group", ""),
                "mark_id": f.get("mark_id"), "side": f.get("side"), "edge": f.get("edge"),
-               "file": name, "hidden": None if name else f.get("hidden")}
+               "file": name, "raw": raw, "hidden": None if name else f.get("hidden")}
         row["scene"] = renum[f.get("scene") if isinstance(f.get("scene"), int) else 1]
         if f.get("thinned") is True:       # gallery.cap thinned its group: wider cells
             row["thinned"] = True

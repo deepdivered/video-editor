@@ -320,7 +320,9 @@ class Publish(Base):
         self.assertEqual(pub["shown"], 0)
         self.assertGreater(pub["hidden"], 0)
         d = pub["dir"]
-        self.assertEqual(sorted(os.listdir(d)), ["gallery.json", "index.html"])  # no image copied
+        # no shown image copied; only the raw copies for Hold to remove blur
+        self.assertEqual([n for n in sorted(os.listdir(d)) if not n.startswith("raw-")],
+                         ["gallery.json", "index.html"])
         with open(os.path.join(d, "gallery.json")) as f:
             g = json.load(f)
         self.assertTrue(g["frames"] and all(f["file"] is None for f in g["frames"]))
@@ -380,6 +382,37 @@ class Fixes(Base):
         self.assertIsNone(g["frames"][0]["file"])
         self.assertEqual(g["frames"][0]["hidden"], "hidden: frame could not be read")
         self.assertTrue(all(f.get("hidden") is None for f in g["frames"][1:]))
+
+    def test_publish_keeps_raw_copy_of_blurred_and_hidden_frames(self):
+        # frame 0 blurred, frame 1 hidden, the rest clean: only 0 and 1 get a raw copy
+        def judge(look, fid, c):
+            if "+blur" in c:
+                return {"boxes": [], "safe": True}
+            if fid == self.ids[0]:
+                return {"boxes": [[0.1, 0.1, 0.2, 0.2]], "safe": False}
+            if fid == self.ids[1]:
+                return {"boxes": [], "safe": False}
+            return {"boxes": [], "safe": True}
+        self.judge = judge
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0}])
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        self.ids = [f["id"] for f in frames["frames"]]
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        cl.record(self.projdir, STEP["gallery_blur"],
+                  runner.IMPLS["gallery_blur"](self.projdir, self.req()))
+        pub = runner.IMPLS["gallery_publish"](self.projdir, self.req())
+        with open(os.path.join(pub["dir"], "gallery.json")) as f:
+            g = json.load(f)
+        fr = g["frames"]
+        self.assertEqual(fr[0]["raw"], "raw-" + self.ids[0])
+        self.assertNotEqual(fr[0]["file"], fr[0]["raw"])
+        self.assertNotIn("+blur", self.read(os.path.join(pub["dir"], fr[0]["raw"])))
+        self.assertIsNone(fr[1]["file"])
+        self.assertEqual(fr[1]["raw"], "raw-" + self.ids[1])
+        self.assertTrue(os.path.isfile(os.path.join(pub["dir"], fr[1]["raw"])))
+        self.assertTrue(all(f["raw"] is None for f in fr[2:]))
+        with open(os.path.join(pub["dir"], "index.html")) as f:
+            self.assertIn("raw-" + self.ids[0], f.read())
 
     def test_publish_keeps_thinned_flag(self):
         # 40 cuts: more than MAX_GALLERY_FRAMES edge frames, so cap thins them; the apply
