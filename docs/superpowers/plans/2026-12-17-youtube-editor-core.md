@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ed drops a talking-to-camera recording in `videos/in`, tells Claude what to add by his own words, gets a phone review page with a low-res preview, answers OK/Redo/Note/pick/tap, and taps Render for the full-size file.
+**Goal:** Ed drops a talking-to-camera recording in `videos/in`; the job transcribes it by itself and sends a transcript page; Ed notes per paragraph what happens there (or tells Claude in chat); a Claude step turns the notes into pinned items; gets a phone review page with a low-res preview, answers OK/Redo/Note/pick/tap, and taps Render for the full-size file.
 
 **Architecture:** A new package `tools/youtube/` holds the edit model (`edit.json`), phrase pinning, the review page and the container renderer. Jobs run in the existing job runner (`tools/jobrun`, same queue: one heavy job at a time across movie and YouTube work) as three new job kinds. A YouTube project is a normal project folder in the projects root with `project.json` `"kind": "youtube"` (so `projects.job_update/add_needs/queue_request` and the runner work unchanged) plus its own `edit.json`. Pages are published into the lanshow show folder and answered through lanshow's existing POST; the runner's watcher queues the apply.
 
@@ -91,6 +91,23 @@ Later plans (not here): 2 order page + joining clips; 3 green screen + split lay
 
 - [ ] **Step 1: Write failing tests** (temp root, `videos/in` + `library/*` folders under a temp `VIDEOS` env): `test_new_and_add_image_with_caption` (`add s image --phrase "look here to my right" --file photos/a.jpg --text "show me the money" --side right` → item params `{"file":"photos/a.jpg","text":"show me the money","side":"right"}`), `test_add_refuses_file_outside_library`, `test_choices_three_broll`, `test_build_queues_request`.
 - [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** — OK. **Step 5: Commit** `youtube: ytcli for dictated edits`.
+
+### Task 3b: Headless start and the transcript page
+
+**Files:**
+- Create: `tools/youtube/watch_in.py`, `tools/youtube/transcript_page.py`, `tools/youtube/prompts/notes_to_items.md`
+- Modify: `tools/youtube/steps.py`
+- Test: `tools/youtube/tests/test_watch_in.py`, `tools/youtube/tests/test_transcript_page.py`, `tools/youtube/tests/test_notes.py`
+
+**Interfaces:**
+- `watch_in.scan(videos_in: str, root: str, seen_path: str) -> list[str]` — called from `runner.watch`: a video in videos/in that is new, stable (same size for 60 s) and not a movie-editor project source → `edit.new_project` + `queue_request("yt_start")`; returns new slugs. Skips files Ed named with a leading `zz` or `movie-` (test clips / movie jobs) and anything already seen.
+- `YT_START_STEPS = [("yt_words","script",True), ("yt_paragraphs","script",False), ("yt_transcript_publish","script",False)]` — paragraphs: split words at sentence ends into ~20–40 s paragraphs `[{n, start, end, text}]` saved in edit.json `paragraphs`.
+- `transcript_page.build(paragraphs) -> str` — `#tt` "TRANSCRIPT", `#hl` "Under each part, say what happens there (pictures, text, B-roll, music…). Leave it empty when nothing changes."; one note box per paragraph; Send posts `{"notes":[{"n","note"}]}`; job.gallery kind `"yt_notes"`.
+- `check_review` kind `"yt_notes"` answered → `queue_request("yt_notes")`; `YT_NOTES_STEPS = [("yt_note_items","batch",False)] + YT_BUILD_STEPS[1:]` — a Claude batch (claude_step.run_batched, prompt notes_to_items.md) turns each non-empty note into items `{kind, phrase (exact words from that paragraph), until, params, choices}`; files must exist in videos/library (validator rejects others); unclear notes → an item with status "where" and the note as its question.
+- Chat path stays: ytcli `add` for anything Ed says in chat.
+
+- [ ] Step 1: failing tests — `test_new_stable_file_starts_job_once`, `test_unstable_or_zz_file_skipped`, `test_paragraphs_split_at_sentences_20_40s`, `test_transcript_page_one_box_per_paragraph`, `test_note_items_validator_rejects_missing_file`, `test_note_items_phrase_must_be_in_paragraph`.
+- [ ] Step 2: run — FAIL. Step 3: implement. Step 4: run all suites — OK. Step 5: commit `youtube: headless start and transcript page`.
 
 ### Task 4: Runner job kinds and the watch hook
 

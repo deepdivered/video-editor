@@ -17,6 +17,19 @@ Flow: drop recordings in videos/in → "new YouTube video" → transcribe + cut 
 if several clips) → Ed dictates → low-res preview + review page (numbered items, each showing the
 words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes → Render.
 
+## Headless flow (Ed 2026-12-17, replaces the dictation-first flow)
+"I want this pretty headless. I drop stuff in folders, you transcribe, send it to me, and then I tell you
+what happens at each part that's written in the transcript." Mostly a full screen of Ed talking; green
+screen sometimes (later plan).
+1. Ed drops the recording in videos/in (assets in videos/library). The runner notices a new file and
+   starts a YouTube job by itself (no chat needed).
+2. Transcribe, then publish a **transcript page**: numbered paragraphs (time + text), a note box under
+   each; Ed types or dictates what happens there; Send.
+3. A Claude step turns each note into items pinned to that paragraph's words (pin rules above);
+   anything unclear becomes a question on the review page, never a guess.
+4. Low-res preview + review page (OK / Redo / Note, picks, taps) → Send → fixes → Render.
+Ed may also give instructions in chat at any point ("paragraph 4: B-roll of the city").
+
 ## Goals
 - Inputs Ed starts from (any mix):
   1. Ed talking to camera (one recording, cut down, then covered with B-roll and text).
@@ -31,7 +44,8 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   clip).
 - Outputs: long 16:9 video, plus Shorts (9:16) cut from it when Ed asks.
 
-## The feedback page (only these five things)
+## The feedback pages (transcript page + review page; only these things)
+0. **Transcript page** — numbered paragraphs with a note box each (what happens there); Send.
 1. **Order clips** — Ed drags his clips (and inserted pictures) into order before the first build.
 2. **Preview** — a low-res cut of the whole edit with a numbered list of items (each B-roll, text,
    pan, intro/outro, cut). Per item: OK, Redo, or a note (with a time).
