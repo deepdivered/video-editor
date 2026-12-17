@@ -54,6 +54,10 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   ([no speech], [music]) and are dragged over like words (e.g. a title over the first silent seconds).
   The I/O lane has a slot before time 0 and after the end: intros/title cards there add new time
   (push the video later) instead of covering footage.
+  Touch (Ed 2026-12-17): a swipe always scrolls; only the selected block shows finger-sized end handles
+  (44 px hit area) that snap word by word; start/end ◀ ▶ nudge one word per tap; pinch zooms the words.
+  Picture boxes: quick buttons (Left half, Right half, Full screen, Lower third, Top) first; the selected
+  box shows finger-sized corner handles; snaps to edges and centre lines.
 - **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
   message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
   [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
