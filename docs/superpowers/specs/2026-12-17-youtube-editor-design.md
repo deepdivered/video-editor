@@ -187,6 +187,7 @@ Ed may also give instructions in chat at any point ("paragraph 4: B-roll of the 
 - Intro / outro: `videos/library/intro/`, `videos/library/outro/`.
 - Music `videos/library/music/`, sound effects `videos/library/sounds/` (new), pictures
   `videos/library/photos/` and `videos/library/stickers/`; free downloads in a `free/` subfolder of each.
+- The pre-run page has a ❓ Help button listing where every kind of file goes, and each option shows its folder under it (Ed: so he never has to remember before he starts).
 - Created at deploy (Plan 1 Task 9): `videos/in/youtube`, `library/sounds`, `library/broll/backgrounds`.
 
 ## Settled after the builder check (2026-12-17)
