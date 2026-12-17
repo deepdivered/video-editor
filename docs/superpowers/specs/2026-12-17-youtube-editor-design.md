@@ -30,6 +30,11 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   · **dots with notes** on the picture (as in the mark tool) to point at something and say what it is ("this is the
   speaker") — a way for Ed to show what he is talking about; Claude reads them as instructions · **S** sound (music / effects) · **V** video clip (B-roll) · **I** intro · **O** outro.
   Each mark shows the transcript words it is pinned to; files picked from videos/library.
+- **The timeline is the transcript** (Ed 2026-12-17): the words (and [sound notes]) run left to right
+  at their real timing as the ruler (zoom/scroll; tap a word = jump there). Below the words, one lane
+  per kind — Cut, Picture/text, Video clip, Sound (Intro/Outro at the ends). Each block sits under the
+  words it covers; drag its ends to change the words; tap it for its box on the picture, file pick or
+  note. Add = pick the mode, drag along the words.
 - **Transcript = hearing-impaired style subtitles** (Ed 2026-12-17: "use your hearing impaired
   transcript"): subtitle lines with times plus sound notes ([music], [laughs], [no speech]); shown in the
   editor like the movie tool's .en.hi.srt lines; Claude's first pass and every pin use these lines; also
