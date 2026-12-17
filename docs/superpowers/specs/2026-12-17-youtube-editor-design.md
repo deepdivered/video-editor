@@ -30,6 +30,13 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   · **dots with notes** on the picture (as in the mark tool) to point at something and say what it is ("this is the
   speaker") — a way for Ed to show what he is talking about; Claude reads them as instructions · **S** sound (music / effects) · **V** video clip (B-roll) · **I** intro · **O** outro.
   Each mark shows the transcript words it is pinned to; files picked from videos/library.
+- **Transcript = hearing-impaired style subtitles** (Ed 2026-12-17: "use your hearing impaired
+  transcript"): subtitle lines with times plus sound notes ([music], [laughs], [no speech]); shown in the
+  editor like the movie tool's .en.hi.srt lines; Claude's first pass and every pin use these lines; also
+  available as burned-in captions or an .srt for YouTube. Words come from Whisper; sound notes from
+  Whisper's tags plus measured audio (speech-free stretches).
+- No separate transcript page by default: Claude does the first pass from the transcript; Ed fixes and
+  points things out in the editor (dots with notes), or tells Claude in chat.
 - Then low-res preview → Render (only on Ed's tap or his say-so in chat).
 - The transcript-page / notes flow below stays as an optional way to tell Claude what goes where before
   the first pass (or Ed says it in chat).
