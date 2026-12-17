@@ -10,7 +10,7 @@
 
 **Spec:** docs/superpowers/specs/2026-12-17-youtube-editor-design.md
 
-Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, dots with notes, picks, Send, Render); 3 order + joining clips; 4 green screen + split; 5 free no-credit stock finders; 6 Shorts.
+Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, dots with notes, picks, Send, Render); 3 order + joining clips and split layout; 4 Shorts.
 
 ## Global Constraints
 - The transcript is the timeline: every item is pinned to words (`start_word`, `end_word` indexes into `words`); times derive from them.
@@ -19,7 +19,8 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 - Ed's changes are final: an item he deleted or changed is never re-added or overruled by a later pass (`by: "ed"` items and `deleted` spans are kept).
 - Unclear or unplaceable script codes and unknown files → an item with `status: "ask"` and the question, never a guess.
 - Starting work needs the Tailscale login header (mark tool `trusted()`); heavy steps run in the container with `nice -n 19`; deploy only when the runner is idle.
-- Pre-run defaults: `cut_silence` on, `cut_fillers` on, `mute_sniffs` on, `look` on, `captions` off, intro/outro/music none — remembered from Ed's last Go.
+- Pre-run defaults: `cut_silence` on, `cut_fillers` on, `mute_sniffs` on, `look` on, `captions` off, intro/outro none, `broll`/`sounds`/`music` each `"off"|"mine"|"free"|"both"` (default `"mine"` for music, `"off"` for the others), `green` `{on:false, background:null}` — remembered from Ed's last Go.
+- Free media: only licences needing no credit (CC0, public domain, Pexels/Pixabay licence); source URL + licence saved in `<file>.license.json` beside each download in `videos/library/<broll|music|sounds>/free/`; anything else is never used.
 
 ## Review Focus
 1. Script vs. what Ed actually said differs (ad-libs, skipped line, repeated take) — codes still land on the right words; a code whose words were skipped becomes an `ask` item — test in Task 3.
@@ -93,7 +94,7 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 **Files:** Create `tools/youtube/steps.py`, `tools/youtube/prompts/codes.md`; modify `tools/jobrun/checklist.py`, `tools/jobrun/runner.py`; tests `tools/youtube/tests/test_steps.py`, `tools/jobrun/tests/test_runner.py` (`YouTubeJobsTest`).
 
 **Interfaces:**
-- `YT_START_STEPS = [("yt_words","script",True), ("yt_transcript","script",False), ("yt_cleanup","script",True), ("yt_codes","batch",False), ("yt_first_pass","script",False), ("yt_preview","script",True)]`; `YT_RENDER_STEPS = [("yt_render","script",True), ("yt_check","script",True)]`; both in `runner.STEPS`; `steps.register(register_impl)` in `_load_impls`.
+- `YT_START_STEPS = [("yt_words","script",True), ("yt_transcript","script",False), ("yt_cleanup","script",True), ("yt_codes","batch",False), ("yt_media","batch",False), ("yt_first_pass","script",False), ("yt_preview","script",True)]` (yt_media impl is Task 8b; Task 6 registers a no-op until then)`; `YT_RENDER_STEPS = [("yt_render","script",True), ("yt_check","script",True)]`; both in `runner.STEPS`; `steps.register(register_impl)` in `_load_impls`.
 - `yt_words`: word_times.py on the source, cached by size+mtime; script spelling applied when a script was given.
 - `yt_transcript`: Task 2 lines saved in edit.json and as `<title>.en.hi.srt` in the project folder.
 - `yt_cleanup`: per options — `cut` items (silence, fillers), `mute` items (sniffs), `look` (Task 5).
@@ -110,7 +111,7 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 
 **Interfaces:**
 - `watch_in.scan(drop, root, state_path, now) -> list[str]` — a video stable for 60 s (Review Focus 4) gets a `"new"` project and shows on the pre-run page; no job starts by itself.
-- Pre-run page `/yt`: title "START A YOUTUBE EDIT" + help line; per new recording: title, paste-script box, ticks (cut silence, cut um/uh, mute sniffs, picture magic, captions), intro/outro/music selects from the library folders (+ none); Go → POST `/api/yt/start {slug, title, script, options}` (trusted + same-site) → defaults saved to `<root>/yt_defaults.json`, `yt_start` queued.
+- Pre-run page `/yt`: title "START A YOUTUBE EDIT" + help line; per new recording: title, paste-script box, ticks (cut silence, cut um/uh, mute sniffs, picture magic, captions), intro/outro selects from the library folders (+ none), B-roll / sounds / music each off·mine·free·both, green screen off/on + background select; Go → POST `/api/yt/start {slug, title, script, options}` (trusted + same-site) → defaults saved to `<root>/yt_defaults.json`, `yt_start` queued.
 - `ytcli.py start <file> [--title T] [--script-file F]` (chat start, saved defaults), `ytcli.py render <slug>` (only on Ed's say-so).
 
 - [ ] Step 1: failing tests — `test_unstable_file_waits`, `test_stable_file_listed_once`, `test_start_saves_defaults_and_queues`, `test_start_untrusted_refused`, `test_prerun_page_has_ticks_and_script_box`, `test_cli_start_uses_defaults`.
@@ -126,6 +127,25 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 
 - [ ] Step 1: failing tests — `test_cuts_map_times`, `test_mute_windows`, `test_broll_loops_and_trims`, `test_text_escaped`, `test_preview_small_with_numbers`, `test_render_refuses_ask_items`, `test_never_overwrites`.
 - [ ] Steps 2–4; Step 5: container smoke on a 30 s `testsrc`+`sine` clip (preview + full exit 0, ffprobe OK; test files deleted); Step 6: commit `youtube: renderer`.
+
+### Task 8b: Media picks (B-roll, sounds, music) from Ed's library and free use
+**Files:** Create `tools/youtube/media.py`, `tools/youtube/free.py`, `tools/youtube/prompts/media.md`; modify `tools/youtube/steps.py` (step `yt_media` between `yt_codes` and `yt_first_pass`); tests `test_media.py`, `test_free.py`.
+
+**Interfaces:**
+- `media.library(kind) -> [{"file","name","dur","tags"}]` — scan `videos/library/<broll|sounds|music>` (incl. `free/`), tags from file names and `.license.json`.
+- `free.search(kind, query, n=6) -> [{"url","license","source","preview"}]` — reuse `cockpit/broll.py` sources and `work/tools/openverse.py`; keep only no-credit licences (`free.ALLOWED`); `free.fetch(hit, kind) -> path` downloads into `videos/library/<kind>/free/` with `.license.json`. API keys from `/portainer/Files/AppData/Config/video-editor/secrets/` only.
+- `yt_media`: Claude batch (prompt media.md) reads the transcript lines and proposes, per option, B-roll spans (what to show, query), sound spots and one music track; resolves each to a library file (mine/both) or a free download (free/both, mine first); items `broll`/`sound`/`music` with `by:"claude"`, `source:"claude"`; nothing found → no item (no ask).
+- [ ] Step 1: failing tests — `test_license_filter_drops_cc_by`, `test_both_prefers_mine`, `test_off_adds_nothing`, `test_download_writes_license_json`, `test_media_items_pinned_to_words`.
+- [ ] Steps 2–5; commit `youtube: media picks`.
+
+### Task 8c: Green screen
+**Files:** Create `tools/youtube/green.py`; modify `tools/youtube/plan.py`, `tools/youtube/yt_render.py`; test `test_green.py`.
+
+**Interfaces:**
+- `green.key_filter(sample) -> str` — chromakey colour measured from the frame border of a sample frame (Cockpit `green_stage`/`green_preview` method copied), `chromakey=<hex>:0.12:0.08` + `despill`.
+- Plan: when `options.green.on`, the background (library or free picture/video; looped) goes under the keyed Ed for the whole video; B-roll still covers it full frame.
+- [ ] Step 1: failing tests — `test_key_colour_from_border`, `test_green_background_loops_under_ed`, `test_green_off_no_key`.
+- [ ] Steps 2–4; Step 5: container smoke with a synthetic green clip; commit `youtube: green screen`.
 
 ### Task 9: Deploy and live test
 - [ ] Step 1: back up changed live files to `hal9000-ops/backups/youtube-core-<date>/`; copy `tools/youtube` + changed files to work/tools; create `videos/in/youtube`; restart `job-runner` and `marker-tool` when idle; check RAM.

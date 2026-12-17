@@ -21,7 +21,10 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
 "You would show it to me in a tool like the marker. Marked on a timeline but buttons are different."
 - **Pre-run page**: pick the recording (videos/in/youtube, proposed), title, and tick boxes for the
   first pass: cut silence, cut um/uh, mute sniffs, picture magic, intro (which), outro (which), music
-  (which or none), captions burned in (yes/no). Ticks are remembered as his defaults. Go. Or Ed says
+  (which or none), captions burned in (yes/no); B-roll, sounds (effects) and music each: off / my media /
+  free use / both (Ed's own files win; free = no-credit licences only), picked by Claude from what Ed is
+  saying; green screen off/on + background (library picture/video or free use). Ticks are remembered as
+  his defaults. Go. Or Ed says
   "start it" in chat (his saved defaults are used).
 - Claude transcribes and does the first pass; the editor opens with all of Claude's work already on the
   timeline; Ed changes what he wants.
