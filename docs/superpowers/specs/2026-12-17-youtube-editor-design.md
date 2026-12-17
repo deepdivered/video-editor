@@ -25,8 +25,10 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   free use / both (Ed's own files win; free = no-credit licences only), picked by Claude from what Ed is
   saying; green screen off/on + background (library picture/video or free use). Ticks are remembered as
   his defaults.
-- **Shows** (Ed 2026-12-17, for clients): the pre-run page has a Show picker (e.g. "Unbroken" for a
-  client, Ed's own show); each show remembers all its ticks and cue words.
+- **Presets** (Ed 2026-12-17: "let me save presets"; also covers clients' shows): the pre-run page has a
+  Preset picker (e.g. "Unbroken", "Ed talking head"); a preset fills every option (ticks, start/end
+  words, intro/outro/music, media sources, green screen). Changes apply to this video only unless Ed taps
+  "Update this preset" or "Save as new preset".
 - **Trim the ends** option (a client: "chop off any chatting before I start and any dead air once I say
   goodbye to the guest… I ask the guest, ready? Then I start with welcoming them to Unbroken… a minute
   or two of chit chat"): Claude reads the first and last minutes of the transcript, cuts everything

@@ -19,7 +19,7 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 - Ed's changes are final: an item he deleted or changed is never re-added or overruled by a later pass (`by: "ed"` items and `deleted` spans are kept).
 - Unclear or unplaceable script codes and unknown files → an item with `status: "ask"` and the question, never a guess.
 - Starting work needs the Tailscale login header (mark tool `trusted()`); heavy steps run in the container with `nice -n 19`; deploy only when the runner is idle.
-- Pre-run defaults (per show): `trim_ends` off, `cut_silence` on, `cut_fillers` on, `mute_sniffs` on, `look` on, `captions` off, intro/outro none, `broll`/`sounds`/`music` each `"off"|"mine"|"free"|"both"` (default `"mine"` for music, `"off"` for the others), `green` `{on:false, background:null}` — remembered from Ed's last Go.
+- Pre-run defaults (per preset): `trim_ends` off, `cut_silence` on, `cut_fillers` on, `mute_sniffs` on, `look` on, `captions` off, intro/outro none, `broll`/`sounds`/`music` each `"off"|"mine"|"free"|"both"` (default `"mine"` for music, `"off"` for the others), `green` `{on:false, background:null}` — remembered from Ed's last Go.
 - Free media: only licences needing no credit (CC0, public domain, Pexels/Pixabay licence); source URL + licence saved in `<file>.license.json` beside each download in `videos/library/<broll|music|sounds>/free/`; anything else is never used.
 
 ## Review Focus
@@ -80,15 +80,15 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 - [ ] Step 1: failing tests — `test_silence_keeps_padding`, `test_fillers_found`, `test_sniff_never_overlaps_a_word`.
 - [ ] Steps 2–5; commit `youtube: clean-up finders`.
 
-### Task 4b: Trim the ends and shows
-**Files:** Create `tools/youtube/trim.py`, `tools/youtube/shows.py`, `tools/youtube/prompts/trim.md`; modify `tools/youtube/steps.py` (step `yt_trim`, batch, right after `yt_transcript`); tests `test_trim.py`, `test_shows.py`.
+### Task 4b: Trim the ends and presets
+**Files:** Create `tools/youtube/trim.py`, `tools/youtube/presets.py`, `tools/youtube/prompts/trim.md`; modify `tools/youtube/steps.py` (step `yt_trim`, batch, right after `yt_transcript`); tests `test_trim.py`, `test_presets.py`.
 
 **Interfaces:**
-- `shows.load(root) -> {name: {"options": {...}, "start_words": str|None, "end_words": str|None}}` from `<root>/yt_shows.json`; `shows.save(root, name, options, start_words, end_words)`; the pre-run page (Task 7) gets a Show select (+ "New show…") and fills the ticks from it; Go saves back to that show (replaces the single `yt_defaults.json`).
+- `presets.load(root) -> {name: {"options": {...}, "start_words": str|None, "end_words": str|None}}` from `<root>/yt_presets.json`; `presets.save(root, name, preset)` (new or update), `presets.delete(root, name)`. Pre-run page (Task 7): Preset select fills every field; per-video changes are not saved unless Ed taps "Update this preset" or "Save as new preset" (POST `/api/yt/preset`, trusted + same-site); the last used preset is preselected.
 - `trim.candidates(lines, start_words, end_words, head=300, tail=300) -> {"start": [line n…], "end": [line n…]}` — lines in the first/last `head`/`tail` seconds containing the show's start words (normalized, all words in order) / a goodbye (`bye`, `goodbye`, `see you`, `thanks for coming|joining`, plus end_words).
 - `yt_trim` (when `options.trim_ends`): exactly one start candidate and ≥ 1 end candidate → the Claude batch (prompt trim.md: the head/tail lines + candidates) confirms the start line and the last goodbye line; items `cut` from 0 to the start line's first word (−0.3 s) and from the goodbye line's last word (+1.0 s) to the end, `source:"trim"`; zero or 2+ start candidates the batch can't settle, or no goodbye → one `ask` item ("Where does the show start?" / "Where does it end?").
-- [ ] Step 1: failing tests — `test_start_found_cuts_chat_and_ready` (lines: chit-chat…, "Ready?", "Welcome Sam to Unbroken" → cut ends just before "Welcome"), `test_end_cuts_after_last_goodbye_plus_1s`, `test_no_start_words_asks`, `test_two_welcomes_go_to_claude`, `test_show_options_round_trip`.
-- [ ] Steps 2–5; commit `youtube: trim the ends and shows`.
+- [ ] Step 1: failing tests — `test_start_found_cuts_chat_and_ready` (lines: chit-chat…, "Ready?", "Welcome Sam to Unbroken" → cut ends just before "Welcome"), `test_end_cuts_after_last_goodbye_plus_1s`, `test_no_start_words_asks`, `test_two_welcomes_go_to_claude`, `test_preset_save_update_delete`, `test_video_changes_not_saved_to_preset`.
+- [ ] Steps 2–5; commit `youtube: trim the ends and presets`.
 
 ### Task 5: Picture look
 **Files:** Create `tools/youtube/look.py`; test `test_look.py`.
@@ -121,10 +121,10 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 
 **Interfaces:**
 - `watch_in.scan(drop, root, state_path, now) -> list[str]` — a video stable for 60 s (Review Focus 4) gets a `"new"` project and shows on the pre-run page; no job starts by itself.
-- Pre-run page `/yt`: title "START A YOUTUBE EDIT" + help line; per new recording: title, paste-script box, ticks (cut silence, cut um/uh, mute sniffs, picture magic, captions), intro/outro selects from the library folders (+ none), B-roll / sounds / music each off·mine·free·both, green screen off/on + background select; Go → POST `/api/yt/start {slug, title, script, options}` (trusted + same-site) → defaults saved to `<root>/yt_defaults.json`, `yt_start` queued.
-- `ytcli.py start <file> [--title T] [--script-file F]` (chat start, saved defaults), `ytcli.py render <slug>` (only on Ed's say-so).
+- Pre-run page `/yt`: title "START A YOUTUBE EDIT" + help line; per new recording: title, paste-script box, ticks (cut silence, cut um/uh, mute sniffs, picture magic, captions), intro/outro selects from the library folders (+ none), B-roll / sounds / music each off·mine·free·both, green screen off/on + background select; Go → POST `/api/yt/start {slug, title, script, options, preset}` (trusted + same-site) → `yt_start` queued (options stored in edit.json; presets change only via Task 4b's buttons).
+- `ytcli.py start <file> [--preset P] [--title T] [--script-file F]` (chat start; last used preset when none given), `ytcli.py render <slug>` (only on Ed's say-so).
 
-- [ ] Step 1: failing tests — `test_unstable_file_waits`, `test_stable_file_listed_once`, `test_start_saves_defaults_and_queues`, `test_start_untrusted_refused`, `test_prerun_page_has_ticks_and_script_box`, `test_cli_start_uses_defaults`.
+- [ ] Step 1: failing tests — `test_unstable_file_waits`, `test_stable_file_listed_once`, `test_start_queues_with_options`, `test_start_untrusted_refused`, `test_prerun_page_has_ticks_and_script_box`, `test_cli_start_uses_preset`.
 - [ ] Steps 2–5; commit `youtube: pre-run page and drop folder`.
 
 ### Task 8: Renderer (preview and full)
