@@ -207,7 +207,7 @@ class Blur(Base):
         super().setUp()
         self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 101.0}])
 
-    def test_unsafe_after_two_rounds_hidden(self):
+    def test_unsafe_after_every_look_gets_whole_frame_blur(self):
         frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
         cl.record(self.projdir, STEP["gallery_frames"], frames)
         ids = [f["id"] for f in frames["frames"]]
@@ -225,19 +225,23 @@ class Blur(Base):
         data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
         cl.record(self.projdir, STEP["gallery_blur"], data)
         by = {f["id"]: f for f in data["frames"]}
-        self.assertIsNone(by[stubborn]["file"])
+        # Ed: never a grey "could not blur safely" box: the whole frame is blurred instead
+        self.assertIn("blurall", by[stubborn]["file"])
+        self.assertEqual(self.read(by[stubborn]["file"]), "raw %.2f +blur1" % by[stubborn]["t"])
+        self.assertEqual([p[1] for p in self.pixelated if p[0] == stubborn][-1],
+                         [(0, 0, 1280, 720)])
         self.assertTrue(by[fixed]["file"])
         self.assertIn("+blur", self.read(by[fixed]["file"]))
         self.assertEqual(by[ids[2]]["file"], frames["frames"][2]["file"])   # untouched raw
         self.assertEqual(G.BLUR_ROUNDS, 2)
         # stubborn: first look + one re-check per blur round, then the one-big-blur look;
-        # blurred BLUR_ROUNDS times plus the big blur, still unsafe: hidden
+        # blurred BLUR_ROUNDS times plus the big blur, still unsafe: whole frame blurred
         self.assertEqual([l[0] for l in self.looks if l[1] == stubborn],
                          ["first", "recheck", "recheck", "recheck"])
-        self.assertEqual(sum(1 for p in self.pixelated if p[0] == stubborn), 3)
+        self.assertEqual(sum(1 for p in self.pixelated if p[0] == stubborn), 4)
         # every blurred frame gets a second look
         self.assertEqual([l[0] for l in self.looks if l[1] == fixed], ["first", "recheck"])
-        self.assertEqual(data["hidden"], 1)
+        self.assertEqual(data["hidden"], 0)
         # the boxes were padded pixels (15% each side), not Claude's raw fractions
         box = [p[1] for p in self.pixelated if p[0] == fixed][0][0]
         self.assertEqual(box, G.pad_box([0.2, 0.2, 0.3, 0.3], 1280, 720))
@@ -275,13 +279,15 @@ class Blur(Base):
             self.assertGreaterEqual(y + h, min(H, py + ph) - 2)
         self.assertEqual(data["hidden"], 0)
 
-    def test_unsafe_without_boxes_hidden(self):
+    def test_unsafe_without_boxes_gets_whole_frame_blur(self):
         frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
         cl.record(self.projdir, STEP["gallery_frames"], frames)
         self.judge = lambda look, fid, c: {"boxes": [], "safe": False}
         data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
-        self.assertTrue(all(f["file"] is None for f in data["frames"]))
-        self.assertEqual(self.pixelated, [])
+        self.assertTrue(all("blurall" in f["file"] for f in data["frames"]))
+        self.assertTrue(all(p[1] == [(0, 0, 1280, 720)] for p in self.pixelated))
+        self.assertEqual(len(self.pixelated), len(data["frames"]))
+        self.assertEqual(data["hidden"], 0)
 
     def test_safe_with_boxes_still_blurred(self):
         frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
@@ -348,23 +354,19 @@ class Publish(Base):
         self.assertEqual({f["mark_id"] for f in g["frames"]}, {"c2"})
         self.assertEqual(self.job()["state"], "needs you")
 
-    def test_all_hidden_still_publishes(self):
+    def test_all_unsafe_all_shown_whole_frame_blurred(self):
         self.judge = lambda look, fid, c: {"boxes": [[0.1, 0.1, 0.9, 0.9]], "safe": False}
         out = self.run_steps()
         pub = out["gallery_publish"]
-        self.assertEqual(pub["shown"], 0)
-        self.assertGreater(pub["hidden"], 0)
+        self.assertEqual(pub["hidden"], 0)
+        self.assertGreater(pub["shown"], 0)
         d = pub["dir"]
-        # no shown image copied; only the raw copies for Hold to remove blur
-        self.assertEqual([n for n in sorted(os.listdir(d)) if not n.startswith("raw-")],
-                         ["gallery.json", "index.html"])
         with open(os.path.join(d, "gallery.json")) as f:
             g = json.load(f)
-        self.assertTrue(g["frames"] and all(f["file"] is None for f in g["frames"]))
+        self.assertTrue(g["frames"] and all(f["file"] and f["raw"] for f in g["frames"]))
         with open(os.path.join(d, "index.html")) as f:
             html = f.read()
-        self.assertIn('"file": null', html)
-        self.assertIn("hidden: could not blur safely", html)
+        self.assertNotIn('"file": null', html)
         self.assertIn("Clean", html)
         self.assertIn("Gallery ready: " + pub["url"], self.job()["needs"])
 
@@ -419,7 +421,7 @@ class Fixes(Base):
         self.assertTrue(all(f.get("hidden") is None for f in g["frames"][1:]))
 
     def test_publish_keeps_raw_copy_of_blurred_and_hidden_frames(self):
-        # frame 0 blurred, frame 1 hidden, the rest clean: only 0 and 1 get a raw copy
+        # frame 0 blurred, frame 1 whole-frame blurred, the rest clean: only 0 and 1 get a raw copy
         def judge(look, fid, c):
             if "+blur" in c:
                 return {"boxes": [], "safe": True}
@@ -442,12 +444,27 @@ class Fixes(Base):
         self.assertEqual(fr[0]["raw"], "raw-" + self.ids[0])
         self.assertNotEqual(fr[0]["file"], fr[0]["raw"])
         self.assertNotIn("+blur", self.read(os.path.join(pub["dir"], fr[0]["raw"])))
-        self.assertIsNone(fr[1]["file"])
+        self.assertTrue(fr[1]["file"])
         self.assertEqual(fr[1]["raw"], "raw-" + self.ids[1])
         self.assertTrue(os.path.isfile(os.path.join(pub["dir"], fr[1]["raw"])))
         self.assertTrue(all(f["raw"] is None for f in fr[2:]))
         with open(os.path.join(pub["dir"], "index.html")) as f:
             self.assertIn("raw-" + self.ids[0], f.read())
+
+    def test_frames_ed_answered_are_not_asked_again(self):
+        self.put_project([{"id": "c1", "mode": "C", "start": 100.0, "end": 104.0}])
+        path = os.path.join(self.root, self.slug, "project.json")
+        with open(path) as f:
+            proj = json.load(f)
+        proj["ed_verdicts"] = [{"t": 97.1, "choice": "keep"}, {"t": 98.0, "choice": "keep"},
+                               {"t": 104.5, "choice": "skip"}]
+        with open(path, "w") as f:
+            json.dump(proj, f)
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        ts = [f["t"] for f in frames["frames"]]
+        for t in (97.0, 98.0, 104.5):
+            self.assertNotIn(t, ts)
+        self.assertIn(99.0, ts)
 
     def test_publish_keeps_thinned_flag(self):
         # 40 cuts: more than MAX_GALLERY_FRAMES edge frames, so cap thins them; the apply

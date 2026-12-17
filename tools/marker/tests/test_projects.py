@@ -17,6 +17,20 @@ class T(unittest.TestCase):
         with open(f) as fh: self.assertEqual(json.load(fh), {'a': 1})
         self.assertEqual(os.listdir(self.root), ['x.json'])
 
+    def test_ed_verdicts_newest_wins_and_clean_spans(self):
+        # Ed 2026-12-17: his Clean / Not clean is final; kept per film time, newest wins
+        slug = P.new_project(self.root, 'A.mp4', {})['slug']
+        P.add_verdicts(self.root, slug, [{'t': 10.0, 'choice': 'keep'}, {'t': 10.5, 'choice': 'keep'},
+                                         {'t': 20.0, 'choice': 'skip'}, {'t': 30.0, 'choice': None}])
+        P.add_verdicts(self.root, slug, [{'t': 20.02, 'choice': 'keep'}])
+        proj = P.load(self.root, slug)
+        self.assertEqual([(v['t'], v['choice']) for v in proj['ed_verdicts']],
+                         [(10.0, 'keep'), (10.5, 'keep'), (20.02, 'keep')])
+        self.assertEqual(P.clean_spans(proj), [(9.75, 10.75), (19.77, 20.27)])
+        self.assertTrue(P.answered(proj, 10.3))
+        self.assertFalse(P.answered(proj, 15.0))
+        self.assertEqual(P.clean_spans({}), [])
+
     def test_new_project_removes_folder_if_first_write_fails(self):
         with mock.patch.object(P, '_write', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):

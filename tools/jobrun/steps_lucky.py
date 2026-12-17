@@ -313,6 +313,7 @@ def _ask(step_id, projdir, req):
         return after
     base = {k: v for k, v in rec.items() if k != "out"}
     projects.update_marks(root, slug, fn, token=gid)   # the token is written with the marks
+    projects.add_verdicts(root, slug, answer.get("frames"))   # Ed's word is final
     out = {"ok": True, "asked": len(items), "gallery": gid, "lines": got["lines"],
            "needs": got["needs"], "summary": "%d asked, answer applied" % len(items)}
     return _done(root, slug, path, base, gid, out)

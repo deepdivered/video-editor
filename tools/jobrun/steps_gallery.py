@@ -269,7 +269,22 @@ def blur(projdir, gid, frames, size, step_id="gallery_blur"):
                 f["file"] = None
         todo = nxt
     _one_big_blur(projdir, gid, state, big, W, H, step_id)
+    _whole_frame_blur(projdir, gid, state, W, H)
     return [state[f["id"]] for f in frames]
+
+
+def _whole_frame_blur(projdir, gid, state, W, H):
+    """Ed: never a grey "could not blur safely" box. A frame still unsafe after every look
+    is shown with the whole picture pixelated (a few blocks: shapes and colours only); Hold
+    to remove blur shows the real one. Only an unreadable grab stays hidden."""
+    box = (0, 0, int(W) // 2 * 2, int(H) // 2 * 2)
+    for f in state.values():
+        if f["file"] or not f.get("raw"):
+            continue
+        dst = _folder(projdir, gid, "blurall", f["id"])
+        if _pixelate(f["raw"], dst, [box]):
+            f["file"] = dst
+            f["boxes"].append([list(box)])
 
 
 def big_box(boxes, W, H):
@@ -440,7 +455,10 @@ def gallery_frames_impl(projdir, req):
     only = req.get("mark") if req.get("scope") == "mark" else None
     if req.get("scope") == "mark" and not only:
         raise cl.Stop(["a mark gallery needs a mark id"])
-    frames = capped(req, gallery.edge_frames(proj.get("marks") or [], length, only_id=only))
+    # Ed 2026-12-17: a frame he already answered is never asked again
+    frames = capped(req, [f for f in gallery.edge_frames(proj.get("marks") or [], length,
+                                                          only_id=only)
+                          if not projects.answered(proj, f["t"])])
     gid = _gid(req["slug"], projdir)
     got, size = grab(projdir, gid, movie, frames)
     return {"ok": True, "id": gid, "movie": movie, "length": length,
@@ -580,6 +598,7 @@ def gallery_apply_impl(projdir, req):
         got["lines"] = lines
         return gallery.touch_changed(marks, after)
     projects.update_marks(root, slug, fn, token=gid)   # the token is written with the marks
+    projects.add_verdicts(root, slug, answer.get("frames"))   # final: never asked again
     lines = got["lines"]
     needs = [l for l in lines if l.startswith("Marks changed")]
     out = {"ok": True, "gallery": gid, "lines": lines, "needs": needs,

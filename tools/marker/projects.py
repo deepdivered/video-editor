@@ -403,6 +403,53 @@ def mark_drafts_deleted(root, slug, names):
         return proj
 
 
+SAME_FRAME = 0.05      # verdicts this close are the same frame: the newest wins
+ANSWERED = 0.3         # a gallery frame this close to a verdict is not asked again
+CLEAN_PAD = 0.25       # a Clean verdict keeps this much picture on each side
+
+
+def add_verdicts(root, slug, rows):
+    """Ed 2026-12-17: his Clean/Keep or Not clean/Skip on a gallery frame is final. Keep
+    every answered frame {t, choice} in proj['ed_verdicts'] (film time, newest wins), so a
+    later gallery never asks it again and no checker overrules it. Never changes rev."""
+    new = [{'t': round(float(r['t']), 3), 'choice': r['choice']} for r in rows or []
+           if isinstance(r, dict) and r.get('choice') in ('keep', 'skip')
+           and isinstance(r.get('t'), (int, float)) and not isinstance(r.get('t'), bool)]
+    if not new:
+        return None
+    with _lock(root, slug):
+        proj = load(root, slug)
+        have = [v for v in proj.get('ed_verdicts') or [] if isinstance(v, dict)]
+        have = [v for v in have if not any(abs(v.get('t', -9) - n['t']) < SAME_FRAME for n in new)]
+        proj['ed_verdicts'] = sorted(have + new, key=lambda v: v['t'])
+        _write(root, slug, proj)
+        return proj
+
+
+def _verdicts(proj):
+    return [v for v in (proj or {}).get('ed_verdicts') or []
+            if isinstance(v, dict) and isinstance(v.get('t'), (int, float))]
+
+
+def answered(proj, t):
+    """True when Ed already gave a verdict on a frame within ANSWERED of film time t."""
+    return any(abs(v['t'] - t) <= ANSWERED for v in _verdicts(proj))
+
+
+def clean_spans(proj):
+    """Film spans Ed marked Clean (each Keep frame +-CLEAN_PAD, touching ones joined)."""
+    out = []
+    for v in _verdicts(proj):
+        if v.get('choice') != 'keep':
+            continue
+        a, b = round(v['t'] - CLEAN_PAD, 3), round(v['t'] + CLEAN_PAD, 3)
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
 def add_left_ranges(root, slug, ranges):
     """Remember ranges the job marked as possible nudity left in (left_ranges), so a range
     Ed deleted is not marked again. Under the project lock; never changes rev."""

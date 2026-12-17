@@ -772,7 +772,9 @@ def _check_picture(projdir, req):
         o = out_span(sp[0], sp[1], cuts) if sp else None
         if o:
             covered[m["mode"]].append(o)
-    kept = kept_spans(ctx["marks"], projects.load(req["root"], req["slug"]).get("left_ranges"))
+    proj = projects.load(req["root"], req["slug"])
+    # Ed's Clean in a gallery is final too (2026-12-17): a hit there is a line, never a cut
+    kept = kept_spans(ctx["marks"], proj.get("left_ranges")) + projects.clean_spans(proj)
 
     def inside(t, mode):
         return any(a <= t <= b for a, b in covered[mode])

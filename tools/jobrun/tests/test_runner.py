@@ -809,6 +809,10 @@ class WaitingTest(Base):
         self.assertEqual(calls, APPLY_IDS[1:])
         marks = projects.load(self.root, self.slug)["marks"]
         self.assertEqual([(m["start"], m["end"]) for m in marks], [(99.25, 104.0)])
+        # Ed's answers are kept: never asked again, never overruled
+        self.assertEqual([(v["t"], v["choice"]) for v in
+                          projects.load(self.root, self.slug)["ed_verdicts"]],
+                         [(99.5, "skip"), (100.0, "skip")])
         job = self.job()
         self.assertTrue(job["gallery"]["applied"])
         self.assertEqual(job["state"], "ready")

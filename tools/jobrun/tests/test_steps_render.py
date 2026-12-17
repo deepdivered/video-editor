@@ -783,6 +783,18 @@ class CheckTest(Base):
         self.assertEqual((data["fixes"], data["detector_only"]), ([], []))   # ruling P29
         self.assertEqual(data["asked"], ["h01"])
 
+    def test_ed_clean_in_gallery_is_never_a_fix(self):
+        # Ed marked film 59.8-60.3 Clean in a gallery: a hit there is a line, never a cut
+        self.claude(hits_plan("yes"))
+        self.steps_to("check_joins")
+        self.write_project(marks=self.live_marks, rev=7,
+                           ed_verdicts=[{"t": 60.0, "choice": "keep"}])
+        self.rescan = [50.0]
+        data = self.step("check_picture")
+        self.assertEqual(data["fixes"], [])
+        self.assertEqual(data["failed"], ["Possible nudity left in at file 0:50 (film 1:00): "
+                                          "you kept this part"])
+
     def test_kept_hit_yes_is_line_not_fix(self):
         self.kept_line_only("yes")
 
