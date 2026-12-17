@@ -26,7 +26,9 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
 - **YouTube editor page** — reuses the mark tool's code (player, timeline ruler/zoom/strip, mark list,
   dots, drawn boxes, Undo/Redo, Delete, Note) with its own page and its own modes:
   **C** cut · **P** picture (draw a box = where text goes; draw a box = picture goes in it; or full-screen
-  cover picture; Ed 2026-12-17: text gets a box, not a dot) · **S** sound (music / effects) · **V** video clip (B-roll) · **I** intro · **O** outro.
+  cover picture; Ed 2026-12-17: text gets a box, not a dot)
+  · **dots with notes** on the picture (as in the mark tool) to point at something and say what it is ("this is the
+  speaker") — a way for Ed to show what he is talking about; Claude reads them as instructions · **S** sound (music / effects) · **V** video clip (B-roll) · **I** intro · **O** outro.
   Each mark shows the transcript words it is pinned to; files picked from videos/library.
 - Then low-res preview → Render (only on Ed's tap or his say-so in chat).
 - The transcript-page / notes flow below stays as an optional way to tell Claude what goes where before
