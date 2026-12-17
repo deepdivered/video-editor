@@ -24,7 +24,15 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   (which or none), captions burned in (yes/no); B-roll, sounds (effects) and music each: off / my media /
   free use / both (Ed's own files win; free = no-credit licences only), picked by Claude from what Ed is
   saying; green screen off/on + background (library picture/video or free use). Ticks are remembered as
-  his defaults. Go. Or Ed says
+  his defaults.
+- **Shows** (Ed 2026-12-17, for clients): the pre-run page has a Show picker (e.g. "Unbroken" for a
+  client, Ed's own show); each show remembers all its ticks and cue words.
+- **Trim the ends** option (a client: "chop off any chatting before I start and any dead air once I say
+  goodbye to the guest… I ask the guest, ready? Then I start with welcoming them to Unbroken… a minute
+  or two of chit chat"): Claude reads the first and last minutes of the transcript, cuts everything
+  before the sentence where the show begins (show's start words, e.g. "welcome … to Unbroken"; the
+  "ready?" goes too) and everything after the last goodbye to the guest (+~1 s). Shown as C blocks Ed
+  can drag; unclear (no start words found, two candidates, no goodbye) → a question, never a guess. Go. Or Ed says
   "start it" in chat (his saved defaults are used).
 - Claude transcribes and does the first pass; the editor opens with all of Claude's work already on the
   timeline; Ed changes what he wants.
