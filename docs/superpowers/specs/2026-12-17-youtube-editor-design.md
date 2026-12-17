@@ -37,6 +37,14 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   per kind — Cut, Picture/text, Video clip, Sound (Intro/Outro at the ends). Each block sits under the
   words it covers; drag its ends to change the words; tap it for its box on the picture, file pick or
   note. Add = pick the mode, drag along the words.
+- **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
+  message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
+  [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
+  skipped lines); each code is pinned at its spot and is already a block when the editor opens. A code
+  lasts to the end of its sentence unless closed with `[/]` or given a length (`[broll city, 5s]`).
+  Codes are plain words Claude interprets ([image a right], [b-roll downtown], [music calm], [cut],
+  [text "..."]); unplaceable or unclear codes become questions in the editor, never guesses. Where the
+  script matches, its spelling is used in the transcript and captions.
 - **Clean-up in Claude's first pass** (Ed 2026-12-17), each shown as blocks Ed can drag or delete
   (a deleted one stays deleted — his word is final): cut silence (pauses over ~0.5 s; Cockpit
   cut-silence/auto-editor code) as C blocks; cut "um"/"uh" fillers found in the transcript as C blocks;
