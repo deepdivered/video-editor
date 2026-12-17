@@ -22,7 +22,7 @@ _TEMPLATE = r"""<!doctype html><html><head><meta charset=utf-8><meta name=viewpo
 img{max-width:100vw;max-height:70vh;display:block;margin:0 auto;cursor:crosshair}.dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#f0f;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center;cursor:pointer}.dt{position:absolute;margin:12px 0 0 -11px;background:rgba(0,0,0,.75);color:#fff;font-size:13px;padding:1px 5px;border-radius:4px;white-space:nowrap;pointer-events:none}
 label{margin:4px 12px;display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;font-size:15px}input[type=checkbox]{transform:scale(1.4);margin:4px 0 6px}
 button{font-size:20px;margin:4px 10px;padding:5px 14px}
-#sh{white-space:nowrap}#sh button{font-size:15px;margin:4px 3px;padding:4px 8px}#sn{font-size:16px}#nv{white-space:nowrap}#nv button{font-size:15px;margin:4px 3px;padding:4px 8px}#nv label{margin:4px 6px}
+#sh{white-space:nowrap}#sh button{font-size:15px;margin:4px 3px;padding:4px 8px}#sn{font-size:16px}#nv{white-space:nowrap;margin-bottom:34px}#nv button{font-size:15px;margin:4px 3px;padding:4px 8px}#nv label{margin:4px 6px}
 #ub{font-size:15px;padding:4px 10px;-webkit-touch-callout:none;touch-action:none}
 #hid{display:none;width:min(90vw,640px);height:30vh;margin:0 auto;background:#444;color:#ddd;font-size:20px;line-height:30vh}
 #q{padding:6px 10px;color:#ff0}#strip{margin:6px 0}#strip span{display:inline-block;width:14px;height:10px;margin:1px;cursor:pointer}
