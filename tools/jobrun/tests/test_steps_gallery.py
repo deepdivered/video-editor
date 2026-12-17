@@ -230,16 +230,50 @@ class Blur(Base):
         self.assertIn("+blur", self.read(by[fixed]["file"]))
         self.assertEqual(by[ids[2]]["file"], frames["frames"][2]["file"])   # untouched raw
         self.assertEqual(G.BLUR_ROUNDS, 2)
-        # stubborn: first look + one re-check per blur round; blurred BLUR_ROUNDS times
+        # stubborn: first look + one re-check per blur round, then the one-big-blur look;
+        # blurred BLUR_ROUNDS times plus the big blur, still unsafe: hidden
         self.assertEqual([l[0] for l in self.looks if l[1] == stubborn],
-                         ["first", "recheck", "recheck"])
-        self.assertEqual(sum(1 for p in self.pixelated if p[0] == stubborn), 2)
+                         ["first", "recheck", "recheck", "recheck"])
+        self.assertEqual(sum(1 for p in self.pixelated if p[0] == stubborn), 3)
         # every blurred frame gets a second look
         self.assertEqual([l[0] for l in self.looks if l[1] == fixed], ["first", "recheck"])
         self.assertEqual(data["hidden"], 1)
         # the boxes were padded pixels (15% each side), not Claude's raw fractions
         box = [p[1] for p in self.pixelated if p[0] == fixed][0][0]
         self.assertEqual(box, G.pad_box([0.2, 0.2, 0.3, 0.3], 1280, 720))
+
+    def test_still_unsure_after_last_look_gets_one_big_blur(self):
+        # Ed: when still unsure after the last look, join every box into one big blurred
+        # area with extra room, made from the raw frame; hidden only if even that isn't safe
+        frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())
+        cl.record(self.projdir, STEP["gallery_frames"], frames)
+        sid = frames["frames"][0]["id"]
+        boxes = [[0.28, 0.76, 0.62, 1.0], [0.14, 0.66, 0.25, 1.0], [0.43, 0.58, 0.56, 0.76]]
+
+        def judge(look, fid, content):
+            if fid != sid:
+                return {"boxes": [], "safe": True}
+            n = sum(1 for l in self.looks if l[1] == sid)
+            if n <= 3:
+                return {"boxes": [boxes[n - 1]], "safe": False, "note": "maybe breast"}
+            return {"boxes": [], "safe": True}       # the big blur is safe
+        self.judge = judge
+        data = runner.IMPLS["gallery_blur"](self.projdir, self.req())
+        f = {x["id"]: x for x in data["frames"]}[sid]
+        self.assertTrue(f["file"])
+        self.assertIn("blurbig", f["file"])
+        self.assertEqual(self.read(f["file"]), "raw %.2f +blur1" % f["t"])   # from the raw
+        big = [p[1] for p in self.pixelated if p[0] == sid][-1]
+        self.assertEqual(len(big), 1)
+        x, y, w, h = big[0]
+        W, H = 1280, 720
+        for b in boxes:                      # covers every box with room to spare
+            px, py, pw, ph = G.pad_box(b, W, H)
+            self.assertLessEqual(x, px - int(G.BIG_PAD * W) + 2)
+            self.assertLessEqual(y, max(0, py - int(G.BIG_PAD * H)) + 2)
+            self.assertGreaterEqual(x + w, min(W, px + pw + int(G.BIG_PAD * W)) - 2)
+            self.assertGreaterEqual(y + h, min(H, py + ph) - 2)
+        self.assertEqual(data["hidden"], 0)
 
     def test_unsafe_without_boxes_hidden(self):
         frames = runner.IMPLS["gallery_frames"](self.projdir, self.req())

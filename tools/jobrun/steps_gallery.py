@@ -49,6 +49,8 @@ FRAME_W = 1280
 STAMP_PX = 64
 BLUR_ROUNDS = 2
 PAD = 0.15            # each box grows by this share of its size on every side
+BIG_PAD = 0.10        # one big blur (still unsure after the last look): this share of the
+                      # frame's width/height added on every side of all boxes joined
 BLOCKS = 6            # pixelate: at most this many blocks across a box's longer side
 MAX_BOXES = 20
 NOTE_MAX = 200
@@ -234,6 +236,7 @@ def blur(projdir, gid, frames, size, step_id="gallery_blur"):
         if not f["file"]:
             f["file"] = None
     todo = [fid for fid in state if state[fid]["file"]]
+    big = []
     for look in range(BLUR_ROUNDS + 1):
         if not todo:
             break
@@ -249,6 +252,10 @@ def blur(projdir, gid, frames, size, step_id="gallery_blur"):
             boxes = a["boxes"]
             if a["safe"] is True and not boxes:
                 continue                      # shown as it is
+            if look == BLUR_ROUNDS and (boxes or f["boxes"]):
+                f["file"] = None              # still unsure: one big blur, below
+                big.append((a["id"], [pad_box(b, W, H) for b in boxes]))
+                continue
             if not boxes or look == BLUR_ROUNDS:
                 f["file"] = None              # unsafe and nothing more to try: hidden
                 continue
@@ -261,7 +268,51 @@ def blur(projdir, gid, frames, size, step_id="gallery_blur"):
             else:
                 f["file"] = None
         todo = nxt
+    _one_big_blur(projdir, gid, state, big, W, H, step_id)
     return [state[f["id"]] for f in frames]
+
+
+def big_box(boxes, W, H):
+    """Pixel boxes (x, y, w, h) -> one box around all of them, BIG_PAD of the frame added
+    on every side, clamped, even numbers."""
+    x0 = min(b[0] for b in boxes) - BIG_PAD * W
+    y0 = min(b[1] for b in boxes) - BIG_PAD * H
+    x1 = max(b[0] + b[2] for b in boxes) + BIG_PAD * W
+    y1 = max(b[1] + b[3] for b in boxes) + BIG_PAD * H
+    x0, y0 = int(max(0.0, x0)) // 2 * 2, int(max(0.0, y0)) // 2 * 2
+    x1 = min(W, int(math.ceil(x1) + 1) // 2 * 2)
+    y1 = min(H, int(math.ceil(y1) + 1) // 2 * 2)
+    return (x0, y0, max(2, x1 - x0), max(2, y1 - y0))
+
+
+def _one_big_blur(projdir, gid, state, big, W, H, step_id):
+    """Ed: still unsure after the last look -> every box joined into one big blurred area
+    (made from the raw frame) and looked at once more; hidden only if that isn't safe."""
+    todo = []
+    for fid, last in big:
+        f = state[fid]
+        allb = [tuple(b) for rnd in f["boxes"] for b in rnd] + list(last)
+        if not allb or not f.get("raw"):
+            continue
+        box = big_box(allb, W, H)
+        dst = _folder(projdir, gid, "blurbig", fid)
+        if _pixelate(f["raw"], dst, [box]):
+            f["big"] = (dst, box)
+            todo.append(fid)
+    if not todo:
+        return
+    items = [{"id": fid, "t": state[fid]["t"], "file": state[fid]["big"][0]} for fid in todo]
+    answers = claude_step.run_batched("%s_big" % step_id, items, "blur_check",
+                                      {"look": "recheck"}, projdir, size=BATCH,
+                                      timeout=CLAUDE_TIMEOUT)["answers"]
+    for a in answers:
+        f = state[a["id"]]
+        if a.get("note"):
+            f["notes"].append(a["note"])
+        if a["safe"] is True and not a["boxes"]:
+            f["file"], box = f["big"]
+            f["boxes"].append([list(box)])
+        f.pop("big", None)
 
 
 def _write_atomic(path, text):
