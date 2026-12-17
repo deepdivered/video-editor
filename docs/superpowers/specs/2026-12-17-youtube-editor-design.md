@@ -64,6 +64,13 @@ words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes
   things overlap cycles the selection (selected name shown above the timeline); picture boxes snap to
   each other's edges so side-by-side pictures line up.
   Layout (Ed 2026-12-17): video, then the word timeline directly under it, then all buttons below.
+  Navigation (Ed 2026-12-17): swipe sideways on the timeline scrolls; a thin overview bar under it jumps
+  far; while playing the view pages itself to keep the playhead visible. Playhead: tap a word = jump to
+  its start; drag the playhead knob to scrub; word ◀ ▶ and ±1 s steps; Play/Pause.
+  Live preview while playing (in the page, no render): cut blocks are skipped, mute blocks silent,
+  pictures/text drawn in their boxes, B-roll plays over Ed (his voice kept), music/sounds play under with
+  a dip while he talks, picture magic approximated with a CSS filter. Close, not frame-perfect: the
+  Preview button makes the real low-res render.
 - **Teleprompter script with codes** (Ed 2026-12-17): Ed may paste his script (pre-run page or the chat
   message that starts the job) with bracket codes where things happen, e.g. `Look here to my right
   [image a, right] show me the money`. Claude aligns the script to the transcript (tolerates ad-libs and
