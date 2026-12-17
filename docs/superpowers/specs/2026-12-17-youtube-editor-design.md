@@ -6,6 +6,17 @@ A web page exists **only for the moments Ed's eyes or taste are needed** (order,
 the same idea as the movie editor's gallery. Everything else is dictated. Nothing full-size is rendered
 without Ed's OK.
 
+## Core rule: the transcript is the timeline (Ed 2026-12-17)
+Every job starts by transcribing (word timings). Ed dictates edits by his own words, not by clock
+times: "when I say 'look here to my right', put image A there with the caption 'show me the money'".
+Claude finds the phrase in the transcript and pins the item to it (start = the phrase, end = the end of
+that sentence unless Ed says otherwise). A phrase found more than once, or not found, becomes a
+"tap which one" question on the page. Items stay pinned to words, so re-cutting moves them along.
+
+Flow: drop recordings in videos/in → "new YouTube video" → transcribe + cut silence/flubs → (order page
+if several clips) → Ed dictates → low-res preview + review page (numbered items, each showing the
+words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes → Render.
+
 ## Goals
 - Inputs Ed starts from (any mix):
   1. Ed talking to camera (one recording, cut down, then covered with B-roll and text).
