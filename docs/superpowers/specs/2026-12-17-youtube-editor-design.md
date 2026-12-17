@@ -17,6 +17,21 @@ Flow: drop recordings in videos/in → "new YouTube video" → transcribe + cut 
 if several clips) → Ed dictates → low-res preview + review page (numbered items, each showing the
 words it is pinned to; OK / Redo / Note; picks inline) → Send → Claude fixes → Render.
 
+## Editor like the mark tool (Ed 2026-12-17, replaces the review-page-only idea)
+"You would show it to me in a tool like the marker. Marked on a timeline but buttons are different."
+- **Pre-run page**: pick the recording (videos/in/youtube, proposed), title, default intro/outro/music,
+  Go. Or Ed says "start it" in chat.
+- Claude transcribes and does the first pass; the editor opens with all of Claude's work already on the
+  timeline; Ed changes what he wants.
+- **YouTube editor page** — reuses the mark tool's code (player, timeline ruler/zoom/strip, mark list,
+  dots, drawn boxes, Undo/Redo, Delete, Note) with its own page and its own modes:
+  **C** cut · **P** picture (dots = where text goes; draw a square = picture goes in it; or full-screen
+  cover picture) · **S** sound (music / effects) · **V** video clip (B-roll) · **I** intro · **O** outro.
+  Each mark shows the transcript words it is pinned to; files picked from videos/library.
+- Then low-res preview → Render (only on Ed's tap or his say-so in chat).
+- The transcript-page / notes flow below stays as an optional way to tell Claude what goes where before
+  the first pass (or Ed says it in chat).
+
 ## Headless flow (Ed 2026-12-17, replaces the dictation-first flow)
 "I want this pretty headless. I drop stuff in folders, you transcribe, send it to me, and then I tell you
 what happens at each part that's written in the transcript." Mostly a full screen of Ed talking; green
