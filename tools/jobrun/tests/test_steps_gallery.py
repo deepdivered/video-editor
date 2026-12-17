@@ -125,6 +125,15 @@ class Base(unittest.TestCase):
 
 
 class PromptAndBoxes(Base):
+    def test_heading_says_what_kind_of_check(self):
+        t, h = G.heading(G.KIND)
+        self.assertEqual(t, "EDGE CHECK")
+        self.assertIn("Clean", h)
+        t, h = G.heading("ask")
+        self.assertEqual(t, "NUDITY CHECK")
+        self.assertIn("Skip", h)
+        self.assertEqual(G.heading("other"), ("", ""))
+
     def test_blur_prompt_names_only_private_parts(self):
         text = cs.fill("blur_check", {"look": "first", "batch_file": "b.json",
                                       "batch_ids": "[]", "out_file": "o.json"})
@@ -330,6 +339,8 @@ class Publish(Base):
             html = f.read()
         self.assertNotIn("send(true)", html)   # no Render button on a review gallery
         self.assertIn(">Not clean<", html)     # Ed: edge galleries ask Clean / Not clean
+        self.assertIn("<div id=tt>EDGE CHECK</div>", html)   # Ed: say on top what kind of check
+        self.assertIn("starts and stops", html)
         self.assertIn("1:37.0", html)          # frame labels
         job = self.job()
         self.assertEqual(job["gallery"], {"id": gid, "url": url, "kind": "review",

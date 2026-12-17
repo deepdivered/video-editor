@@ -27,6 +27,13 @@ class PageTest(unittest.TestCase):
         self.assertIn("setAll('skip')", h)                    # None clean still means cut
         self.assertIn('>Keep<', page.build(FR, "Q?", False))  # unsure-spot galleries unchanged
 
+    def test_title_and_what_to_look_for_on_top(self):
+        h = page.build(FR, "Q?", False, title="EDGE CHECK", help="Look for where it starts.")
+        self.assertIn('<div id=tt>EDGE CHECK</div><div id=hl>Look for where it starts.</div>', h)
+        self.assertLess(h.index('id=tt>'), h.index('<div id=q>'))
+        self.assertIn('<div id=tt></div><div id=hl></div>', page.build(FR, "Q?", False))
+        self.assertIn('&lt;b&gt;', page.build(FR, "Q?", False, title="<b>"))   # escaped
+
     def test_hidden_tile(self):
         h = page.build([{"file": None, "t": 2.0, "label": "0:02.0", "group": "g"}], "Q", False)
         self.assertIn('hidden: could not blur safely', h)

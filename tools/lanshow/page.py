@@ -14,6 +14,7 @@ double tap posts once). On load the page GETs answer-scene-<n>.json and answer.j
 scenes show "Sent" with their ticks, notes and dots, and it opens on the first unsent scene.
 lanshow.serve joins the scenes into answer.json.
 """
+import html
 import json
 
 # Placeholders (__F__, __Q__, __RB__, __RENDER__, __KEEP__, __SKIP__, __KALL__, __CALL__) are swapped in, so no %-escaping is needed.
@@ -25,9 +26,9 @@ button{font-size:20px;margin:4px 10px;padding:5px 14px}
 #sh{white-space:nowrap}#sh button{font-size:15px;margin:4px 3px;padding:4px 8px}#sn{font-size:16px}#nv{white-space:nowrap;margin-bottom:34px}#nv button{font-size:15px;margin:4px 3px;padding:4px 8px}#nv label{margin:4px 6px}
 #ub{font-size:15px;padding:4px 10px;-webkit-touch-callout:none;touch-action:none}
 #hid{display:none;width:min(90vw,640px);height:30vh;margin:0 auto;background:#444;color:#ddd;font-size:20px;line-height:30vh}
-#q{padding:6px 10px;color:#ff0}#strip{margin:6px 0}#strip span{display:inline-block;width:14px;height:10px;margin:1px;cursor:pointer}
+#tt{font-size:22px;font-weight:bold;color:#0ff;padding:8px 10px 0}#hl{padding:2px 10px;color:#ddd;font-size:15px;max-width:700px;margin:0 auto}#q{padding:6px 10px;color:#ff0}#strip{margin:6px 0}#strip span{display:inline-block;width:14px;height:10px;margin:1px;cursor:pointer}
 textarea{-webkit-user-select:text;user-select:text;width:90vw;max-width:700px;height:40px;font-size:15px}</style></head><body>
-<div id=q></div><div id=sh><button id=ps onclick=scene(-1)>&#9664; Previous scene</button><b id=sn></b><button id=ns onclick=scene(1)>Next scene &#9654;</button></div><div id=n></div><div id=wrap style="position:relative;display:inline-block"><img id=i title="tap the picture to put a comment dot there"><div id=hid>hidden: could not blur safely</div><div id=dots></div></div>
+<div id=tt>__TT__</div><div id=hl>__HL__</div><div id=q></div><div id=sh><button id=ps onclick=scene(-1)>&#9664; Previous scene</button><b id=sn></b><button id=ns onclick=scene(1)>Next scene &#9654;</button></div><div id=n></div><div id=wrap style="position:relative;display:inline-block"><img id=i title="tap the picture to put a comment dot there"><div id=hid>hidden: could not blur safely</div><div id=dots></div></div>
 <div><button id=ub>Hold to remove blur</button></div><div id=strip></div>
 <div id=nv><button onclick=go(-1)>&larr; Back</button>
 <label><input type=checkbox id=ck onchange="pick(this.checked?'keep':null)"><span>__KEEP__</span></label>
@@ -108,8 +109,9 @@ _LABELS = {False: ("Keep", "Skip", "Keep all", "Cut all"),
            True: ("Clean", "Not clean", "All clean", "None clean")}   # Ed: edge galleries
 
 
-def build(frames, question, render_button, clean=False):
-    """clean=True (edge galleries): the boxes ask Clean / Not clean; Clean still means keep."""
+def build(frames, question, render_button, clean=False, title="", help=""):
+    """clean=True (edge galleries): the boxes ask Clean / Not clean; Clean still means keep.
+    title/help: what kind of check this is and what Ed is looking for, shown on top (Ed 12-17)."""
     fs = [{"file": f.get("file"), "raw": f.get("raw"), "t": f["t"], "label": f["label"], "group": f.get("group", ""),
            "scene": f.get("scene") if isinstance(f.get("scene"), int) else 1,
            "hidden": None if f.get("file") else f.get("hidden")} for f in frames]
@@ -117,4 +119,5 @@ def build(frames, question, render_button, clean=False):
     return (_TEMPLATE.replace('__KEEP__', k).replace('__SKIP__', sk).replace('__KALL__', ka)
             .replace('__CALL__', ca).replace('__RENDER__', _RENDER_BTN if render_button else '')
             .replace('__RB__', 'true' if render_button else 'false')
+            .replace('__TT__', html.escape(title or '')).replace('__HL__', html.escape(help or ''))
             .replace('__F__', _js(fs)).replace('__Q__', _js(question)))

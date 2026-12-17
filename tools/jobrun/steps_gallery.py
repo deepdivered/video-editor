@@ -380,7 +380,9 @@ def publish_files(gid, slug, rev, frames, question, render_button, kind=KIND):
          "render_button": render_button is True, "made_at": made_at},
         ensure_ascii=False, indent=1))
     _write_atomic(os.path.join(d, "index.html"), page.build(shown, question, render_button,
-                                                                  clean=kind == KIND))
+                                                                  clean=kind == KIND,
+                                                                  title=heading(kind)[0],
+                                                                  help=heading(kind)[1]))
     n = sum(1 for f in shown if f["file"])
     return {"id": gid, "url": url_of(gid), "dir": d, "shown": n, "hidden": len(shown) - n,
             "made_at": made_at}
@@ -432,6 +434,21 @@ def _recorded(projdir, step_id):
     if not isinstance(data, dict):
         raise cl.Invalid(["no recorded output from step %s" % step_id])
     return data
+
+
+_HEADINGS = {
+    KIND: ("EDGE CHECK",
+           "These frames are just before and after a cut. Look for where the bad part starts and stops. "
+           "Clean = the frame can stay in the film. Not clean = the cut should cover it."),
+    "ask": ("NUDITY CHECK",
+            "Claude could not tell if these spots show nudity. Keep = no nudity, it stays. "
+            "Skip = nudity, it gets cut."),
+}
+
+
+def heading(kind):
+    """(title, what Ed is looking for) shown on top of a gallery of this kind (Ed 12-17)."""
+    return _HEADINGS.get(kind, ("", ""))
 
 
 def _question(req, frames):
