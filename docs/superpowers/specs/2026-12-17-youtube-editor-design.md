@@ -154,6 +154,17 @@ Ed may also give instructions in chat at any point ("paragraph 4: B-roll of the 
   the page only reads it and posts Ed's answers.
 - Renders in the `video-editor` container.
 
+## Folder layout (Ed 2026-12-17)
+- Recordings to edit: `videos/in/youtube/`; several clips for one video: a folder per video inside it
+  (folder name = title; joining is Plan 3).
+- B-roll over Ed: `videos/library/broll/` (subfolders by subject, e.g. broll/city, broll/nature, help
+  Claude match what Ed says).
+- Green-screen background videos: `videos/library/broll/backgrounds/`.
+- Intro / outro: `videos/library/intro/`, `videos/library/outro/`.
+- Music `videos/library/music/`, sound effects `videos/library/sounds/` (new), pictures
+  `videos/library/photos/` and `videos/library/stickers/`; free downloads in a `free/` subfolder of each.
+- Created at deploy (Plan 1 Task 9): `videos/in/youtube`, `library/sounds`, `library/broll/backgrounds`.
+
 ## Settled after the builder check (2026-12-17)
 - Licences (Ed): only clips that need **no credit** — public domain, CC0, Pexels/Pixabay-style. CC-BY and
   anything with an unknown licence are filtered out. Each downloaded clip keeps its source URL and licence

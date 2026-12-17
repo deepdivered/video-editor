@@ -158,6 +158,6 @@ Plans after this: 2 editor page (transcript timeline, C/P/V/S/I/O lanes, boxes, 
 - [ ] Steps 2–4; Step 5: container smoke with a synthetic green clip; commit `youtube: green screen`.
 
 ### Task 9: Deploy and live test
-- [ ] Step 1: back up changed live files to `hal9000-ops/backups/youtube-core-<date>/`; copy `tools/youtube` + changed files to work/tools; create `videos/in/youtube`; restart `job-runner` and `marker-tool` when idle; check RAM.
+- [ ] Step 1: back up changed live files to `hal9000-ops/backups/youtube-core-<date>/`; copy `tools/youtube` + changed files to work/tools; create `videos/in/youtube`, `videos/library/sounds`, `videos/library/broll/backgrounds`; restart `job-runner` and `marker-tool` when idle; check RAM.
 - [ ] Step 2: live test on a short talking clip Ed drops, with a 3-line script holding two codes: pre-run Go → transcript + `.srt` → first pass → preview; Ed watches; render only on his say-so.
 - [ ] Step 3: update handoff.md (live, undo, next = Plan 2 editor) and commit.
