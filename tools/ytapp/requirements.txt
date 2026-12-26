@@ -1,0 +1,4 @@
+# YouTube editor app (tools/ytapp). Versions of the original install, Python 3.13.
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+scipy==1.18.1

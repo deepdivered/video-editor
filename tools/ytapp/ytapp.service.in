@@ -1,0 +1,14 @@
+[Unit]
+Description=YouTube editor app (start page, editor, Color Lab)
+After=network-online.target docker.service
+[Service]
+User=@USER@
+Group=users
+UMask=0002
+WorkingDirectory=@WORK@/tools/ytapp
+ExecStart=@TOOLS_CONFIG@/tools/look-lab/venv/bin/python @WORK@/tools/ytapp/server.py
+Restart=always
+MemoryMax=1G
+Nice=10
+[Install]
+WantedBy=multi-user.target

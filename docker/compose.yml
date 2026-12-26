@@ -1,0 +1,29 @@
+# video-editor: paste this into the OMV Compose plugin (Services > Compose > Files), never into a generated file.
+# Fill in every @PLACEHOLDER@ first (INSTALL_WITH_CLAUDE.md, step 4).
+services:
+  video-editor:
+    image: video-editor:1
+    container_name: video-editor
+    restart: unless-stopped
+    user: "1000:100"
+    environment:
+      - TZ=@TZ@
+      - HOME=/work
+      - HF_HOME=/models
+    volumes:
+      - "@VIDEOS@:/videos"
+      - "@WORK@:/work"
+      - "@MODELS@:/models"
+    # Intel/AMD graphics for the fast "encode" job. No /dev/dri on the server: delete devices and group_add.
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "@RENDER_GID@"
+      - "@VIDEO_GID@"
+    mem_limit: 12g
+    cpus: @CPUS@
+    command: ["sh", "-c", "python /work/cockpit.py & exec python /work/runner.py"]
+    # These two pages have no login: LAN (or 127.0.0.1) only, never a public address.
+    ports:
+      - "@LAN_IP@:8765:8765"
+      - "@LAN_IP@:8766:8766"

@@ -1,0 +1,13 @@
+{"words": {
+   "profanity":  {"label":"Profanity","words":{"fuck":true,"shit":true,"motherfucker":true}},
+   "blasphemy":  {"label":"Blasphemy","words":{"goddamn":false,"jesus christ":false,"oh my god":false,"christ":false}},
+   "crude":      {"label":"Crude","words":{"ass":true,"bitch":true,"bastard":false,"crap":false,"piss":false,"balls":false}},
+   "sexual":     {"label":"Sexual words","words":{"dick":false,"pussy":false,"slut":false,"whore":false,"cock":false}},
+   "slurs":      {"label":"Slurs","words":{"queer":false}},
+   "mild":       {"label":"Mild","words":{"hell":false,"damn":false}}},
+ "forms_note": "each word also matches its forms (fucking, shitty, asshole, bitches...)",
+ "scenes": {"nudity":{"label":"Nudity","choices":["cut","blur","leave"],"value":"cut"},
+            "sex_seen":{"label":"Sex seen","choices":["cut","leave"],"value":"cut"},
+            "hot_heavy":{"label":"Hot and heavy","choices":["cut","leave"],"value":"cut"},
+            "sex_heard":{"label":"Sex heard, not seen","choices":["cut","mute","leave"],"value":"mute"}},
+ "music": {"change_music":false,"no_repeats":false,"folder":"music"}}

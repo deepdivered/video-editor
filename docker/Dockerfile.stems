@@ -1,0 +1,7 @@
+# stems:cpu, the sound splitter image (optional; INSTALL_WITH_CLAUDE.md step 7B). The models are not in it.
+FROM python:3.11-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir numpy soundfile scipy tqdm librosa demucs
+WORKDIR /app
+ENTRYPOINT ["python"]

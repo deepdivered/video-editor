@@ -1,0 +1,118 @@
+button{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+/* Review UI for the mark tool (note panel, note status). Same dark style as index.html. */
+.S{background:#4dd0e1}.N{background:#ffffff}.M{background:#ff9f43}
+/* one line per mark: tag, times, buttons, delete at the right end; the note text goes on its own line under it */
+.seg{flex-wrap:wrap;row-gap:4px;column-gap:6px}.seg button{padding:5px 9px;min-height:34px}.seg a{white-space:nowrap}
+.seg .rv-dots{color:#9aa3af;font-size:13px}.seg .tag{padding:2px 6px;font-size:13px}.seg a{font-size:14px}.seg{padding:5px 2px}.seg .rv-nb,.seg .rv-pinb{order:2}.seg>button:last-child{order:3}.seg .rv-nb{margin-left:auto}
+.seg .rv-br{order:4;flex:0 0 100%;height:0}.seg .rv-st,.seg .rv-okbtn,.seg .rv-rebtn{order:5}
+.rv-note{order:6;flex:1 1 100%;min-width:0;color:#e8eaed;font-style:italic;overflow-wrap:anywhere}
+.rv-st{padding:2px 8px;border-radius:4px;font-size:13px;background:#2c313a;color:#e8eaed}
+.rv-open{background:#5a4a12;color:#ffd23f}.rv-done{background:#1e4630;color:#4dff88}.rv-ok{color:#9aa3af}
+.rvp{position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:65vh;overflow-y:auto;box-sizing:border-box;background:#1d2026;border-top:2px solid #4f8cff;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -4px 16px #000a}
+.rvp[hidden]{display:none}
+.rvp-h{font-weight:700}
+.rvp-chips{display:flex;flex-wrap:wrap;gap:6px}.rvp-chips[hidden]{display:none}
+.rvp-chips button{min-height:40px}
+.rvp textarea{width:100%;box-sizing:border-box;background:#14161a;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:8px;font:inherit;resize:vertical}
+.rvp-b{display:flex;gap:8px}.rvp-b button{flex:1;min-height:44px}
+@media (min-width:700px){.rvp{left:50%;right:auto;width:600px;transform:translateX(-50%);border:2px solid #4f8cff;border-radius:8px 8px 0 0}}
+@media (orientation:landscape) and (max-height:700px){.rvp{left:auto;right:0;width:40%;transform:none;max-height:100vh}}
+/* Timeline strip under the seek bar, Skip cuts, Settings */
+#strip{flex:1 1 100%;position:relative;height:70px;touch-action:none;background:#0b0c0f;border:1px solid #2c313a;border-radius:4px;overflow:hidden;box-sizing:border-box}
+.rv-blk{position:absolute;top:22px;bottom:22px;min-width:5px;border-radius:2px;cursor:pointer;opacity:.9}.rv-blk.dim{opacity:.35}
+.rvs-row{display:flex;align-items:center;gap:10px}.rvs-row input{flex:1;min-width:0;min-height:36px}
+/* Start job (full screen), job status, Needs you, Send notes, Words found */
+#startjob{flex:0 0 auto}
+#jobst{flex:1 1 100%;min-width:0;font-size:13px;color:#9aa3af;overflow-wrap:anywhere}#jobst:empty{display:none}
+#jobst.rv-js-queued,#jobst.rv-js-notesqueued,#jobst.rv-js-renderqueued{color:#ffd23f}#jobst.rv-js-rendered{color:#4dff88}#jobst.rv-js-running{color:#4dd0e1}#jobst.rv-js-failed,#jobst.rv-js-error,#jobst.rv-js-needsyou{color:#ff6b6b}#jobst .rv-retry{font-size:13px;padding:2px 10px;margin-left:4px}
+body.rvj-on{overflow:hidden}
+.rvj{position:fixed;inset:0;z-index:60;background:#14161a;display:flex;flex-direction:column;box-sizing:border-box}
+.rvj[hidden]{display:none}
+.rvj *{box-sizing:border-box;min-width:0}
+.rvj-h{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:2px solid #4f8cff}
+.rvj-t{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rvj-h button{min-height:44px}
+.rvj-body{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:10px;display:flex;flex-direction:column;gap:12px;width:100%;max-width:760px;margin:0 auto}
+.rvj-err:empty{display:none}.rvj-err{padding:6px 10px;color:#ff6b6b;font-weight:600;overflow-wrap:anywhere;text-align:center}
+.rvj-f{display:flex;gap:8px;padding:8px 10px;border-top:1px solid #2c313a;width:100%;max-width:760px;margin:0 auto}
+.rvj-f button{flex:1;min-height:48px;font-size:16px}
+.rvj button:disabled{opacity:.45}
+.rvj-find{width:100%;background:#1d2026;color:#e8eaed;border:1px solid #333a45;border-radius:6px;padding:10px;font:inherit}
+.rvj-list{display:flex;flex-direction:column;gap:6px}
+.rvj-movie{text-align:left;min-height:48px;overflow-wrap:anywhere;white-space:normal}
+.rvj-movie-name{font-weight:700;overflow-wrap:anywhere}
+.rvj-sec{display:flex;flex-direction:column;gap:6px;background:#1a1d22;border:1px solid #2c313a;border-radius:8px;padding:8px}
+.rvj-st{font-weight:700}.rvj-note{font-size:13px;color:#9aa3af;overflow-wrap:anywhere}
+.rvj-cat,.rvj-scene,.rvj-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rvj-cat .rvj-tick{flex:1 1 10em}
+.rvj-tick{display:flex;align-items:center;gap:8px;min-height:40px;overflow-wrap:anywhere}
+.rvj-tick input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;margin:0}
+.rvj-tick select{flex:1 1 auto;max-width:100%}
+.rvj-words{display:grid;grid-template-columns:repeat(auto-fill,minmax(9em,1fr));gap:2px 10px;padding:0 0 4px 30px}
+.rvj-sl{flex:1 1 8em}.rvj-ch{display:flex;gap:6px;flex-wrap:wrap}.rvj-ch button,.rvj-ex,.rvj-row button{min-height:40px}
+.rvj-sum{overflow-wrap:anywhere}
+.rvj-mode{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1 1 6em;text-align:center;font-size:20px}.rvj-mode input{width:28px;height:28px}
+@media (orientation:landscape) and (max-height:700px){.rvj-h,.rvj-f{padding:4px 10px}.rvj-h button{min-height:38px}.rvj-f button{min-height:40px}}
+#needs{border:2px solid #ffd23f;border-radius:8px;padding:8px;margin:0 0 8px;background:#2a2410}#needs[hidden]{display:none}
+.rv-needs-h{font-weight:700;color:#ffd23f}.rv-needs-i{padding:3px 0;overflow-wrap:anywhere}
+#sendn{margin:6px 0;max-width:100%}#sendn[hidden]{display:none}
+#words{margin:10px 0 20px;display:flex;flex-direction:column;gap:4px}#words[hidden]{display:none}
+.rv-w-h{font-weight:700}
+.rv-w-row{text-align:left;min-height:42px;overflow-wrap:anywhere}
+.rv-w-it{display:flex;gap:8px;align-items:center;padding-left:20px}.rv-w-it button{min-height:40px}
+.rv-w-m.on{background:#5a3a12;border-color:#ff9f43;color:#ff9f43}
+@media (orientation:landscape) and (max-height:700px){#top{flex-wrap:nowrap}#jobst{flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.rvp-pins{display:flex;flex-direction:column;gap:6px}
+.rvp-ph{font-size:13px;color:#aab}
+.rvp-pl{display:flex;flex-wrap:wrap;gap:6px}.rvp-pl:empty{display:none}
+.rvp-pin{min-height:36px}.rvp-pin.on{outline:2px solid #ffd400}
+.rvp-pn{display:flex;gap:6px}.rvp-pn button{min-height:40px;min-width:44px}.rvp-pn .rvp-undo{flex:1}
+.rv-pinb{font-size:12px}
+#tnav{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}#tview{font-size:13px;color:#aab}
+.rv-ph{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;pointer-events:none}
+#vp{position:relative}
+#bigt{position:absolute;top:8px;right:8px;z-index:6;pointer-events:none;font:700 17px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#fff;background:rgba(0,0,0,.65);padding:6px 10px;border-radius:6px;text-shadow:0 1px 2px #000}
+@media (max-width:500px){#bigt{font-size:15px}}
+#bigt:empty{display:none}
+.rv-tk{position:absolute;top:0;bottom:0;padding-left:3px;border-left:1px solid #3a404c;font-size:11px;line-height:15px;color:#9aa3af;pointer-events:none;white-space:nowrap}
+#tscroll{flex:1 1 100%;height:16px;accent-color:#7a8290;opacity:.85}#tscroll[hidden]{display:none}
+/* Blur look panel */
+#blp .blx-tabs{display:flex;gap:6px;margin:4px 0}
+#blp .blx-tabs button.on,#blp .blx-r button.on{background:#2d5a8a;border-color:#4a8ad0;color:#fff}
+#blp .blx-who{font-size:13px;color:#b9c2cf;margin:4px 0 6px}
+#blp .blx-r{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+#blp .blx-s{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:14px}
+#blp .blx-s b{flex:0 0 92px;font-weight:600}
+#blp .blx-s input[type=range]{flex:1}
+#blp .blx-s span{flex:0 0 34px;text-align:right;color:#9aa3af}
+#blp .blx-s[hidden]{display:none}
+.rvj-warn{color:#ffb347;font-size:13px;margin:4px 0}
+/* button rows under the video: step/play, modes + Start/End, the picked mode's tools, edit + More */
+#bar .row{display:flex;flex-wrap:wrap;gap:5px;flex:1 1 100%;align-items:center}
+#bar #rtr button{flex:1 1 0}#bar #rtr #pp{flex:2 1 0;font-weight:700}
+#bar #rmode button{flex:1 1 auto;padding:7px 6px}
+#rmode .ic{display:block;font-size:22px;line-height:1.1}#rmode .iw{display:block;font-size:11px}
+#bar #redit button{flex:1 1 auto;padding:7px 5px}#bar #redit #en{margin-right:6px}
+#tools .thelp{color:#9aa3af;font-size:13px;flex:1 1 100%}
+#dpad{display:inline-flex;gap:5px;flex-wrap:wrap}
+[hidden]{display:none!important}
+.rvs-btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.rvs-btns button{flex:1 1 auto}
+/* Approve & render (full screen, uses the Start job panel's layout) */
+#jobst .rv-approve{font-size:13px;padding:2px 10px;margin-left:4px;background:#1e4630;border-color:#4dff88;color:#e8eaed}
+.rva-head{font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.rva-list{margin:0;padding-left:2.2em;display:flex;flex-direction:column;gap:4px}
+.rva-list li{overflow-wrap:anywhere}.rva-list .rva-unsure{font-weight:700}
+.rva-t{font-variant-numeric:tabular-nums;color:#9aa3af;margin-right:4px}
+.rva-blk{border-color:#ff6b6b}.rva-bi{text-align:left;min-height:44px;overflow-wrap:anywhere;white-space:normal}
+.rva-note{color:#ffd23f;font-weight:600}
+
+/* Cut edge handles: start = stick up + dot on top, end = stick down + dot at the bottom. Only the dots (24 px boxes) grab. */
+.rv-eh{position:absolute;width:24px;margin-left:-12px;height:24px;touch-action:none;cursor:ew-resize;z-index:3}
+.rv-ehs{top:0}.rv-ehe{top:44px}
+.rv-edot{position:absolute;left:6px;width:12px;height:12px;border-radius:50%;background:#ff6b6b;border:1px solid #fff;box-sizing:border-box;pointer-events:none}
+.rv-ehs .rv-edot{top:2px}.rv-ehe .rv-edot{bottom:2px}
+.rv-eh.on .rv-edot{background:#fff;transform:scale(1.4)}
+.rv-est{position:absolute;width:2px;margin-left:-1px;background:#ff6b6b;pointer-events:none;z-index:2}
+.rv-ess{top:14px;height:8px}.rv-ese{top:46px;height:8px}
+.seg .rv-gal,#jobst .rv-gal{font-size:13px;padding:2px 10px;margin-left:4px}.seg .rv-gal{order:2}.rv-needs-i a{color:#6bb6ff;text-decoration:underline}
+#jobst.rv-js-waitingforyou{color:#ffd23f}

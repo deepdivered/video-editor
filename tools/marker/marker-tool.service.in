@@ -1,0 +1,14 @@
+[Unit]
+Description=Video mark tool (cut/pan/blur marks)
+After=network-online.target tailscaled.service
+[Service]
+User=@USER@
+Group=users
+UMask=0002
+WorkingDirectory=@WORK@/tools/marker
+ExecStart=/usr/bin/python3 @WORK@/tools/marker/server.py
+Restart=always
+MemoryMax=256M
+Nice=10
+[Install]
+WantedBy=multi-user.target

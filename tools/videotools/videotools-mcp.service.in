@@ -1,0 +1,20 @@
+[Unit]
+Description=Videotools MCP connector (video editor tools for chat Claude)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=@USER@
+Group=users
+UMask=0002
+WorkingDirectory=@WORK@/tools
+Environment=JOB_WORK=@WORK@
+Environment=VT_PATH_FILE=@CONFIG@/video-editor/secrets/videotools.path
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@TOOLS_CONFIG@/tools/videotools-mcp/venv/bin/python videotools/server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

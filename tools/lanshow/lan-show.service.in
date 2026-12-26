@@ -1,0 +1,17 @@
+[Unit]
+Description=lanshow: gallery show folder (LAN GET on 8798, local POST on 8796)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=@USER@
+Group=users
+UMask=0002
+Nice=19
+ExecStartPre=/bin/mkdir -p @SHOW@
+ExecStart=/usr/bin/python3 @WORK@/tools/lanshow/serve.py @SHOW@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edit</title><link rel="stylesheet" href="/edit.css"><link rel="stylesheet" href="/picker.css"></head>
+<body>
+<header><b id="title">Edit</b><span id="jobline"></span></header>
+<div id="askline" hidden></div>
+<div id="status"></div>
+<main>
+  <div id="stage"><video id="video" playsinline preload="metadata" controls></video><div id="layer"></div></div>
+  <div id="selname"></div>
+  <canvas id="tl"></canvas>
+  <canvas id="overview"></canvas>
+  <div id="itempanel" hidden>
+    <div id="askq" hidden><span id="askqtext"></span> <button id="askok" class="ed go"><i>✅</i><s>Good as it is</s></button></div>
+    <div id="textrow" hidden>
+      <div id="drafthead" hidden></div>
+      <textarea id="itemtext" rows="2" maxlength="2000" placeholder="What should the text say?"></textarea>
+      <div class="btns"><button id="itemsave" class="ed go"><i>✔</i><s>Save</s></button><button id="itemcancel"><i>✖</i><s>Cancel</s></button></div>
+    </div>
+    <div id="placerow" class="btns" hidden>
+      <button id="qleft" class="ed"><i class="pl pl-left"></i><s>Left half</s></button><button id="qright" class="ed"><i class="pl pl-right"></i><s>Right half</s></button>
+      <button id="qfull" class="ed"><i class="pl pl-full"></i><s>Full screen</s></button><button id="qlower" class="ed"><i class="pl pl-lower"></i><s>Lower third</s></button>
+      <button id="qtop" class="ed"><i class="pl pl-top"></i><s>Top</s></button>
+      <button id="behind" class="ed" hidden><i>⬇️</i><s>Behind me</s></button>
+      <button id="clipsound" class="ed" hidden><i>🔊</i><s>Clip sound</s></button>
+    </div>
+    <div id="filemiss" hidden></div>
+    <div class="btns" id="filerow" hidden>
+      <button id="changefile" class="ed"><i>📂</i><s>Change file</s></button>
+      <button id="retryfile" class="ed" hidden><i>🔁</i><s>Save file again</s></button>
+      <span class="grp" id="volrow" hidden>Volume <button id="voldown" class="ed">−</button><span id="voltext"></span><button id="volup" class="ed">+</button></span>
+    </div>
+    <div id="itemfile"></div>
+    <div id="itemlicense" hidden></div>
+  </div>
+  <div id="insbar" hidden>
+    <div id="inshead"></div>
+    <div class="btns">
+      <button id="ifront" class="ed"><i>🖼️</i><s>In front</s></button>
+      <button id="ibox" class="ed"><i class="pl pl-right"></i><s>In a box</s></button>
+      <button id="ibehind" class="ed" hidden><i>⬇️</i><s>Behind</s></button>
+      <button id="imusic" class="ed"><i>🎵</i><s>Music</s></button>
+      <button id="ieffect" class="ed"><i>🔔</i><s>Effect</s></button>
+      <button id="iinsert" class="ed go" hidden><i>✔</i><s>Insert</s></button>
+      <button id="icancel"><i>✖</i><s>Cancel</s></button>
+    </div>
+  </div>
+  <div class="btns" id="player">
+    <button id="pback"><i>−1s</i></button><button id="pfb"><i>◀|</i><s>Frame</s></button>
+    <button id="pplay"><i>▶</i><s>Play</s></button>
+    <button id="pff"><i>|▶</i><s>Frame</s></button><button id="pfwd"><i>+1s</i></button>
+    <button id="markstart"><i>🟢</i><s>Start</s></button><button id="markstop"><i>🔴</i><s>Stop</s></button>
+  </div>
+  <div id="rangebar" hidden><span id="rangetext"></span><button id="rangeclear"><i>✖</i><s>Clear</s></button></div>
+  <div id="busyline" hidden>A job is running; editing is paused</div>
+  <div id="modehint"></div>
+  <div class="btns" id="modes">
+    <button id="mcut" class="ed"><i>✂️</i><s>Cut</s></button>
+    <button id="mmute" class="ed"><i>🔇</i><s>Mute</s></button>
+    <button id="mtext" class="ed"><i>🔤</i><s>Text</s></button>
+    <button id="mpicture" class="ed"><i>🖼️</i><s>Picture</s></button>
+    <button id="mclip" class="ed"><i>📹</i><s>Clip</s></button>
+    <button id="msound" class="ed"><i>🎵</i><s>Sound</s></button>
+    <button id="mnote" class="ed"><i>📍</i><s>Note</s></button>
+    <button id="help"><i>❓</i><s>Help</s></button>
+  </div>
+  <div class="btns">
+    <button id="undo" class="ed"><i>↶</i><s>Undo</s></button>
+    <button id="redo" class="ed"><i>↷</i><s>Redo</s></button>
+    <button id="del" class="ed"><i>🗑</i><s>Delete</s></button>
+    <button id="noteitem" class="ed"><i>📝</i><s>Note on it</s></button>
+    <button id="showcuts"><i>👁</i><s>Show cuts</s></button>
+    <button id="zout"><i>−</i><s>Zoom</s></button>
+    <button id="zin"><i>+</i><s>Zoom</s></button>
+  </div>
+  <div class="btns" id="nudges">
+    <span class="grp">Move start <button id="nsm" class="ed">◀</button><button id="nsp" class="ed">▶</button></span>
+    <span class="grp">Move end <button id="nem" class="ed">◀</button><button id="nep" class="ed">▶</button></span>
+  </div>
+  <div class="btns">
+    <button id="lab"><i>🎨</i><s>Color Lab</s></button>
+    <button id="process" class="ed go"><i>📨</i><s>Process notes (0)</s></button>
+    <button id="preview" class="ed"><i>👀</i><s>Preview</s></button>
+    <button id="render" class="ed go"><i>🎬</i><s>Render</s></button>
+  </div>
+  <div id="helpbox" hidden>
+    <b>Selecting</b><br>Two ways. 1: hold a word and drag over the others to highlight them, then tap ✂️ Cut or 🔇 Mute. 2: tap ✂️ Cut or 🔇 Mute, go to the first frame and tap 🟢 Start, go to the last frame and tap 🔴 Stop. Tapping a word jumps the video there. To drop a highlight, tap any empty spot.<br>
+    <b>Buttons</b><br>✂️ cuts, 🔇 mutes; tap the lit button again to cancel.
+    📍 Note: tap a word or the picture, then type. 📝 adds a note on the selected block. ↶ ↷ undo and redo. 🗑 deletes the selected block (Claude will not re-add it).
+    👁 Show cuts: off = the timeline is output time and cuts are closed up; on = source time with cuts as red blocks. 🎨 opens Color Lab at the playhead. 👀 low-res preview. 🎬 full render (asks first).<br>
+    <b>Text</b> 🔤 Text adds words on the screen: highlight words (or tap 🟢 Start and 🔴 Stop), tap 🔤 Text, type, tap ✔. Select a text, picture or clip block to move its box on the video with a finger: drag inside to move, drag a corner to resize. The buttons under the timeline put it left, right, full screen, lower third or top; ⬇️ Behind me puts a picture behind you (green screen only); 🔊 Clip sound keeps a clip's own sound. ✅ Good as it is answers one of Claude's ❓ questions.<br>
+    <b>Pictures, clips and sound</b> 🖼️ Picture and 📹 Clip: highlight words (or tap 🟢 Start and 🔴 Stop), tap the button, choose In front (full screen), In a box (starts on the right half; drag it, drag a corner to resize) or Behind (green screen only), then pick files from My files or Find free. Several files share the words evenly, in the order you tapped them. 🎵 Sound: choose Music (plays under all the marked words, ducks when you speak, loops if it is short) or Effect (plays once from the first word), then pick one file. A clip is muted unless you turn on 🔊 Clip sound. Select the block and tap 📂 Change file to swap its file; − + change the volume of music and effects. Red "file missing" means the file was moved or deleted: Change file, or Render will not start. Upload in the picker sends the file to your library (for sound files choose Music or Effect first). On a phone, tap ▶ Play to hear music and clip sound. ↶ undoes a whole insert in one step.<br>
+    <b>Rows</b> Words · Clips · Audio · Effects · Overlays · Music · Notes (empty rows are hidden). Intro and outro sit in a slot before the start and after the end.<br>
+    <b>Colours</b> <span class="sw" style="background:#d33"></span>cut <span class="sw" style="background:#888"></span>mute/sound <span class="sw" style="background:#36c"></span>overlay <span class="sw" style="background:#2a7"></span>music <span class="sw" style="background:#85c"></span>intro/outro <span class="sw" style="background:#e80"></span>note (orange = Claude has not read it yet, dim ✓ = done). A yellow ❓ means Claude has a question or could not do it: tap it and reply.<br>
+    <b>Process notes</b> 📨 sends your new notes to Claude. It changes the edit, answers on each note and links the note to what it made (tap a → line in the note to go there). It does not render. Deleting a note asks if what it made goes too, in one step you can undo.<br>
+    <b>Handles</b> Tap a block to select it (tap again to cycle overlapping blocks). Drag its white end handles to a word, or use ◀ ▶ to move one word. Swipe up/down to scroll the page, drag the timeline left or right to move through the video (the red line in the middle is where you are). The slider under it goes through the whole video.
+  </div>
+</main>
+<div id="notebox" class="dlg" hidden>
+  <div id="notehead">New note</div>
+  <textarea id="notetext" rows="3"></textarea>
+  <div class="btns"><button id="noteok" class="ed go"><i>✔</i><s>Add note</s></button><button id="notecancel"><i>✖</i><s>Cancel</s></button></div>
+</div>
+<div id="thread" class="dlg" hidden>
+  <div id="threadhead"></div><div id="threadlines"></div>
+  <textarea id="replytext" rows="2" placeholder="Reply"></textarea>
+  <div class="btns"><button id="replyok" class="ed go"><i>↩</i><s>Reply</s></button><button id="leaveit" class="ed" hidden><i>👍</i><s>OK, leave it</s></button><button id="notedel" class="ed"><i>🗑</i><s>Delete</s></button><button id="threadclose"><i>✖</i><s>Close</s></button></div>
+</div>
+<script src="/timeline.js"></script><script src="/boxes.js"></script><script src="/liveplay.js"></script><script src="/overlay.js"></script><script src="/picker.js"></script><script src="/edit.js"></script></body></html>

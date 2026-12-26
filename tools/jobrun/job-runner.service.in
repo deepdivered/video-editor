@@ -1,0 +1,21 @@
+[Unit]
+Description=Movie job runner (mark tool queue -> fixed checklist, one job at a time)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=users
+UMask=0002
+Nice=19
+WorkingDirectory=@WORK@/tools/jobrun
+Environment=JOB_WORK=@WORK@
+Environment=JOB_SKILLS=@WORK@/skills
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 runner.py --loop
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

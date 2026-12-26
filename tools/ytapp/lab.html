@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Color Lab</title><link rel="stylesheet" href="/lab.css"></head>
+<body>
+<header><b id="title">Color Lab</b>
+  <span class="seg"><button id="m1">1 video</button><button id="m2">2 videos</button></span></header>
+<div id="sidebar" class="seg" hidden><button id="sL">Left</button><button id="sR">Right</button></div>
+<main>
+  <div id="pv">
+    <div class="cap"><span id="which"></span></div><canvas id="res"></canvas>
+    <div class="step"><button id="orig">Show original</button></div>
+  </div>
+  <div class="cap">Tool for this side (starting point)</div><div id="tools" class="seg"></div>
+  <div id="toolinfo" hidden></div>
+  <div id="followrow" hidden>
+    <label><input type="checkbox" id="follow"> Follow the video</label>
+    <select id="speed"><option value="slow">slow</option><option value="medium" selected>medium</option><option value="fast">fast</option></select><button class="q" id="speedq" title="What do slow, medium and fast mean?">?</button>
+    <div id="speedinfo" hidden><b>Follow speed</b> is how quickly the tool reacts as it follows the video. It averages the frames around the current one:<br>• <b>Slow</b>: 40 frames (about 1.6 s). Gentle and steady; ignores quick changes like a hand wave.<br>• <b>Medium</b>: 20 frames (about 0.8 s). The middle setting.<br>• <b>Fast</b>: 8 frames (about a third of a second). Catches quick lighting changes, such as walking from outside to inside, but can look jumpy.<br>If the picture pumps or breathes, go slower. If it is slow to catch up, go faster. Scene cuts reset the averaging. Same number as the follow window under Advanced.</div>
+    <div class="hint">The tool runs through the whole video and keeps adjusting as the light changes. The picture above is the tool's own result; your bars sit on top of it.</div>
+  </div>
+  <details id="autoset" hidden><summary id="autosum">Tool settings</summary>
+    <div id="setbody"></div>
+    <div class="actions"><button id="setreset">Reset tool settings</button></div>
+  </details>
+  <div class="cap">Adjust</div><div id="bars"></div>
+  <div class="actions"><button id="reset">Reset this side</button><button id="save" class="go">Save look</button></div>
+  <div id="msg"></div>
+</main>
+<script src="/lab.js"></script></body></html>
