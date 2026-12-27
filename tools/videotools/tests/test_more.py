@@ -88,6 +88,64 @@ class More(unittest.TestCase):
         presets.save(self.s.root, 'Show', {'options': {'captions': True, 'broll': 'mine', 'look': False}, 'start_words': '', 'end_words': ''})
         self.assertIn('Show\tbroll=mine, captions', self.t.yt_presets())
 
+    def quick(self, *a, **k):
+        """quick_edit with everything outside faked -> (answer, spec it would run)."""
+        got = {}
+        info = {'dur': 100.0, 'transfer': k.pop('transfer', None)}
+        with mock.patch.object(self.t, '_quick_probe', return_value=info), mock.patch.object(self.t, '_quick_free', return_value=k.pop('busy', None)), \
+                mock.patch.object(self.t, '_labcli', side_effect=lambda c, b, r=None: got.update(look=b)), \
+                mock.patch.object(self.t, '_quick_start', side_effect=lambda d, sp: got.update(spec=sp, dir=d) or 'ran'):
+            return self.t.quick_edit(*a, **k), got
+
+    def test_quick_edit_specs(self):
+        touch(self.s.drop, 'My talk.mp4')
+        touch(self.s.lib, 'intro', 'i.mp4')
+        touch(self.s.lib, 'photos', 'c.jpg')
+        out, g = self.quick('My talk.mp4', cut='0:10-0:20, 1:00 - 1:05.5')
+        self.assertEqual((out, g['spec']['cuts'], g['spec']['name']), ('ran', [[10, 20], [60, 65.5]], 'My talk - edited'))
+        self.assertFalse(any(g['spec'].get(x) for x in ('mutes', 'volume', 'intro', 'outro', 'cover')))
+        self.assertEqual(self.quick('My talk.mp4', keep=['0:30-end'])[1]['spec']['cuts'], [[0.0, 30]])
+        self.assertEqual(self.quick('My talk.mp4', mute=[[5, 6.5]])[1]['spec']['mutes'], [[5, 6.5]])
+        sp = self.quick('My talk.mp4', volume=True, intro='library/intro/i.mp4', cover='library/photos/c.jpg')[1]['spec']
+        self.assertEqual((sp['volume'], sp['intro'], sp['cover']), (True, '/videos/library/intro/i.mp4', '/videos/library/photos/c.jpg'))
+        out, g = self.quick('My talk.mp4', look={'brightness': 10, 'sharpness': 5})
+        self.assertEqual(g['look']['sides'], [{'bars': {'brightness': 10}, 'detail': {'sharpness': 5}}])
+        self.assertTrue(os.path.islink(os.path.join(g['dir'], 'src.mp4')))
+        self.assertEqual(self.quick('My talk.mp4', auto_look='autolevels', look_time='0:09')[1]['look']['t'], 9)
+
+    def test_quick_edit_refusals_start_nothing(self):
+        touch(self.s.drop, 'a.mp4')
+        for k in ({}, {'cut': '1-2', 'keep': '3-4'}, {'cut': '20-10'}, {'cut': 'soon'}, {'cut': '1:30-3:00'}, {'cut': '5'}, {'look': 'x'},
+                  {'intro': 'library/intro/none.mp4'}, {'cover': '../../etc/passwd'}, {'cut': '1-2', 'transfer': 'arib-std-b67'}):
+            out, g = self.quick('a.mp4', **k)
+            self.assertTrue(out.startswith('error'), (k, out))
+            self.assertEqual(g, {})
+        self.assertTrue(self.quick('a.mp4', cut='1-2', busy='a heavy job is running (x)')[0].startswith('refused'))
+        self.assertEqual(self.quick('a.mp4', mute='1-2', transfer='arib-std-b67')[0], 'ran')       # the picture is only copied
+
+    def test_quick_join_and_sound(self):
+        touch(self.s.drop, 'a.mp4')
+        touch(self.s.drop, 'b.mp4')
+        with mock.patch.object(self.t, '_quick_free', return_value=None), mock.patch.object(self.t, '_quick_probe', return_value={'dur': 90.0}), \
+                mock.patch.object(self.t, '_quick_start', side_effect=lambda d, sp: json.dumps(sp)):
+            j = json.loads(self.t.quick_join(['b.mp4', 'in/youtube/a.mp4']))
+            self.assertEqual((j['files'], j['name']), (['/videos/in/youtube/b.mp4', '/videos/in/youtube/a.mp4'], 'b - joined'))
+            self.assertTrue(self.t.quick_join(['a.mp4']).startswith('error'))
+            self.assertEqual(json.loads(self.t.quick_sound('a.mp4', '1:00-1:10'))['span'], [60, 70])
+            self.assertIsNone(json.loads(self.t.quick_sound('a.mp4'))['span'])
+
+    def test_quick_status(self):
+        self.assertIn('no quick jobs', self.t.quick_status())
+        for n, st in (('1', None), ('2', {'state': 'done', 'text': json.dumps({'file': '/videos/out/x - edited.mp4', 'dur': 65, 'joins': [10.2], 'picture': 'copied'})}),
+                      ('3', {'state': 'failed', 'text': 'no sound'})):
+            touch(self.t._quick, n, 'spec.json', data=json.dumps({'name': 'job ' + n}).encode())
+            if st:
+                touch(self.t._quick, n, 'state.json', data=json.dumps(st).encode())
+        out = self.t.quick_status()
+        self.assertIn('job 1: stopped early', out)
+        self.assertIn('job 2: saved /videos/out/x - edited.mp4 (1:05 long); picture copied\ncheck the joins at 0:10', out)
+        self.assertIn('job 3: refused: no sound', out)
+
     def test_embed_cover(self):
         import types
         touch(self.s.drop, 'My talk.mp4')

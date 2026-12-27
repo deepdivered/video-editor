@@ -6,21 +6,25 @@ yt_recordings / yt_presets                       what can be started, and with w
 yt_undo / movie_undo                             takes back the chat's own last change (never someone else's: the rev must fit)
 yt_look                                          Color Lab, through ytapp/labcli.py in the look-lab Python
 movie_change_mark / movie_delete_mark            and the blur / pan shapes for movie_add_marks
+quick_edit / quick_join / quick_sound / quick_status   single tasks on a finished video, no project (quick_job.py, youtube/quick.py)
 sound_split                                      voice / music / effects of one stretch, in the background
 Mixed into tools.Tools; every tool returns plain text."""
 import datetime
+import fcntl
 import importlib
 import json
 import math
 import os
 import re
 import subprocess
+import sys
 import threading
+import time as clock
 import urllib.parse
 
 import projects
 from jobrun import guard, pan
-from youtube import edit, grade, mediarules, presets, prerun, steps, watch_in, ytcli, ytjobs
+from youtube import edit, grade, presets, prerun, quick, steps, watch_in, ytcli, ytjobs
 
 KIND_WORDS = {'picture': 'picture', 'pictures': 'picture', 'photo': 'picture', 'photos': 'picture', 'image': 'picture',
               'video': 'video', 'videos': 'video', 'clip': 'video', 'clips': 'video', 'broll': 'video',
@@ -32,6 +36,7 @@ KEEP = {'up': 'u', 'above': 'u', 'down': 'd', 'below': 'd', 'left': 'l', 'right'
 SPLIT_MAX = 600                 # seconds of sound at once (about 8 minutes of work per minute)
 SPLIT_DIR = 'sounds/split'
 LAB_TIMEOUT = 240
+QUICK_WAIT = 40                 # seconds a quick job is waited for before the chat is told to ask later
 EMBED_WAIT, EMBED_TIMEOUT = 45, 1800      # answer in this chat call, else in the next one; a copy never needs half an hour
 
 
@@ -188,6 +193,182 @@ class More:
         w = 'sound' if k.startswith('sound') else 'music' if KIND_WORDS[k] == 'audio' else KIND_WORDS[k]
         return '%s/upload?kind=%s' % ((os.environ.get('YT_EDITOR_BASE') or ytcli.EDITOR_BASE).rstrip('/'), w)
 
+    # -- single tasks -----------------------------------------------------------------------------------------
+    def _pick(self, f, kind, what):
+        """The container path of a file a chat names: a name in videos/in/youtube, or a path under videos."""
+        fs, _ = self._media()
+        f = (f or '').strip()
+        f = f[len('/videos/'):] if f.startswith('/videos/') else f
+        if kind in ('video', 'video or sound') and '/' not in f:
+            f = 'in/youtube/' + f
+        real = fs.resolve(self._videos, f) if f else ''
+        if not os.path.isfile(real) or fs.kind_of(real) not in (('video', 'audio') if kind == 'video or sound' else (kind,)):
+            raise ValueError('%s is not a %s in the videos folder: %s' % (what, kind, f or '(empty)'))
+        return fs.container(self._videos, real)
+
+    @property
+    def _quick(self):
+        return os.path.join(os.path.dirname(self.cfg.root.rstrip('/')), 'quick')
+
+    def _quick_free(self):
+        """None, or why no quick job can start now."""
+        os.makedirs(self._quick, exist_ok=True)
+        with open(os.path.join(self._quick, '.lock'), 'a') as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return 'another quick job is running'
+        busy = guard.heavy_busy()
+        return 'a heavy job is running (%s)' % busy if busy else None if guard.ram_ok(3) else 'not enough free memory right now'
+
+    def _quick_new(self, spec):
+        jid = datetime.datetime.now().strftime('%m%d-%H%M%S') + '-' + os.urandom(2).hex()
+        d = os.path.join(self._quick, jid)
+        os.makedirs(d)
+        return d, dict(spec, id=jid)
+
+    def _quick_start(self, d, spec):
+        edit._atomic_write(os.path.join(d, 'spec.json'), spec)
+        with open(os.path.join(d, 'log.txt'), 'w') as log:
+            subprocess.Popen(['nice', '-n', '19', sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'quick_job.py'), d],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        end = clock.monotonic() + QUICK_WAIT
+        while clock.monotonic() < end:
+            clock.sleep(0.5)
+            if self._quick_state(d)[0] in ('done', 'failed'):
+                break
+        else:
+            return 'started: "%s". It is still working; quick_status tells when it is done' % spec['name']
+        return self._quick_text(d)
+
+    def _quick_state(self, d):
+        try:
+            with open(os.path.join(d, 'state.json'), encoding='utf-8') as f:
+                s = json.load(f)
+            return s['state'], s['text']
+        except (OSError, ValueError, KeyError):
+            return 'starting', ''
+
+    def _quick_text(self, d):
+        state, text = self._quick_state(d)
+        if state == 'failed':
+            return 'refused: %s' % text
+        if state != 'done':
+            return state
+        r = json.loads(text)
+        out = 'saved %s (%s long)' % (r['file'], ytcli._mmss(r['dur']))
+        if r['picture'] != 'none':
+            out += '; picture %s' % r['picture']
+        if r['joins']:
+            out += '\ncheck the joins at %s' % ', '.join(ytcli._mmss(t) for t in r['joins'][:20])
+        return out + ('\nwatch: %s' % self.video_link(r['file']) if r['file'].endswith('.mp4') else '')
+
+    def quick_edit(self, file: str, cut: list | str | None = None, keep: list | str | None = None, mute: list | str | None = None,
+                   look: dict | list | str | None = None, auto_look: str = '', look_time: str = '', volume: bool = False,
+                   intro: str = '', outro: str = '', cover: str = ''):
+        """Do only the named task(s) to a video: no project, no preset, nothing else changes. file: a name from yt_recordings or a path
+        like out/a.mp4. cut: pieces to take out; keep: the only pieces to keep (not both); mute: pieces to silence; each "12:05-12:40" or
+        a list of them, times of THIS file. look: Color Lab bars {"brightness": 10, "warmth": 5, ...} (-100..100: brightness, contrast,
+        gamma, saturation, warmth, tint, highlights, shadows; also sharpness, definition), or a list with one per window, left to right.
+        auto_look: autoadjust or autolevels, fitted at look_time. volume: true brings the sound to YouTube's level. intro, outro: a video
+        path; cover: a picture path. All in one go saves the picture only once or not at all. The original stays; a new "<name> - edited.mp4"
+        lands in videos/out. Give Ed the watch link and the join times."""
+        def go():
+            src = self._pick(file, 'video', 'file')
+            i = self._quick_probe(src)
+            if keep not in (None, '', []) and cut not in (None, '', []):
+                raise ValueError('give cut or keep, not both')
+            spec = {'do': 'edit', 'src': src, 'video': src, 'name': os.path.splitext(os.path.basename(src))[0] + ' - edited',
+                    'cuts': spans_of(cut, i['dur'], 'cut'), 'mutes': spans_of(mute, i['dur'], 'mute'), 'volume': bool(volume)}
+            kept = spans_of(keep, i['dur'], 'keep')
+            if kept:
+                spec['cuts'] = quick.cuts_from_keep(kept, i['dur'])
+            for k, v, kind in (('intro', intro, 'video'), ('outro', outro, 'video'), ('cover', cover, 'picture')):
+                if (v or '').strip():
+                    spec[k] = self._pick(v, kind, k)
+            looked = look not in (None, '', {}, []) or bool(auto_look)
+            if not looked and not any(spec.get(k) for k in ('cuts', 'mutes', 'volume', 'intro', 'outro', 'cover')):
+                raise ValueError('say what to do: cut, keep, mute, look, volume, intro, outro or cover')
+            if (looked or spec['cuts'] or spec.get('intro') or spec.get('outro')) and i.get('transfer') in quick.HDR:
+                raise ValueError('that is an HDR video; its colours would be lost when the picture is saved again')
+            sides = look_sides(look) if looked else None
+            why = self._quick_free()
+            if why:
+                return 'refused: %s; try again when it is done' % why
+            d, spec = self._quick_new(spec)
+            if looked:
+                stand = 'src' + os.path.splitext(src)[1].lower()
+                os.symlink(src, os.path.join(d, stand))              # Color Lab looks for its video in the project's own folder
+                edit._atomic_write(os.path.join(d, 'edit.json'), {'title': spec['name'], 'source': '', 'joined': '/work/quick/%s/%s' % (spec['id'], stand),
+                                                                   'options': {}, 'words': [], 'src': {'duration': i['dur']}})
+                t = seconds(look_time) if str(look_time or '').strip() else min(5.0, i['dur'] / 2)
+                self._labcli('save', {'slug': spec['id'], 't': t, 'sides': sides, 'auto': auto_look or None}, self._quick)
+            return self._quick_start(d, spec)
+        return self._safe(go)
+
+    def quick_join(self, files: list | str):
+        """Join two or more videos into one, in this order: names from yt_recordings or paths. The same kind of files are joined without a
+        change; others get the first one's size. Saves "<first name> - joined.mp4" in videos/out."""
+        def go():
+            fs = json.loads(files) if isinstance(files, str) and files.strip().startswith('[') else files
+            if not isinstance(fs, list) or not 2 <= len(fs) <= 20:
+                raise ValueError('give a list of 2 to 20 videos')
+            got = [self._pick(f, 'video', 'file %d' % (k + 1)) for k, f in enumerate(fs)]
+            why = self._quick_free()
+            if why:
+                return 'refused: %s; try again when it is done' % why
+            return self._quick_start(*self._quick_new({'do': 'join', 'files': got, 'name': os.path.splitext(os.path.basename(got[0]))[0] + ' - joined'}))
+        return self._safe(go)
+
+    def quick_sound(self, file: str, piece: str = ''):
+        """Save a video's sound as an mp3 in videos/out; piece: only that part, like "1:00-2:30"."""
+        def go():
+            src = self._pick(file, 'video or sound', 'file')
+            sp = spans_of(piece, self._quick_probe(src)['dur'], 'piece')
+            if len(sp) > 1:
+                raise ValueError('give one piece')
+            why = self._quick_free()
+            if why:
+                return 'refused: %s; try again when it is done' % why
+            return self._quick_start(*self._quick_new({'do': 'sound', 'src': src, 'span': sp[0] if sp else None,
+                                                       'name': os.path.splitext(os.path.basename(src))[0] + ' - sound'}))
+        return self._safe(go)
+
+    def quick_status(self):
+        """The last quick jobs (quick_edit, quick_join, quick_sound), newest first: working, saved where, or why not."""
+        def go():
+            try:
+                names = sorted((n for n in os.listdir(self._quick) if not n.startswith('.')), reverse=True)[:6]
+            except OSError:
+                names = []
+            with open(os.path.join(self._quick, '.lock'), 'a') if names else open(os.devnull) as f:
+                try:
+                    if names:
+                        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    idle = True
+                except OSError:
+                    idle = False
+            out = []
+            for n in names:
+                d = os.path.join(self._quick, n)
+                try:
+                    with open(os.path.join(d, 'spec.json'), encoding='utf-8') as f:
+                        what = json.load(f)['name']
+                except (OSError, ValueError, KeyError):
+                    continue
+                t = self._quick_text(d)
+                out.append('%s: %s' % (what, 'stopped early (a restart?); start it again' if idle and t in ('running', 'starting') else t))
+            return '\n'.join(out) or 'no quick jobs yet'
+        return self._safe(go)
+
+    def _quick_probe(self, path):
+        r = _container_run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], 70)
+        if r.returncode != 0:
+            raise ValueError('that file cannot be read')
+        d = json.loads(r.stdout)
+        v = next((s for s in d.get('streams') or [] if s.get('codec_type') == 'video'), {})
+        return {'dur': float((d.get('format') or {}).get('duration') or 0), 'transfer': v.get('color_transfer')}
+
     # -- cover only -----------------------------------------------------------------------------------------
     def yt_embed_cover(self, file: str, cover: str):
         """Put a cover image into a video and change nothing else: no project, no editing, no intro or outro, picture and sound copied as
@@ -195,18 +376,7 @@ class More:
         Saves a new "<name> - with cover.mp4" and the cover as a jpg in videos/out; the original stays as it is. Takes seconds to a
         few minutes; if it says it is still working, call it again with the same two values for the result."""
         def go():
-            fs, _ = self._media()
-
-            def pick(f, kind, what):
-                f = (f or '').strip()
-                f = f[len('/videos/'):] if f.startswith('/videos/') else f
-                if kind == 'video' and '/' not in f:
-                    f = 'in/youtube/' + f
-                real = fs.resolve(self._videos, f) if f else ''
-                if not os.path.isfile(real) or fs.kind_of(real) != kind:
-                    raise ValueError('%s is not a %s in the videos folder: %s' % (what, kind, f or '(empty)'))
-                return fs.container(self._videos, real)
-            v, c = pick(file, 'video', 'file'), pick(cover, 'picture', 'cover')
+            v, c = self._pick(file, 'video', 'file'), self._pick(cover, 'picture', 'cover')
             jobs = self.__dict__.setdefault('_embeds', {})
             lock = self.__dict__.setdefault('_embed_lock', threading.Lock())
             with lock:
@@ -427,8 +597,8 @@ class More:
                                                    lambda marks, i: marks[:i] + marks[i + 1:]))
 
     # -- Color Lab ------------------------------------------------------------------------------------------
-    def _labcli(self, cmd, body):
-        env = dict(os.environ, YTAPP_PROJECTS=self.cfg.root)
+    def _labcli(self, cmd, body, root=None):
+        env = dict(os.environ, YTAPP_PROJECTS=root or self.cfg.root)
         try:
             r = subprocess.run(['nice', '-n', '19', grade.GRADE_PY, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 'ytapp', 'labcli.py'), cmd], input=json.dumps(body), capture_output=True, text=True, timeout=LAB_TIMEOUT, env=env)
@@ -508,6 +678,45 @@ class More:
         return self._safe(go)
 
 
+def spans_of(v, dur, what):
+    """"12:05-12:40", "0:10-0:20, 1:00-1:05", or a list of those or of [start, end] -> [[a, b]] in order; ValueError otherwise."""
+    if v in (None, '', []):
+        return []
+    if isinstance(v, str) and v.strip().startswith('['):
+        v = json.loads(v)
+    parts = [p for p in re.split(r'\s*[,;]\s*', v.strip()) if p] if isinstance(v, str) else v
+    if isinstance(parts, (list, tuple)) and len(parts) == 2 and all(num(p) for p in parts):
+        parts = [parts]
+    if not isinstance(parts, (list, tuple)) or len(parts) > 200:
+        raise ValueError('%s: give pieces like "12:05-12:40"' % what)
+    out = []
+    for p in parts:
+        ab = re.split(r'\s*(?:-|–|to)\s*', p.strip()) if isinstance(p, str) else p
+        if not isinstance(ab, (list, tuple)) or len(ab) != 2:
+            raise ValueError('%s: give pieces like "12:05-12:40", not %r' % (what, p))
+        a, b = seconds(ab[0]), dur if ab[1] == 'end' else seconds(ab[1])
+        if not a < b or a >= dur or b > dur + 1:
+            raise ValueError('%s: %s to %s is not inside the video (%s long)' % (what, ab[0], ab[1], ytcli._mmss(dur)))
+        out.append([round(a, 3), round(min(b, dur), 3)])
+    return sorted(out)
+
+
+def look_sides(v):
+    """{bar: value} or one per window -> Color Lab's sides; None (all flat) when only auto_look was given."""
+    v = json.loads(v) if isinstance(v, str) and v.strip() else v
+    if v in (None, '', {}, []):
+        return None
+    out = []
+    for s in v if isinstance(v, list) else [v]:
+        if not isinstance(s, dict):
+            raise ValueError('look: give bars like {"brightness": 10}')
+        s = dict(s, **s['bars']) if isinstance(s.get('bars'), dict) else dict(s)
+        s.pop('bars', None)
+        det = {k: s.pop(k) for k in ('sharpness', 'definition') if k in s}
+        out.append(dict({'bars': s}, **({'detail': det} if det else {})))
+    return out
+
+
 def _container_run(argv, timeout):
     return subprocess.run(['docker', 'exec', 'video-editor', 'timeout', '-k', '5', str(timeout - 10)] + argv, capture_output=True, text=True,
                           timeout=timeout, stdin=subprocess.DEVNULL)
@@ -555,5 +764,5 @@ def _age(p):
         return 0
 
 
-TOOL_NAMES = ('files', 'free_find', 'free_get', 'upload_link', 'yt_embed_cover', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
+TOOL_NAMES = ('quick_edit', 'quick_join', 'quick_sound', 'quick_status', 'files', 'free_find', 'free_get', 'upload_link', 'yt_embed_cover', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
               'movie_change_mark', 'movie_delete_mark', 'movie_undo', 'sound_split')

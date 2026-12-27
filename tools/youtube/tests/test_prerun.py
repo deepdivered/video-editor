@@ -47,6 +47,68 @@ class Base(unittest.TestCase):
                            prerun.last_preset(self.root), prerun.library(self.lib))
 
 
+class Quick(Base):
+    def setUp(self):
+        super().setUp()
+        self.drop = os.path.join(self.td.name, 'drop')
+        os.makedirs(self.drop)
+        for n in ('My Talk.mp4', 'Old.mp4'):
+            open(os.path.join(self.drop, n), 'wb').write(b'x')
+
+    def test_everything_is_off_and_it_ends_ready(self):
+        slug = prerun.quick(self.root, self.drop, {'name': 'My Talk.mp4', 'words': True})
+        self.assertEqual(slug, self.slug)                       # the one the watcher made and nobody started
+        o = steps.options(edit.load(self.root, slug))
+        self.assertEqual({k: v for k, v in o.items() if v and v != 'off'}, {'green': {'on': False, 'background': None}, 'quick': True, 'subtitles': True})
+        self.assertEqual((self.state(), len(self.queue())), ('queued', 1))
+        steps.after_job(self.root, slug, 'yt_start')
+        P = projects.load(self.root, slug)['job']
+        self.assertEqual((P['state'], P['needs']), ('ready', []))
+
+    def test_a_started_recording_gets_a_fresh_edit_and_the_old_words(self):
+        from unittest import mock
+        projects.job_update(self.root, self.slug, state='rendered')
+        os.makedirs(os.path.join(self.root, self.slug, 'cache'))
+        open(os.path.join(self.root, self.slug, 'cache', 'w.json'), 'w').close()
+        with self.assertRaises(ValueError):                     # not known to be finished copying
+            prerun.quick(self.root, self.drop, {'name': 'My Talk.mp4'})
+        with mock.patch.object(prerun.watch_in, 'listed_stable', return_value=True):
+            slug = prerun.quick(self.root, self.drop, {'name': 'My Talk.mp4', 'words': True})
+        self.assertNotEqual(slug, self.slug)
+        self.assertTrue(os.path.exists(os.path.join(self.root, slug, 'cache', 'w.json')))
+        self.assertEqual(self.state(self.slug), 'rendered')
+        self.assertEqual(edit.load(self.root, slug)['title'], 'My Talk - quick edit')
+
+    def test_without_words_it_is_open_at_once(self):
+        from unittest import mock
+        from youtube import plan
+        with mock.patch.object(steps, 'probe', return_value={'dur': 9.5, 'w': 1280, 'h': 720, 'fps': 25.0, 'audio': True}):
+            slug = prerun.quick(self.root, self.drop, {'name': 'My Talk.mp4'})
+        self.assertEqual((self.state(), self.queue()), ('ready', []))
+        ed = edit.load(self.root, slug)
+        self.assertEqual((len(ed['words']), ed['words'][-1]['t1'], ed['src']['duration']), (10, 9.5, 9.5))
+        edit.add_item(ed, 'cut', 2, 4, params={'t0': 2.3, 't1': 4.7})
+        p = plan.build(ed, False)
+        self.assertEqual((p['spans'], p['speech'], p['captions'], p['look']), ([[0.0, 2.3], [4.7, 9.5]], [], [], ''))
+        edit.save(self.root, slug, ed, ed['rev'])
+        self.assertTrue(ytjobs.queue_render(self.root, slug))
+        with self.assertRaises(ytjobs.JobRefused):
+            ytjobs.start_plain(self.root, slug, 'x', {}, {'duration': 1})
+
+    def test_bad_names(self):
+        for n in (None, '', 'nope.mp4', '../x', 3):
+            with self.assertRaises(ValueError):
+                prerun.quick(self.root, self.drop, {'name': n})
+        self.assertEqual(self.queue(), [])
+
+    def test_card_only_in_the_app(self):
+        a = (prerun.yt_projects(self.root), {}, None, prerun.library(self.lib))
+        p = prerun.page(*a, app=True, recs=['A & b.mp4'])
+        self.assertIn('id=q_go', p)
+        self.assertIn('<option value="A &amp; b.mp4">', p)
+        self.assertNotIn('id=q_go', prerun.page(*a))
+
+
 class Page(Base):
     def test_prerun_page_has_ticks_and_script_box(self):
         p = self.page()

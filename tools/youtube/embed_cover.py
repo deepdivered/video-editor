@@ -46,12 +46,12 @@ def mux_args(video, jpg, v, a, subs, out):
     return args + ['-movflags', '+faststart', '-f', 'mp4', out]
 
 
-def free_name(outdir, src):
-    stem = os.path.splitext(os.path.basename(src))[0]
+def free_name(outdir, name, *exts):
+    """outdir/name, or "name 2" ... : no file with one of these endings is there yet."""
     n = 1
     while True:
-        p = os.path.join(outdir, '%s - with cover%s' % (stem, '' if n == 1 else ' %d' % n))
-        if not os.path.lexists(p + '.mp4') and not os.path.lexists(p + '.jpg'):
+        p = os.path.join(outdir, '%s%s' % (name, '' if n == 1 else ' %d' % n))
+        if not any(os.path.lexists(p + e) for e in exts):
             return p
         n += 1
 
@@ -69,11 +69,11 @@ def _run(cmd, made, what, stdin=None):
         raise Refused('%s: %s' % (what, ' '.join((r.stderr or 'nothing was written').split())[-300:]))
 
 
-def embed(video, picture, outdir):
+def embed(video, picture, outdir, name=None):
     d = _probe(video)
     v, a, subs = layout(d)
     i = yt_render.probe_info(d)
-    base = free_name(outdir, video)
+    base = free_name(outdir, name or os.path.splitext(os.path.basename(video))[0] + ' - with cover', '.mp4', '.jpg')
     part = os.path.join(outdir, '.%s.partial.mp4' % os.path.basename(base))
     work = tempfile.mkdtemp(prefix='embed_cover_')
     try:

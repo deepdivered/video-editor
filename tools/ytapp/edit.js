@@ -698,7 +698,8 @@
     $("busyline").hidden = !busy;
     var nr = S.st && S.st.notes_run;
     $("busyline").textContent = nr ? (nr.running ? "Claude is working on your notes; editing is paused"
-      : "Your notes are in line; editing is paused") : "A job is running; editing is paused";
+      : "Your notes are in line; editing is paused") : /^yt_(words|transcript)$/.test((S.st && S.st.job || {}).step || "") || (busy && S.st && !S.st.words.length)
+        ? "Writing out the words so you can cut by them. Editing opens when that is done; Color Lab works now" : "A job is running; editing is paused";
     var pending = S.st ? S.st.pending_notes || 0 : 0;
     $("process").lastChild.textContent = "Process notes (" + pending + ")";
     var all = document.querySelectorAll("button.ed"), i;

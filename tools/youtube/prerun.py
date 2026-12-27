@@ -17,11 +17,12 @@ import copy
 import html
 import json
 import os
+import shutil
 import urllib.parse
 
 import editorconf
 
-from . import edit, notes_pass, presets, script, ytjobs
+from . import edit, notes_pass, presets, script, steps, watch_in, ytjobs
 from .steps import OPTION_DEFAULTS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -265,6 +266,53 @@ def go(root, lib, body):
     return slug
 
 
+def recordings(drop):
+    """The single recordings in the drop folder, newest first (for Quick edit: started ones too)."""
+    out = []
+    for n in watch_in.entries(drop) or {}:
+        p = os.path.join(drop, n)
+        if os.path.isfile(p):
+            out.append((-os.path.getmtime(p), n))
+    return [n for _, n in sorted(out)]
+
+
+def quick_options():
+    """Everything off: the video as it is. "quick" makes steps.after_job stop at "ready", with no pause for the chat."""
+    o = base_options()
+    o.update({k: False for k, v in o.items() if type(v) is bool}, broll='off', sounds='off', music='off', quick=True)
+    return o
+
+
+def quick(root, drop, body):
+    """The Quick edit button: {name: a recording, words: bool}. A fresh edit of it with nothing switched on, open at once. words: the
+    words are written out first (copied when an earlier edit of the same file has them), and the finished video gets hearing-impaired
+    subtitles. -> slug."""
+    name = body.get('name') if isinstance(body, dict) else None
+    if not isinstance(name, str) or name not in recordings(drop):
+        raise ValueError('pick a recording first')
+    same = [p for p in yt_projects(root) if p['source'] == name]
+    slug = next((p['slug'] for p in same if p['state'] == 'new' and not p['clips']), None)
+    if slug is None and not watch_in.listed_stable(os.path.join(root, 'yt_drop_state.json'), drop, name):
+        raise ValueError('that recording is still copying; try again in a minute')
+    title = os.path.splitext(name)[0][:TITLE_MAX - 20] + ' - quick edit'
+    if slug is None:
+        slug = edit.new_project(root, title, name, {})
+    for p in same:
+        old = os.path.join(root, p['slug'], 'cache')
+        if p['slug'] != slug and os.path.isdir(old):          # named after the file's size and date: only a match is used
+            shutil.copytree(old, os.path.join(root, slug, 'cache'), dirs_exist_ok=True)
+    if body.get('words') is True:
+        ytjobs.start(root, slug, title, None, dict(quick_options(), subtitles=True))
+        return slug
+    try:
+        info = steps.probe(steps.CONTAINER_YT_IN + '/' + name)
+    except steps.cl.Invalid:
+        raise ValueError('that recording cannot be read')
+    ytjobs.start_plain(root, slug, title, quick_options(), {'duration': info['dur'], 'width': info.get('w'), 'height': info.get('h'),
+                                                            'fps': info.get('fps'), 'audio': info.get('audio')})
+    return slug
+
+
 def save_preset(root, lib, body):
     """/api/yt/preset: {name, preset: {options, start_words, end_words}} saves; {name, delete: true} deletes."""
     if not isinstance(body, dict):
@@ -408,14 +456,27 @@ def _tick(k, label, extra=''):
     return '<label class=t><input type=checkbox id=o_%s class=tick data-k=%s%s> %s</label>' % (k, k, extra, E(label))
 
 
-def page(projs, known_presets, last, libs, app=False):
+def _quick_card(names, app):
+    if not app:
+        return ''
+    if not names:
+        return ('<div id=quick class=card><h3>✂️ Quick edit</h3><div class=dim>No recordings in videos/in/youtube yet.</div></div>')
+    return ('<div id=quick class=card style="border-color:#06c"><h3>✂️ Quick edit</h3><div class=row><span>Video</span><select id=q_name>%s</select></div>'
+            '<label class=t><input type=checkbox id=q_words> Write out the words + hearing-impaired subtitles</label>'
+            '<div class=btns><button id=q_go>✂️ Quick edit</button></div><div class=dim>Opens the editor with nothing switched on: no preset, intro, '
+            'clean-up or colour change; only what you do yourself. Without the tick it opens at once and you cut with Start and Stop. With it, the '
+            'words are written out first (this takes a while), you can cut by them, and Render saves subtitles beside the video.'
+            '</div></div>') % ''.join('<option value="%s">%s</option>' % (E(n), E(n)) for n in names)
+
+
+def page(projs, known_presets, last, libs, app=False, recs=()):
     """app: served as the YouTube app (its own Tailscale name): links its manifest, icon and service worker."""
     new = [p for p in projs if p['state'] == 'new' and not p.get('copying')]
     copying = [p for p in projs if p['state'] == 'new' and p.get('copying')]
     paused = [p for p in projs if p.get('eff', p['state']) == 'waiting']      # also a waiting one whose notes pass failed
     others = [p for p in projs if p not in paused and p['state'] not in ('new', 'waiting', 'merged')]
     data = {'presets': known_presets, 'last': last if last in known_presets else None,
-            'defaults': OPTION_DEFAULTS, 'recs': {p['slug']: {'title': p['title']} for p in new}}
+            'defaults': OPTION_DEFAULTS, 'recs': {p['slug']: {'title': p['title'], 'source': p['source']} for p in new}}
     pre = ''.join('<option%s value="%s">%s</option>' % (' selected' if n == data['last'] else '', E(n), E(n))
                   for n in sorted(known_presets, key=str.lower))
     ticks = dict(TICKS)
@@ -425,7 +486,7 @@ def page(projs, known_presets, last, libs, app=False):
     with open(os.path.join(HERE, 'prerun.js'), encoding='utf-8') as f:
         js = f.read()
     return PAGE % {
-        'help': _help(), 'paused': _paused(paused, app), 'newrec': _newrec(new, copying), 'others': _others(others, app),
+        'quick': _quick_card(recs, app), 'help': _help(), 'paused': _paused(paused, app), 'newrec': _newrec(new, copying), 'others': _others(others, app),
         'presets': pre, 'lucky': _tick('lucky', ticks['lucky']),
         'trim': _tick('trim_ends', ticks['trim_ends'] + ' (chat before the start, dead air after goodbye)'),
         'clean': ''.join(_tick(k, ticks[k]) for k in ('cut_silence', 'cut_fillers', 'mute_sniffs', 'look', 'captions')),
@@ -485,6 +546,7 @@ a{color:#8cf}
 <div id=tt>START A YOUTUBE EDIT</div>
 %(help)s
 <div id=hl>Pick a preset, change anything for this video, then Go. Or just tell Claude "start it with &lt;preset&gt;".</div>
+%(quick)s
 %(paused)s
 %(newrec)s
 <div class=card><h3>Preset</h3>

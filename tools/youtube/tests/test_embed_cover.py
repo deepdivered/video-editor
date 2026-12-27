@@ -22,7 +22,7 @@ class Embed(unittest.TestCase):
 
     def test_names_never_overwrite(self):
         with tempfile.TemporaryDirectory() as d:
-            n = lambda: os.path.basename(ec.free_name(d, '/x/A.b.mkv'))
+            n = lambda: os.path.basename(ec.free_name(d, 'A.b - with cover', '.mp4', '.jpg'))
             self.assertEqual(n(), 'A.b - with cover')
             open(os.path.join(d, 'A.b - with cover.jpg'), 'w').close()
             self.assertEqual(n(), 'A.b - with cover 2')

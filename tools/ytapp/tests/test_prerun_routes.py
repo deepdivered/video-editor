@@ -48,6 +48,17 @@ class PreRun(unittest.TestCase):
         q = os.path.join(self.proj, "queue")
         self.assertTrue([n for n in os.listdir(q) if n.endswith(".json")])
 
+    def test_quick_edit_route(self):
+        drop = os.path.join(self.tmp.name, "drop")
+        os.makedirs(drop)
+        open(os.path.join(drop, "My Talk.mp4"), "wb").close()
+        get, post = prerun_routes.make(self.proj, self.lib, drop)
+        self.assertIn(b"id=q_go", get["/"]({})[1][0])
+        self.assertEqual(post["/api/yt/quick"]({"name": "x.mp4"})[0], 400)
+        with mock.patch.object(prerun.steps, "probe", return_value={"dur": 9.0, "w": 1280, "h": 720, "fps": 25.0, "audio": True}):
+            self.assertEqual(post["/api/yt/quick"]({"name": "My Talk.mp4"}), (200, {"slug": self.slug, "ok": True}))
+        self.assertEqual(post["/api/yt/quick"]({})[0], 400)
+
     def test_continue_and_retry_unknown_are_404(self):
         self.assertEqual(self.POST["/api/yt/continue"]({"slug": "nope"})[0], 404)
         self.assertEqual(self.POST["/api/yt/retry"]({"slug": "nope"})[0], 404)

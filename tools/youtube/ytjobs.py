@@ -193,6 +193,30 @@ def start(root, slug, title, script, options, notes=None, join=None):
     return slug
 
 
+def blank_words(dur):
+    """A second-by-second grid that stands in for the words of a video nobody transcribed: the editor pins everything to words."""
+    n = max(1, int(-(-dur // 1)))
+    return [{'w': '·', 't0': float(i), 't1': min(float(i + 1), dur), 'p': 0.0, 'blank': True} for i in range(n)]
+
+
+def start_plain(root, slug, title, options, src):
+    """Quick edit without the words: no job at all, the edit is ready at once. Only from state "new"."""
+    if not src.get('duration'):
+        raise ValueError('that recording cannot be read')
+    with projects._lock(root, slug):
+        P = _yt(root, slug)
+        _busy(root, slug)
+        if (P.get('job') or {}).get('state') != 'new':
+            raise JobRefused(409, 'this video was already started')
+        ed = edit.load(root, slug)
+        ed.update(title=title, options=options, src=src, words=blank_words(src['duration']), lines=[])
+        ed['rev'] = (ed.get('rev') if type(ed.get('rev')) is int else 0) + 1
+        edit._atomic_write(os.path.join(root, slug, 'edit.json'), ed)
+        P['title'] = title
+        _set_job(root, slug, P, 'ready')
+    return slug
+
+
 def queue_continue(root, slug):
     """Queue yt_continue for a project waiting for Ed; its Waiting Needs line goes."""
     _yt(root, slug)

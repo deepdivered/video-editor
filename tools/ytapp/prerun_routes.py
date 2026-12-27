@@ -1,12 +1,12 @@
 """The YouTube pre-run page inside the YouTube app (moved from tools/marker/yt_pages.py; the page itself is
 tools/youtube/prerun.py).  GET /  and /yt  the page, /yt/script-template.txt, /manifest.json, /yt-icon-192.png, /yt-icon-512.png;
-POST /api/yt/start  Go {slug, title, script, options, preset} -> yt_start queued, /api/yt/continue {slug},
+POST /api/yt/quick  Quick edit {name} -> a new edit with nothing switched on, /api/yt/start  Go {slug, title, script, options, preset} -> yt_start queued, /api/yt/continue {slug},
 /api/yt/retry {slug}, /api/yt/preset {name, preset} (or {name, delete: true}).  make(proj, lib) -> (GET, POST) route tables."""
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from youtube import prerun, presets, ytjobs  # noqa: E402
+from youtube import prerun, presets, steps, ytjobs  # noqa: E402
 
 HTML = "text/html; charset=utf-8"
 
@@ -16,9 +16,12 @@ def _file(name):
         return f.read()
 
 
-def make(proj, lib):
+def make(proj, lib, drop=None):
+    drop = drop or os.environ.get("YTAPP_YT_IN") or steps.YT_IN
+
     def page(q):
-        html = prerun.page(prerun.yt_projects(proj), presets.load(proj), prerun.last_preset(proj), prerun.library(lib), app=True)
+        html = prerun.page(prerun.yt_projects(proj), presets.load(proj), prerun.last_preset(proj), prerun.library(lib), app=True,
+                           recs=prerun.recordings(drop))
         return 200, (html.encode(), HTML)
 
     def file(name, ctype):
@@ -64,6 +67,6 @@ def make(proj, lib):
            "/manifest.json": file("yt-manifest.json", "application/manifest+json"),
            "/yt-icon-192.png": file("yt-icon-192.png", "image/png"),
            "/yt-icon-512.png": file("yt-icon-512.png", "image/png")}
-    post = {"/api/yt/start": start, "/api/yt/continue": cont, "/api/yt/retry": retry,
+    post = {"/api/yt/quick": guarded(lambda b: {"slug": prerun.quick(proj, drop, b)}), "/api/yt/start": start, "/api/yt/continue": cont, "/api/yt/retry": retry,
             "/api/yt/preset": guarded(lambda b: {"name": prerun.save_preset(proj, lib, b)})}
     return get, post

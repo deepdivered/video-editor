@@ -659,6 +659,8 @@ def after_job(root, slug, kind, req=None):
         if lucky:
             projects.queue_request(root, "yt_continue", slug, {"lucky": True})
             projects.job_update(root, slug, state="queued", log="lucky: going on without a pause")
+        elif options(edit.load(root, slug)).get("quick") is True:       # Quick edit: nothing to talk over, he edits it himself
+            projects.job_update(root, slug, state="ready", log="quick edit: ready")
         else:
             projects.add_needs(root, slug, [WAIT_LINE % slug])
             projects.job_update(root, slug, state="waiting", log="waiting for Ed in Claude")

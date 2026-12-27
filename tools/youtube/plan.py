@@ -129,6 +129,8 @@ def speech_spans(words, spans, gap=SPEECH_GAP):
     """Output-time stretches of speech: kept parts of words, merged across gaps <= gap."""
     out = []
     for w in words:
+        if w.get('blank'):              # the grid of an untranscribed video is no speech
+            continue
         a0, b0 = _num(w.get('t0')), _num(w.get('t1'))
         for a, b in spans:
             x, y = max(a0, a), min(b0, b)

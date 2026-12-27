@@ -688,6 +688,26 @@ class RenderStepsTest(Base):
             steps_continue.refresh_look(self.root, self.slug)
             self.assertEqual(g.call_count, 2)                               # the look was changed again
 
+    def test_subtitles_follow_the_cuts(self):
+        ed = {'lines': [{'n': 1, 'start': 1.0, 'end': 3.0, 'text': 'one'}, {'n': 2, 'start': 5.0, 'end': 7.0, 'text': 'cut away'},
+                        {'n': 3, 'start': 9.0, 'end': 12.0, 'text': 'half'}, {'n': 4, 'start': 20.0, 'end': 21.0, 'text': 'last'}]}
+        got = steps_continue.subtitle_lines(ed, {'spans': [[0, 4], [10, 30]]}, 2.0)
+        self.assertEqual([(l['n'], l['start'], l['end'], l['text']) for l in got], [(1, 3.0, 5.0, 'one'), (2, 6.0, 8.0, 'half'), (3, 16.0, 17.0, 'last')])
+
+    def test_subtitles_are_saved_beside_the_video_only_when_ticked(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'out'))
+            pl = os.path.join(d, 'p.json')
+            with open(pl, 'w') as f:
+                json.dump({'spans': [[0, 10]], 'intro': None}, f)
+            ed = {'options': {}, 'lines': [{'n': 1, 'start': 1.0, 'end': 3.0, 'text': 'hello', 'w0': 0, 'w1': 0}]}
+            with mock.patch.object(steps, 'YT_IN', os.path.join(d, 'in', 'youtube')):
+                self.assertIsNone(steps_continue.save_subtitles(ed, pl, '/videos/out/A - YT.mp4'))
+                ed['options'] = {'subtitles': True}
+                self.assertIn('A - YT.en.hi.srt', steps_continue.save_subtitles(ed, pl, '/videos/out/A - YT.mp4'))
+            with open(os.path.join(d, 'out', 'A - YT.en.hi.srt')) as f:
+                self.assertIn('00:00:01,000 --> 00:00:03,000\nhello', f.read())
+
     def test_render_kill_stops_container_render(self):
         from youtube import steps as S
         self.set_ed(words=W(['a', 'b']))

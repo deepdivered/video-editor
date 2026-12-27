@@ -32,13 +32,14 @@ yt_render      full render (only from a yt_render request): refused (checklist.S
 yt_check       yt_render.py --check: the "Preview ready:", "Ask:" and "Green screen:" lines go, then Needs
                "Rendered: <file>" plus any check lines ("Lucky: left out" lines stay); state "rendered".
 """
+import json
 import os
 import re
 
 from jobrun import checklist as cl
 from jobrun import claude_step
 
-from . import ask_gallery, edit, media, plan, script
+from . import ask_gallery, edit, media, plan, script, transcript
 from . import steps as S
 
 CODES_PROMPT = os.path.join(S.HERE, "prompts", "codes")
@@ -58,7 +59,7 @@ FILE_DIRS = {"picture": ("photos", "stickers"), "broll": ("broll",), "sound": ("
              "music": ("music",), "intro": ("intro",), "outro": ("outro",)}
 NOT_FOUND = "File not found in videos/library: %s"
 GREEN_NOTE = "Green screen: "                      # yt_render.py prints these before the file line
-STALE_AFTER_RENDER = ("Preview ready: ", "Ask: ", "Cover image: ", GREEN_NOTE)   # the render answers these; "Lucky: left out" stay
+STALE_AFTER_RENDER = ("Preview ready: ", "Ask: ", "Cover image: ", "Subtitles: ", GREEN_NOTE)   # the render answers these; "Lucky: left out" stay
 _LEN_RE = re.compile(r",\s*(\d+(?:\.\d+)?)\s*s\b", re.I)
 
 
@@ -418,6 +419,31 @@ def render_impl(projdir, req):
     return {"ok": True, "file": f, "plan": path}
 
 
+def subtitle_lines(ed, p, intro=0.0):
+    """The hearing-impaired lines on the finished video's own times: cut ones go, the rest move with the cuts and the intro."""
+    out = []
+    for ln in ed.get("lines") or []:
+        a, b = (plan.to_out(p["spans"], max(0.0, float(ln[k]))) + intro for k in ("start", "end"))
+        if b - a > 0.2:
+            out.append(dict(ln, n=len(out) + 1, start=a, end=b))
+    return out
+
+
+def save_subtitles(ed, plan_path, video):
+    """"<video>.en.hi.srt" beside the finished video (option subtitles) -> its Needs line, or None."""
+    if S.options(ed).get("subtitles") is not True or not ed.get("lines"):
+        return None
+    with open(plan_path, encoding="utf-8") as f:
+        p = json.load(f)
+    intro = (S.probe(p["intro"]["file"]).get("dur") or 0.0) if p.get("intro") else 0.0
+    name = os.path.splitext(os.path.basename(video))[0] + ".en.hi.srt"
+    path = os.path.join(os.path.dirname(os.path.dirname(S.YT_IN)), "out", name)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(transcript.srt(subtitle_lines(ed, p, intro)))
+    os.replace(path + ".tmp", path)
+    return "Subtitles: saved beside the video as %s" % name
+
+
 def check_impl(projdir, req):
     root, slug = req["root"], req["slug"]
     out = S.step_output(projdir, "yt_render")
@@ -425,6 +451,12 @@ def check_impl(projdir, req):
     if r.returncode != 0:
         raise cl.Invalid(["yt_render.py --check exit %s: %s" % (r.returncode, (r.stderr or "").strip()[-400:])])
     problems = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+    try:
+        said = save_subtitles(edit.load(root, slug), out["plan"], out["file"])
+    except (OSError, ValueError, KeyError, cl.Invalid) as e:      # the video is fine: only say it
+        said = "Subtitles: could not be saved (%s)" % type(e).__name__
+    if said:
+        problems.append(said)
     job = S.projects.load(root, slug).get("job") or {}
     S.projects.remove_needs(root, slug, [n for n in job.get("needs") or []
                                          if isinstance(n, str) and n.startswith(STALE_AFTER_RENDER)])

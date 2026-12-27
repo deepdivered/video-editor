@@ -70,6 +70,7 @@
       cb.checked = n >= 0; l.querySelector('.ord').textContent = n >= 0 ? (n + 1) : '';
     });
     if (order.length && D.recs[order[0]] && !$('title').dataset.edited) $('title').value = D.recs[order[0]].title;
+    if (order.length && D.recs[order[0]] && $('q_name')) $('q_name').value = D.recs[order[0]].source;
   }
   document.querySelectorAll('#recs input').forEach(cb => cb.onchange = () => {
     const s = cb.dataset.slug, i = order.indexOf(s);
@@ -135,6 +136,13 @@
       a.remove();
     }
   }
+  if ($('q_go')) $('q_go').onclick = async () => {
+    $('q_go').disabled = true;
+    const j = await post('/api/yt/quick', {name: $('q_name').value, words: $('q_words').checked});
+    if (j) location.href = '/edit' + '?slug=' + encodeURIComponent(j.slug);
+    else { $('q_go').disabled = false; $('msg').scrollIntoView({block: 'center'}); }
+  };
+
   document.querySelectorAll('button.copy').forEach(b => b.onclick = () => copyText(b.dataset.copy, b));
   document.querySelectorAll('button.cont').forEach(b => b.onclick = async () => {
     b.disabled = true;

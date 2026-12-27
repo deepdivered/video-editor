@@ -109,7 +109,10 @@ def cmd_show(a, out):
         out.write('needs: %s\n' % n)
     out.write('options: %s\n' % json.dumps(steps.options(ed), sort_keys=True))
     words = ed.get('words') or []
-    out.write('transcript (index:word):\n')
+    if words and words[0].get('blank'):
+        out.write('transcript: none (quick edit); word N is just second N of the recording: use exact times\n')
+    else:
+        out.write('transcript (index:word):\n')
     for ln in ed.get('lines') or []:
         w0, w1 = ln.get('w0'), ln.get('w1')
         if isinstance(w0, int) and isinstance(w1, int):
