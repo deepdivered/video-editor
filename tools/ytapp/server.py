@@ -19,6 +19,7 @@ DEFAULT_HOSTS = ",".join(editorconf.allowed_hosts(8794, "youtube"))
 PAGES = {"/lab": "lab.html", "/lab.js": "lab.js", "/lab.css": "lab.css",
          "/edit": "edit.html", "/edit.js": "edit.js", "/edit.css": "edit.css", "/timeline.js": "timeline.js",
          "/boxes.js": "boxes.js", "/overlay.js": "overlay.js", "/liveplay.js": "liveplay.js",
+         "/upload": "upload.html", "/upload.js": "upload.js",
          "/picker.js": "picker.js", "/picker.css": "picker.css"}
 CHUNK = 1 << 20
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}

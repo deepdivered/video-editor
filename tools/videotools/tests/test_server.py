@@ -51,7 +51,9 @@ class Gate(unittest.TestCase):
                                  'yt_continue', 'yt_process_notes', 'yt_preview', 'yt_retry', 'yt_render', 'job_status',
                                  'yt_delete_project', 'delete_file', 'movie_files', 'movie_list', 'movie_show',
                          'movie_start', 'movie_notes', 'movie_add_marks', 'movie_gallery', 'movie_render',
-                         'movie_retry', 'video_link'})
+                         'movie_retry', 'video_link', 'files', 'free_find', 'free_get', 'upload_link',
+                                 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look', 'movie_change_mark', 'movie_delete_mark',
+                                 'movie_undo', 'sound_split'})
         slug = self.s.project()
         r = rpc(self.c, self.path, 'tools/call', {'name': 'yt_list', 'arguments': {}})
         self.assertIn(slug, r.json()['result']['content'][0]['text'])

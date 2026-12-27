@@ -216,7 +216,7 @@ def make_graded(root, slug, projdir, movie, dur):
     info = probe(movie)
     dur = info["dur"] or dur       # the file's own length: the graded copy must match it
     box = picture_box(movie, dur) or "%d:%d:0:0" % (info["w"], info["h"])
-    look = os.path.join(projdir, "look.json")
+    look = os.path.join(root, slug, "look.json")          # the project folder, where Color Lab saves it (projdir is one run's folder)
     argv = grade.worker_argv(movie, out, box, info["fps"], int(dur * info["fps"]), look=look if os.path.exists(look) else None)
     rc, tail = ss._run("grade", argv, GRADE_TIMEOUT, ss._log(projdir, "yt-grade"))
     if rc != 0:
@@ -608,7 +608,7 @@ def cleanup_impl(projdir, req):
     if o.get("cut_fillers"):
         new += [("cut", i, i, {}, "filler") for i in cleanup.fillers(words)]
     movie, dur = None, duration(ed)
-    saved_look = os.path.exists(os.path.join(projdir, "look.json"))     # Ed's Color Lab look counts as asking for it
+    saved_look = os.path.exists(os.path.join(root, slug, "look.json"))     # Ed's Color Lab look counts as asking for it
     if o.get("mute_sniffs") or o.get("look") or saved_look:
         _, movie = source_paths(ed)
     if o.get("mute_sniffs") and len(words) > 1:

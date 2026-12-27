@@ -240,14 +240,14 @@ class CleanupTest(Base):
     def test_saved_look_grades_even_when_the_look_option_is_off(self):
         self.set_ed(words=self.words(), options={'cut_silence': False, 'cut_fillers': False,
                                                  'mute_sniffs': False, 'look': False})
-        with open(os.path.join(self.projdir, 'look.json'), 'w') as f:
+        with open(os.path.join(self.root, self.slug, 'look.json'), 'w') as f:
             f.write('{"mode": 1, "sides": [{"tool": "manual", "bars": {}}]}')
         seen = []
         with mock.patch.object(steps.ss, '_run', lambda n, argv, t, l, **k: (seen.append(argv), (0, ''))[1]), \
                 mock.patch.object(steps, 'HOST_WORK', self.root):
             steps.cleanup_impl(self.projdir, self.req)
         a = seen[0]
-        self.assertEqual(a[a.index('--look') + 1], os.path.join(self.projdir, 'look.json'))
+        self.assertEqual(a[a.index('--look') + 1], os.path.join(self.root, self.slug, 'look.json'))
         self.assertEqual(self.ed()['graded'], '/work/%s/graded.mp4' % self.slug)
 
     def test_look_off_does_not_grade(self):
@@ -668,6 +668,25 @@ class RenderStepsTest(Base):
         self.assertEqual(job['needs'], ['Lucky: left out sound at 0:01: Which?', 'Something else',
                                         'Rendered: /videos/out/Test video - YT.mp4',
                                         'Render check: the sound is silent'])
+
+    def test_a_look_saved_later_reaches_the_render(self):
+        self.set_ed(words=W(['a', 'b']))
+        d = os.path.join(self.root, self.slug)
+        look, graded = os.path.join(d, 'look.json'), os.path.join(d, 'graded.mp4')
+        with mock.patch.object(steps, 'make_graded', return_value=('/work/g.mp4', None)) as g:
+            steps_continue.refresh_look(self.root, self.slug)
+            self.assertFalse(g.called)                                      # no look: nothing to do
+            open(look, 'w').close()
+            steps_continue.render_impl(self.projdir, self.req)
+            self.assertEqual(g.call_count, 1)
+            self.assertEqual(edit.load(self.root, self.slug)['graded'], '/work/g.mp4')
+            open(graded, 'w').close()
+            os.utime(look, (1, 1))
+            steps_continue.refresh_look(self.root, self.slug)
+            self.assertEqual(g.call_count, 1)                               # the graded copy is newer than the look
+            os.utime(graded, (0, 0))
+            steps_continue.refresh_look(self.root, self.slug)
+            self.assertEqual(g.call_count, 2)                               # the look was changed again
 
     def test_render_kill_stops_container_render(self):
         from youtube import steps as S

@@ -19,16 +19,16 @@ for _p in (os.path.join(_TOOLS, 'marker'), _TOOLS):
         sys.path.insert(0, _p)
 
 import editorconf                            # noqa: E402
-from youtube import steps, ytcli, ytjobs   # noqa: E402
+from youtube import edit, steps, ytcli, ytjobs   # noqa: E402
 import projects                             # noqa: E402
 import server as marker_server                  # noqa: E402  (the Mark tool server module: movies(), start_clean(), ...)
 from jobrun import approval                     # noqa: E402
 
-from . import deletes                       # noqa: E402
+from . import deletes, more                 # noqa: E402
 
 
 LOG_TAIL = 8
-MARK_MODES = {'C': 'cut', 'M': 'mute'}
+MARK_MODES = {'C': 'cut', 'M': 'mute', 'B': 'blur', 'P': 'pan'}
 
 
 def _clock(t):
@@ -65,8 +65,7 @@ def _clean_marks(marks):
         if not isinstance(m, dict):
             raise ValueError('mark %d is not an object' % i)
         if m.get('mode') not in MARK_MODES:
-            raise ValueError('mark %d: mode must be C (cut) or M (mute); blur and pan need a shape, use the Mark tool'
-                             % i)
+            raise ValueError('mark %d: mode must be C (cut), M (mute), B (blur) or P (pan)' % i)
         if not (num(m.get('start')) and num(m.get('end')) and 0 <= m['start'] < m['end']):
             raise ValueError('mark %d: start and end must be numbers with 0 <= start < end' % i)
         c = {'mode': m['mode'], 'start': m['start'], 'end': m['end']}
@@ -79,6 +78,8 @@ def _clean_marks(marks):
             if type(m['unsure']) is not bool:
                 raise ValueError('mark %d: unsure must be true or false' % i)
             c['unsure'] = m['unsure']
+        if m['mode'] in 'BP':
+            c.update(more.shape_fields(m, 'mark %d' % i))
         out.append(c)
     return out
 
@@ -130,7 +131,7 @@ def _requests(d):
         return []
 
 
-class Tools:
+class Tools(more.More):
     def __init__(self, cfg=None):
         self.cfg = cfg or Config.from_env()
 
@@ -187,33 +188,64 @@ class Tools:
                 except OSError:
                     pass
 
-    def yt_add(self, slug: str, kind: str, start_word: int, end_word: int, params: dict | str | None = None):
-        """Add an item (kind: cut mute picture text broll sound music intro outro) on words start..end, as Ed's."""
-        return self._run(ytcli.cmd_add, slug=slug, kind=kind, start_word=str(start_word),
-                         end_word=str(end_word), params=self._params(params))
+    def _timed(self, slug, params, start_time, end_time):
+        """(start_word, end_word, params) for exact times: the words they touch, plus the times themselves."""
+        p = json.loads(params) if isinstance(params, str) and params else dict(params or {})
+        if not isinstance(p, dict):
+            raise ValueError('params must be a JSON object')
+        if 'file' in p:
+            p['file'] = more.lib_path(p['file'])
+        if start_time in (None, '') and end_time in (None, ''):
+            return None, None, p or None
+        if start_time in (None, '') or end_time in (None, ''):
+            raise ValueError('give both start_time and end_time')
+        ed = edit.load(self.cfg.root, slug)
+        t0, t1 = more.seconds(start_time), more.seconds(end_time)
+        if not 0 <= t0 < t1 <= steps.duration(ed) + 0.05:
+            raise ValueError('the times must be in order and inside the recording')
+        a, b = more.words_at(ed.get('words') or [], t0, t1)
+        return a, b, dict(p, t0=t0, t1=min(t1, steps.duration(ed)))
+
+    def yt_add(self, slug: str, kind: str, start_word: int = None, end_word: int = None, params: dict | str | None = None,
+               start_time: str = None, end_time: str = None):
+        """Add an item (kind: cut mute picture text broll sound music intro outro), as Ed's, on words start_word..end_word, or at exact
+        times of the recording: start_time and end_time (seconds or m:ss, fractions allowed). params: text, file (a path from files),
+        box {x, y, w, h} as fractions, vol."""
+        def go():
+            a, b, p = self._timed(slug, params, start_time, end_time)
+            if a is None and (start_word is None or end_word is None):
+                raise ValueError('give start_word and end_word, or start_time and end_time')
+            return self._run(ytcli.cmd_add, slug=slug, kind=kind, start_word=str(start_word if a is None else a),
+                             end_word=str(end_word if b is None else b), params=self._params(p))
+        return self._tracked(slug, 'added %s' % kind, lambda: self._safe(go))
 
     def yt_notes(self, slug: str, text: str):
         """Add a line to the project's chat notes (read by the next pass)."""
-        return self._run(ytcli.cmd_notes, slug=slug, text=text)
+        return self._tracked(slug, 'a chat note', lambda: self._run(ytcli.cmd_notes, slug=slug, text=text))
 
     def yt_set(self, slug: str, item: int, params: dict | str | None = None, start_word: int = None,
-               end_word: int = None, file: str = None):
-        """Ed's answer for item N (1-based as yt_show numbers them): merge params, move words, or set a library file."""
-        return self._run(ytcli.cmd_set, slug=slug, item=str(item), params=self._params(params),
-                         start_word=None if start_word is None else str(start_word),
-                         end_word=None if end_word is None else str(end_word), file=file or None)
+               end_word: int = None, file: str = None, start_time: str = None, end_time: str = None):
+        """Ed's answer for item N (1-based as yt_show numbers them): merge params, move it to other words or to exact times of the
+        recording (start_time and end_time, seconds or m:ss), or set a library file (a path from files)."""
+        def go():
+            a, b, p = self._timed(slug, params, start_time, end_time)
+            a, b = (start_word, end_word) if a is None else (a, b)
+            return self._run(ytcli.cmd_set, slug=slug, item=str(item), params=self._params(p),
+                             start_word=None if a is None else str(a), end_word=None if b is None else str(b),
+                             file=more.lib_path(file) or None)
+        return self._tracked(slug, 'changed item %s' % item, lambda: self._safe(go))
 
     def yt_drop(self, slug: str, item: int):
         """Delete item N (1-based); never re-added."""
-        return self._run(ytcli.cmd_drop, slug=slug, item=str(item))
+        return self._tracked(slug, 'dropped item %s' % item, lambda: self._run(ytcli.cmd_drop, slug=slug, item=str(item)))
 
     def yt_cover(self, slug: str, file: str = None, time: str = None, remove: bool = False):
         """The video's cover image, built into the mp4 by the full render (never shown while it plays) and saved as a jpg beside it.
         file: any picture in the videos folder, e.g. library/photos/a.png; it need NOT be in the video. time: a frame of the
         recording instead (seconds or m:ss). remove: no cover image. Only slug: says what is set. Ed can also upload one on the
         editor page (Cover image button)."""
-        return self._run(ytcli.cmd_cover, slug=slug, file=file or None, time=None if time in (None, '') else str(time),
-                         none=bool(remove))
+        return self._tracked(slug, 'the cover image', lambda: self._run(
+            ytcli.cmd_cover, slug=slug, file=file or None, time=None if time in (None, '') else str(time), none=bool(remove)))
 
     def yt_continue(self, slug: str):
         """After the chat: codes, media, first pass, preview."""
@@ -384,8 +416,10 @@ class Tools:
 
     def movie_add_marks(self, slug: str, marks: list):
         """Add Claude's marks to a movie project (by claude; Ed's marks are never changed). Each mark:
-        {mode: 'C' cut or 'M' mute, start, end (seconds in the film), reason?, note?, unsure?}. Blur and
-        pan need a shape: use the Mark tool. Refused while a job is running."""
+        {mode, start, end (seconds in the film), reason?, note?, unsure?}. mode C cut, M mute; B blur with box {x, y, w, h} (left, top,
+        width, height as fractions of the picture) or path [{t, x, y, w, h}, ...] when it moves, shape oval or rect; P pan with pan
+        {keep: up, down, left or right (the side that stays in view), line: 0..1 (where the unwanted part begins), centre: 0..1}. You
+        cannot see the film here: take positions from Ed, or let him draw them in the Mark tool. Refused while a job is running."""
         def go():
             P = self._movie_proj(slug)
             new = _clean_marks(marks)
@@ -397,7 +431,8 @@ class Tools:
             have = [m for m in P.get('marks') or [] if isinstance(m, dict) and m.get('by') == 'claude'
                     and not m.get('touched') and m.get('status', 'open') in ('open', 'missing')]
             ids = []
-            projects.merge_claude_marks(self.cfg.root, slug, have + new, ids)
+            rev = projects.merge_claude_marks(self.cfg.root, slug, have + new, ids)
+            self._marks_changed(slug, 'added %d mark(s)' % len(new), P.get('marks') or [], P.get('rev', 0), rev)
             return 'added %d mark(s) to %s: %s' % (len(new), slug, ', '.join(ids[len(have):]))
         return self._movie(go)
 
@@ -442,4 +477,4 @@ class Tools:
 TOOL_NAMES = ('yt_list', 'yt_show', 'yt_start', 'yt_add', 'yt_notes', 'yt_set', 'yt_drop', 'yt_cover', 'yt_continue',
               'yt_process_notes', 'yt_preview', 'yt_retry', 'yt_render', 'job_status', 'yt_delete_project', 'delete_file',
               'movie_files', 'movie_list', 'movie_show', 'movie_start', 'movie_notes', 'movie_add_marks',
-              'movie_gallery', 'movie_render', 'movie_retry', 'video_link')
+              'movie_gallery', 'movie_render', 'movie_retry', 'video_link') + more.TOOL_NAMES

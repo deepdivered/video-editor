@@ -359,8 +359,30 @@ def lucky_drop(ed, src):
     return lines
 
 
+def refresh_look(root, slug):
+    """A Color Lab look saved after the last graded copy was made (or with none yet): grade the recording again, so the preview and
+    the render show it. The first job only looks at it once, at the start. A failed grade keeps the original picture and says so."""
+    d = os.path.join(root, slug)
+    try:
+        saved = os.path.getmtime(os.path.join(d, "look.json"))
+    except OSError:
+        return
+    ed = edit.load(root, slug)
+    try:
+        if ed.get("graded") and os.path.getmtime(os.path.join(d, S.grade.OUT_NAME)) >= saved:
+            return
+    except OSError:
+        pass
+    _, movie = S.source_paths(ed)
+    graded, why = S.make_graded(root, slug, d, movie, S.duration(ed))
+    S.projects.job_update(root, slug, log="look: the saved look was put on the recording" if graded
+                          else "look: picture not graded, kept the original (%s)" % why)
+    S.update(root, slug, lambda e: e.update(graded=graded))
+
+
 def preview_impl(projdir, req):
     root, slug = req["root"], req["slug"]
+    refresh_look(root, slug)
     S.update(root, slug, ask_gallery.file_picks)   # a missing file: Ed (or lucky) picks a similar one
     ed = edit.load(root, slug)
     src, info = _src(ed)
@@ -387,6 +409,7 @@ def preview_impl(projdir, req):
 
 
 def render_impl(projdir, req):
+    refresh_look(req["root"], req["slug"])
     ed = edit.load(req["root"], req["slug"])
     src, info = _src(ed)
     p = _plan(ed, False, src, info)
