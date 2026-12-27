@@ -88,6 +88,45 @@ class More(unittest.TestCase):
         presets.save(self.s.root, 'Show', {'options': {'captions': True, 'broll': 'mine', 'look': False}, 'start_words': '', 'end_words': ''})
         self.assertIn('Show\tbroll=mine, captions', self.t.yt_presets())
 
+    def test_embed_cover(self):
+        import types
+        touch(self.s.drop, 'My talk.mp4')
+        touch(self.s.lib, 'thumbnails', 'c.jpg')
+        ok = types.SimpleNamespace(returncode=0, stdout='/videos/out/My talk - with cover.mp4\n', stderr='')
+        with mock.patch.object(more, '_container_run', return_value=ok) as run:
+            for bad in (self.t.yt_embed_cover('no.mp4', 'library/thumbnails/c.jpg'), self.t.yt_embed_cover('My talk.mp4', 'library/thumbnails/x.jpg'),
+                        self.t.yt_embed_cover('My talk.mp4', 'in/youtube/My talk.mp4'), self.t.yt_embed_cover('../../etc/passwd', 'library/thumbnails/c.jpg'),
+                        self.t.yt_embed_cover('', '')):
+                self.assertTrue(bad.startswith('error'), bad)
+            self.assertFalse(run.called)
+            out = self.t.yt_embed_cover('My talk.mp4', 'library/thumbnails/c.jpg')
+            self.assertIn('saved /videos/out/My talk - with cover.mp4', out)
+            self.assertIn('My talk - with cover.jpg', out)
+            self.assertEqual(run.call_args[0][0][2:], ['/videos/in/youtube/My talk.mp4', '/videos/library/thumbnails/c.jpg', '/videos/out'])
+            run.return_value = types.SimpleNamespace(returncode=3, stdout='', stderr='its sound is vorbis')
+            self.assertEqual(self.t.yt_embed_cover('in/youtube/My talk.mp4', '/videos/library/thumbnails/c.jpg'), 'refused: its sound is vorbis')
+        self.assertEqual(self.s.queue(), [])
+
+    def test_embed_cover_slow_one_is_told_later_and_runs_once(self):
+        import threading
+        import types
+        touch(self.s.drop, 'a.mp4')
+        touch(self.s.lib, 'photos', 'c.jpg')
+        gate = threading.Event()
+
+        def slow(argv, timeout):
+            gate.wait(5)
+            return types.SimpleNamespace(returncode=0, stdout='/videos/out/a - with cover.mp4\n', stderr='')
+        with mock.patch.object(more, '_container_run', side_effect=slow) as run, mock.patch.object(more, 'EMBED_WAIT', 0.05):
+            self.assertIn('still working', self.t.yt_embed_cover('a.mp4', 'library/photos/c.jpg'))
+            self.assertIn('still working', self.t.yt_embed_cover('a.mp4', 'library/photos/c.jpg'))
+            touch(self.s.drop, 'b.mp4')
+            self.assertTrue(self.t.yt_embed_cover('b.mp4', 'library/photos/c.jpg').startswith('refused'))
+            gate.set()
+            with mock.patch.object(more, 'EMBED_WAIT', 5):
+                self.assertIn('saved', self.t.yt_embed_cover('a.mp4', 'library/photos/c.jpg'))
+            self.assertEqual(run.call_count, 1)
+
     # exact times
     def test_exact_times(self):
         slug = self.s.project()                                            # words at 0-0.5, 1-1.5, 2-2.5 ...

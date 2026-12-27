@@ -1,6 +1,7 @@
 """More videotools tools (Ed, 2026-12-27: "add all missing"): what until now only worked on the pages.
 
 files / free_find / free_get / upload_link       his pictures, clips and sounds (ytapp's own file browser rules)
+yt_embed_cover                                   a cover into a finished video, nothing else (youtube/embed_cover.py)
 yt_recordings / yt_presets                       what can be started, and with what
 yt_undo / movie_undo                             takes back the chat's own last change (never someone else's: the rev must fit)
 yt_look                                          Color Lab, through ytapp/labcli.py in the look-lab Python
@@ -14,6 +15,7 @@ import math
 import os
 import re
 import subprocess
+import threading
 import urllib.parse
 
 import projects
@@ -30,6 +32,7 @@ KEEP = {'up': 'u', 'above': 'u', 'down': 'd', 'below': 'd', 'left': 'l', 'right'
 SPLIT_MAX = 600                 # seconds of sound at once (about 8 minutes of work per minute)
 SPLIT_DIR = 'sounds/split'
 LAB_TIMEOUT = 240
+EMBED_WAIT, EMBED_TIMEOUT = 45, 1800      # answer in this chat call, else in the next one; a copy never needs half an hour
 
 
 def num(v):
@@ -184,6 +187,56 @@ class More:
             return 'error: kind must be picture, video, music or sound'
         w = 'sound' if k.startswith('sound') else 'music' if KIND_WORDS[k] == 'audio' else KIND_WORDS[k]
         return '%s/upload?kind=%s' % ((os.environ.get('YT_EDITOR_BASE') or ytcli.EDITOR_BASE).rstrip('/'), w)
+
+    # -- cover only -----------------------------------------------------------------------------------------
+    def yt_embed_cover(self, file: str, cover: str):
+        """Put a cover image into a video and change nothing else: no project, no editing, no intro or outro, picture and sound copied as
+        they are. file: a name from yt_recordings, or a path like in/youtube/a.mp4 or out/b.mp4. cover: a picture path from files.
+        Saves a new "<name> - with cover.mp4" and the cover as a jpg in videos/out; the original stays as it is. Takes seconds to a
+        few minutes; if it says it is still working, call it again with the same two values for the result."""
+        def go():
+            fs, _ = self._media()
+
+            def pick(f, kind, what):
+                f = (f or '').strip()
+                f = f[len('/videos/'):] if f.startswith('/videos/') else f
+                if kind == 'video' and '/' not in f:
+                    f = 'in/youtube/' + f
+                real = fs.resolve(self._videos, f) if f else ''
+                if not os.path.isfile(real) or fs.kind_of(real) != kind:
+                    raise ValueError('%s is not a %s in the videos folder: %s' % (what, kind, f or '(empty)'))
+                return fs.container(self._videos, real)
+            v, c = pick(file, 'video', 'file'), pick(cover, 'picture', 'cover')
+            jobs = self.__dict__.setdefault('_embeds', {})
+            lock = self.__dict__.setdefault('_embed_lock', threading.Lock())
+            with lock:
+                j = jobs.get((v, c))
+                if j is None:
+                    if any(not x['done'].is_set() for x in jobs.values()):
+                        return 'refused: another cover is being put in right now; try again in a minute'
+                    j = jobs[(v, c)] = {'done': threading.Event(), 'out': 'error: it stopped'}
+                    threading.Thread(target=self._embed, args=(v, c, j), daemon=True).start()
+            if not j['done'].wait(EMBED_WAIT):
+                return 'still working on it; call yt_embed_cover again with the same file and cover in a minute'
+            with lock:
+                jobs.pop((v, c), None)           # told: the next call makes a new one
+            return j['out']
+        return self._safe(go)
+
+    def _embed(self, v, c, j):
+        try:
+            r = _container_run(['python3', '/work/tools/youtube/embed_cover.py', v, c, '/videos/out'], EMBED_TIMEOUT)
+            lines = [x for x in (r.stdout or '').splitlines() if x.strip()]
+            if r.returncode == 0 and lines:
+                j['out'] = 'saved %s\nand the cover as %s\nwatch: %s' % (lines[-1], lines[-1][:-4] + '.jpg', self.video_link(lines[-1]))
+            else:
+                j['out'] = 'refused: %s' % (((r.stderr or '').strip().splitlines() or ['it did not work'])[-1])
+        except subprocess.TimeoutExpired:
+            j['out'] = 'error: it took too long and was stopped'
+        except Exception as e:
+            j['out'] = 'error: unexpected %s' % type(e).__name__
+        finally:
+            j['done'].set()
 
     # -- starting a video ---------------------------------------------------------------------------------
     def yt_recordings(self):
@@ -455,6 +508,11 @@ class More:
         return self._safe(go)
 
 
+def _container_run(argv, timeout):
+    return subprocess.run(['docker', 'exec', 'video-editor', 'timeout', '-k', '5', str(timeout - 10)] + argv, capture_output=True, text=True,
+                          timeout=timeout, stdin=subprocess.DEVNULL)
+
+
 def _size(n):
     return '%.1f GB' % (n / 1e9) if n >= 1e9 else '%.1f MB' % (n / 1e6) if n >= 1e5 else '%d KB' % (n // 1000 + 1)
 
@@ -497,5 +555,5 @@ def _age(p):
         return 0
 
 
-TOOL_NAMES = ('files', 'free_find', 'free_get', 'upload_link', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
+TOOL_NAMES = ('files', 'free_find', 'free_get', 'upload_link', 'yt_embed_cover', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
               'movie_change_mark', 'movie_delete_mark', 'movie_undo', 'sound_split')
