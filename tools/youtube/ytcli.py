@@ -16,7 +16,7 @@
                                       under videos/library; the item becomes ok and Ed's (by "ed": final)
   ytcli.py drop <slug> <item#>        Ed deletes item N (recorded in edit.json deleted: never re-added)
   ytcli.py cover <slug> [--file F | --time T | --none]
-                                      the cover image (cover art in the mp4, and a jpg beside it, made by the full render):
+                                      the cover image (the first 0.12 s of the mp4 like CapCut, and a jpg beside it, by the full render):
                                       --file a picture anywhere in videos (library/photos/a.png), it need not be in the video;
                                       --time a frame at that moment of the recording (seconds or m:ss); --none takes it off;
                                       nothing: says what is set

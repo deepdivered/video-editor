@@ -37,15 +37,31 @@ class Cover(unittest.TestCase):
         self.assertEqual(yt_render.cover_time(p, 20), 7.0)
         self.assertAlmostEqual(yt_render.cover_time(p, 5), 4.8)
 
-    def test_failure_keeps_the_video(self):
+    def test_bad_picture_is_known_before_the_render(self):
         with tempfile.TemporaryDirectory() as d:
-            v = os.path.join(d, 'v.mp4')
-            with open(v, 'wb') as f:
-                f.write(b'video')
             bad = lambda cmd, stdin=None: types.SimpleNamespace(returncode=1, stderr='no')
-            self.assertIsNone(yt_render.add_cover({'cover': {'file': '/x.png'}, 'W': 1920, 'H': 1080}, v, d, run=bad))
-            with open(v, 'rb') as f:
-                self.assertEqual(f.read(), b'video')
+            p = {'cover': {'file': '/x.png'}, 'W': 1920, 'H': 1080, 'src': {'fps': 25.0}}
+            yt_render.prepare_cover(p, d, run=bad)
+            self.assertNotIn('lead', p)                    # rendered as a plain video, sound not moved
+            self.assertIsNone(yt_render.add_cover(p, '/none.mp4', d, run=bad))
+
+    def test_lead_moves_the_sound_only_with_a_cover(self):
+        p = self.build({'t': 2.0})
+        self.assertNotIn('adelay=delays', yt_render.filtergraph(p, '/w'))
+        self.assertNotIn('stitchable=1', yt_render.ffmpeg_args(p, '/o.mp4', '/w'))
+        yt_render.prepare_cover(p, '/w')
+        self.assertEqual(p['lead'], cover.lead_frames(p['src']['fps']))
+        self.assertIn('adelay=delays=%dS:all=1[leada]' % round(p['lead'] / p['src']['fps'] * 48000), yt_render.filtergraph(p, '/w'))
+        a = yt_render.ffmpeg_args(p, '/o.mp4', '/w')
+        self.assertIn('[leada]', a)
+        self.assertIn('stitchable=1', a)
+
+    def test_frame_starts_with_its_background(self):       # else the first picture out is only the black behind it
+        a = cover.full_args(['-ss', '5', '-i', 'v.mp4'], 1920, 1080, 'o.png', 'bt709')
+        self.assertIn('[0:v:0]setpts=PTS-STARTPTS,scale=', a[a.index('-filter_complex') + 1])
+
+    def test_lead_frames_like_capcut(self):
+        self.assertEqual([cover.lead_frames(f) for f in (24, 25, 30, 60)], [3, 3, 4, 7])
 
     def test_lines(self):
         p = {'cover': {'file': '/videos/a.png'}}

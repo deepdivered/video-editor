@@ -208,7 +208,7 @@ class Tools:
         return self._run(ytcli.cmd_drop, slug=slug, item=str(item))
 
     def yt_cover(self, slug: str, file: str = None, time: str = None, remove: bool = False):
-        """The video's cover image, built into the mp4 by the full render (never shown while it plays) and saved as a jpg beside it.
+        """The video's cover image, made by the full render: the video's first 0.12 s (as CapCut does), and a jpg beside it.
         file: any picture in the videos folder, e.g. library/photos/a.png; it need NOT be in the video. time: a frame of the
         recording instead (seconds or m:ss). remove: no cover image. Only slug: says what is set. Ed can also upload one on the
         editor page (Cover image button)."""

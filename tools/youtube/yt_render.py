@@ -9,8 +9,8 @@ A full render is refused while any item is `ask`.
 Green screen (plan['green']): background (cover fit; a clip loops, a picture is held; none = dark grey) ->
 "behind" overlays -> Ed keyed (green.key_filter, colour measured here from the recording's border) ->
 "front" overlays -> text, captions, preview labels.
-Cover image (plan['cover'], full render only): cover art in the mp4 and "<video> - cover.jpg" beside it (cover.py). A
-cover image that fails never costs the video: the plain video stays and --check says so.
+Cover image (plan['cover'], full render only): the first frames of the mp4 (as CapCut does), cover art in it and
+"<video> - cover.jpg" beside it (cover.py). A cover image that fails never costs the video: the plain video stays and --check says so.
 """
 import glob, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -313,8 +313,11 @@ def _command(plan, out, workdir):
         vmap, amap = '[outv]', '[outa]'
     else:
         vmap, amap = '[mv]', '[ma]'
+    if plan.get('lead'):          # the cover's frames go in front afterwards: the sound waits for them
+        g.append('%sadelay=delays=%dS:all=1[leada]' % (amap, round(lead_seconds(plan) * 48000)))
+        amap = '[leada]'
     args += ['-/filter_complex', '%s/graph.txt' % workdir, '-map', vmap, '-map', amap]
-    return args + ENC[bool(plan['preview'])] + ['-movflags', '+faststart', out], ';\n'.join(g)
+    return args + ENC[bool(plan['preview'])] + (STITCH if plan.get('lead') else []) + ['-movflags', '+faststart', out], ';\n'.join(g)
 
 
 # ---------- output names ----------
@@ -374,7 +377,7 @@ def cover_lines(info, plan):
     if not c:
         return []
     if info.get('cover') and info.get('thumb'):
-        return ['Cover image: built into the video, and saved beside it as %s' % info['thumb']]
+        return ['Cover image: at the start of the video, and saved beside it as %s' % info['thumb']]
     if c.get('missing') or c.get('file'):
         return ['Cover image: could not use %s; the video has no cover image' % (c.get('missing') or os.path.basename(c['file']))]
     return ['Cover image: could not be made; the video has no cover image']
@@ -386,35 +389,85 @@ def cover_time(plan, dur):
     return max(0.0, min(t, dur - 0.2))
 
 
-def add_cover(plan, video, workdir, run=None, probe_fn=None):
-    """Put the cover image into the finished video (a temp file) -> the jpg in workdir, or None when it could not be made
-    (the video is then left as it was)."""
+STITCH = ['-x264-params', 'stitchable=1']      # both parts get the same stream headers, so they join without a re-encode
+
+
+def _go(cmd, stdin=None):
+    if not stdin:
+        return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    with open(stdin, 'rb') as f:
+        return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=f)
+
+
+def _made(run, cmd, made, stdin=None):
+    r = run(cmd, stdin)
+    if r.returncode != 0 or not os.path.isfile(made) or not os.path.getsize(made):
+        raise RuntimeError((r.stderr or 'nothing was written')[-300:])
+
+
+def prepare_cover(plan, workdir, run=None):
+    """Before the render. His own picture is made ready now, so a bad one is known before anything depends on it. Sets
+    plan['lead'] (frames the cover takes at the start; the sound is then rendered that much later) when there will be a cover."""
     c = plan.get('cover')
     if not c or 'missing' in c:
-        return None
-    def go(cmd, stdin=None):
-        if not stdin:
-            return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        with open(stdin, 'rb') as f:
-            return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=f)
-    run = run or go
-    jpg, new = os.path.join(workdir, 'cover.jpg'), video[:-4] + '.cover.mp4'
+        return
     try:
-        # his picture comes in on stdin: its content decides, not its name (a webp saved as .png, x%d.png)
-        src = ['-i', 'pipe:0'] if c.get('file') else ['-ss', '%.3f' % cover_time(plan, (probe_fn or probe)(video)['dur']), '-i', video]
-        for cmd, made, stdin in ((cover_mod.picture_args(src, plan['W'], plan['H'], jpg), jpg, c.get('file')),
-                                 (cover_mod.mux_args(video, jpg, new), new, None)):
-            r = run(cmd, stdin)
-            if r.returncode != 0 or not os.path.isfile(made) or not os.path.getsize(made):
-                raise RuntimeError((r.stderr or 'nothing was written')[-300:])
+        if c.get('file'):      # on stdin: its content decides, not its name (a webp saved as .png, x%d.png)
+            _made(run or _go, cover_mod.full_args(['-i', 'pipe:0'], plan['W'], plan['H'], os.path.join(workdir, 'cover.png')),
+                  os.path.join(workdir, 'cover.png'), c['file'])
+        plan['lead'] = cover_mod.lead_frames(plan['src'].get('fps') or 30.0)
+    except (OSError, RuntimeError, ValueError) as e:
+        print('Cover image failed: %s' % e, file=sys.stderr)
+
+
+def _headers(path):
+    r = _run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=extradata_hash', '-show_data_hash', 'sha256',
+              '-of', 'csv=p=0', path])
+    return r.stdout.strip()
+
+
+def add_cover(plan, video, workdir, run=None, probe_fn=None):
+    """After the render: put the cover in front of the finished video (a temp file) -> the jpg in workdir, or None when it could not
+    be made (the video is then plain, with its sound moved back in place)."""
+    if not plan.get('lead'):
+        return None
+    run, W, H = run or _go, plan['W'], plan['H']
+    n = plan['lead']
+    png, jpg, lead, main, listing = (os.path.join(workdir, f) for f in ('cover.png', 'cover.jpg', 'lead.mp4', 'main.mp4', 'join.txt'))
+    new = video[:-4] + '.cover.mp4'
+    try:
+        i = (probe_fn or probe)(video)
+        matrix = {'bt709': 'bt709', 'smpte170m': 'bt601', 'bt470bg': 'bt601', 'bt2020nc': 'bt2020'}.get(
+            i.get('matrix')) or ('bt709' if min(W, H) >= 720 else 'bt601')      # untagged: what players take it for
+        if not plan['cover'].get('file'):
+            _made(run, cover_mod.full_args(['-ss', '%.3f' % cover_time(plan, i['vdur'] or i['dur']), '-i', video], W, H, png, matrix), png)
+        _made(run, cover_mod.jpg_args(png, W, H, jpg), jpg)
+        enc = ENC[False]
+        _made(run, cover_mod.lead_args(video, png, n, enc[:enc.index('-c:a')] + STITCH, matrix, i.get('range') == 'pc', lead), lead)
+        if _headers(lead) != _headers(video):
+            raise RuntimeError('the cover frames do not fit the video')
+        os.symlink(os.path.abspath(video), main)
+        write_files([(listing, "ffconcat version 1.0\nfile 'lead.mp4'\nfile 'main.mp4'\n")])
+        _made(run, cover_mod.join_args(listing, video, jpg, new), new)
+        got, want = probe(new).get('frames'), (i.get('frames') or 0) + n
+        if got != want:
+            raise RuntimeError('%s frames instead of %s' % (got, want))
         os.replace(new, video)
         return jpg
     except (OSError, RuntimeError, ValueError) as e:
         print('Cover image failed: %s' % e, file=sys.stderr)
+        _made(run, ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', video, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af',
+                    'atrim=start=%.6f,asetpts=PTS-STARTPTS' % lead_seconds(plan)] + ENC[False][ENC[False].index('-c:a'):]
+              + ['-movflags', '+faststart', new], new)
+        os.replace(new, video)
         return None
     finally:
         if os.path.exists(new):
             os.unlink(new)
+
+
+def lead_seconds(plan):
+    return (plan.get('lead') or 0) / float(plan['src'].get('fps') or 30.0)
 
 
 def _run(cmd):
@@ -453,7 +506,8 @@ def probe_info(d):
         w, h = v.get('width'), v.get('height')
         if _rotation(v) % 180 == 90:      # phones store portrait as rotated landscape; ffmpeg autorotates
             w, h = h, w
-        info.update(w=w, h=h, fps=fps or 30.0, vcodec=v.get('codec_name'))
+        info.update(w=w, h=h, fps=fps or 30.0, vcodec=v.get('codec_name'), matrix=v.get('color_space'), range=v.get('color_range'),
+                    frames=int(v['nb_frames']) if str(v.get('nb_frames') or '').isdigit() else None, vdur=float(v.get('duration') or 0))
     return info
 
 
@@ -587,6 +641,8 @@ def main(argv):
     work = tempfile.mkdtemp(prefix='yt_render_')
     part = os.path.join(os.path.dirname(os.path.abspath(out)), '.%s.partial.mp4' % os.path.basename(out)[:-4])
     try:
+        if not preview:
+            prepare_cover(data, work)
         write_files(text_files(data, work) + [graph_file(data, work)])
         r = subprocess.run(['nice', '-n', '19'] + ffmpeg_args(data, part, work), capture_output=True, text=True)
         if r.returncode != 0:

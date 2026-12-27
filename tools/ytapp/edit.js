@@ -1126,7 +1126,7 @@
     var c = S.st && S.st.cover, pic = $("coverpic"), src = "";
     $("cover").classList.toggle("on", !$("coverbox").hidden);
     $("covertext").className = c && c.missing ? "bad" : "";
-    $("covertext").textContent = !c ? "None yet. It goes into the video file when you Render and never shows while the video plays."
+    $("covertext").textContent = !c ? "None yet. Render makes it the first instant of the video (like CapCut), so it is what you see when you pick the file."
       : c.missing ? "file missing: " + c.file.split("/").pop() + ". Choose another picture."
       : c.file ? c.file.split("/").pop() : "The frame at " + viewClock(c.t) + ". Your text and pictures on it are added when you Render.";
     if (c && !c.missing) src = "/api/edit/cover?" + new URLSearchParams({slug: SLUG, v: c.file ? c.file + "|" + (c.ver || "") : "t" + c.t});
