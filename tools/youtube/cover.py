@@ -1,13 +1,12 @@
-"""The video's cover image (Ed: like CapCut). CapCut's own export (looked at 2026-12-27) shows the cover as the first 3 frames
-(0.12 s) of the video and nothing else, so that is what a file picker, gallery or upload page shows; ours does the same, and also
-carries it as cover art in the mp4 and as "<video> - cover.jpg" beside it (YouTube takes a thumbnail as its own file).
+"""The video's cover image: one picture inside the mp4 as cover art, never shown while the video plays, plus the same picture as
+"<video> - cover.jpg" beside it. Tested by Ed on YouTube 2026-12-27: it takes the embedded picture as the thumbnail. (CapCut
+shows its cover as the first 3 frames instead; tried, and dropped: the flash at the start is visible.)
 edit.json "cover": {"file": "/videos/..."} (his own picture) or {"t": recording seconds} (a frame), or no key.
 Pure helpers only: the page, ytcli, the plan and the renderer share them."""
 import math
 import os
 
 LONG = 1280                     # YouTube's own thumbnail size: 1280x720 (or 720x1280 for a tall video)
-LEAD = 0.12                     # seconds the cover is shown at the start
 SUFFIX = ' - cover.jpg'
 
 
@@ -47,37 +46,18 @@ def beside(out):
     return os.path.splitext(out)[0] + SUFFIX
 
 
-def lead_frames(fps):
-    """How many frames the cover is shown at the very start: 0.12 s, at least 3 (what CapCut writes)."""
-    return max(3, int(round(LEAD * fps)))
-
-
-def full_args(src, w, h, png, matrix=None):
-    """The cover at the video's own size, as an rgb png. src: ffmpeg input arguments (ending in -i FILE). The whole picture is
-    kept; another shape (or a see-through part) gets black. matrix: how a video frame's colours are stored."""
-    m = ':in_color_matrix=%s' % matrix if matrix else ''
-    return (['ffmpeg', '-v', 'error', '-y'] + src
-            + ['-filter_complex', 'color=black:s=%dx%d,format=rgb24[b];[0:v:0]setpts=PTS-STARTPTS,scale=%d:%d:force_original_aspect_ratio=decrease%s,format=rgba[p];'
-               '[b][p]overlay=(W-w)/2:(H-h)/2:format=rgb,format=rgb24[o]' % (w, h, w, h, m), '-map', '[o]', '-frames:v', '1',
-               '-f', 'image2', '-update', '1', png])
-
-
-def jpg_args(png, w, h, jpg):
+def picture_args(src, w, h, jpg, matrix=None):
+    """src: ffmpeg input arguments (ending in -i FILE). The whole picture is kept; another shape gets black bars.
+    matrix: how a video frame's colours are stored (a jpg is always bt601)."""
     W, H = size(w, h)
-    return ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', png, '-vf',
-            'scale=%d:%d:out_color_matrix=bt601:out_range=full,setsar=1,format=yuvj420p' % (W, H),
-            '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2', '-update', '1', jpg]
+    m = ':in_color_matrix=%s:out_color_matrix=bt601:out_range=full' % matrix if matrix else ''
+    return (['ffmpeg', '-v', 'error', '-y'] + src
+            + ['-map', '0:v:0', '-frames:v', '1', '-vf',
+               'scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2%s,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,'
+               'setsar=1,format=yuvj420p' % (W, H, m, W, H), '-c:v', 'mjpeg', '-q:v', '2', '-f', 'image2', '-update', '1', jpg])
 
 
-def lead_args(video, png, n, enc, matrix, full, out):
-    """The cover as n frames of video, laid over the finished video's own first frames so its colour tags and rate are the same."""
-    return (['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', video, '-loop', '1', '-i', png, '-filter_complex',
-             '[0:v:0]trim=end_frame=%d[v];[1:v]scale=out_color_matrix=%s:out_range=%s,format=yuv420p[c];[v][c]overlay=shortest=1:format=yuv420[o]'
-             % (n, matrix, 'full' if full else 'tv'), '-map', '[o]', '-frames:v', str(n), '-an'] + enc + [out])
-
-
-def join_args(listing, video, jpg, out):
-    """cover frames + the finished video (picture copied untouched), the finished sound (already starts later), the cover art."""
-    return ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', listing, '-i', video, '-i', jpg,
-            '-map', '0:v:0', '-map', '1:a:0', '-map', '2:v:0', '-c', 'copy', '-disposition:v:0', 'default',
-            '-disposition:v:1', 'attached_pic', '-movflags', '+faststart', out]
+def mux_args(video, jpg, out):
+    """The finished video, streams copied untouched, with the picture attached as cover art."""
+    return ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', video, '-i', jpg, '-map', '0:v:0', '-map', '0:a:0', '-map', '1:v:0',
+            '-c', 'copy', '-disposition:v:0', 'default', '-disposition:v:1', 'attached_pic', '-movflags', '+faststart', out]
