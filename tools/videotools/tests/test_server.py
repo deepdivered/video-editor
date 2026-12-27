@@ -47,7 +47,7 @@ class Gate(unittest.TestCase):
     def test_tools_list_and_call(self):
         r = rpc(self.c, self.path, 'tools/list')
         names = {t['name'] for t in r.json()['result']['tools']}
-        self.assertEqual(names, {'yt_list', 'yt_show', 'yt_start', 'yt_add', 'yt_notes', 'yt_set', 'yt_drop',
+        self.assertEqual(names, {'yt_list', 'yt_show', 'yt_start', 'yt_add', 'yt_notes', 'yt_set', 'yt_drop', 'yt_cover',
                                  'yt_continue', 'yt_process_notes', 'yt_preview', 'yt_retry', 'yt_render', 'job_status',
                                  'yt_delete_project', 'delete_file', 'movie_files', 'movie_list', 'movie_show',
                          'movie_start', 'movie_notes', 'movie_add_marks', 'movie_gallery', 'movie_render',

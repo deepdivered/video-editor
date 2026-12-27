@@ -15,6 +15,11 @@
                                       merged in, words move the item (picked times go), --file is a file
                                       under videos/library; the item becomes ok and Ed's (by "ed": final)
   ytcli.py drop <slug> <item#>        Ed deletes item N (recorded in edit.json deleted: never re-added)
+  ytcli.py cover <slug> [--file F | --time T | --none]
+                                      the cover image (cover art in the mp4, and a jpg beside it, made by the full render):
+                                      --file a picture anywhere in videos (library/photos/a.png), it need not be in the video;
+                                      --time a frame at that moment of the recording (seconds or m:ss); --none takes it off;
+                                      nothing: says what is set
   ytcli.py preview <slug>             a fresh preview after set / drop (no render)
   ytcli.py process <slug>             the notes pass: Claude reads Ed's new notes in the editor, changes the edit, answers on each
                                       (refused when no note is new for Claude, or while a job runs). Same as the editor's Process notes.
@@ -35,9 +40,9 @@ if __package__ in (None, ''):   # run as a script: import as the youtube package
     _tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     sys.path[0] = _tools
     sys.path.insert(1, os.path.join(_tools, 'marker'))
-    from youtube import edit, notes_pass, plan, prerun, presets, steps, watch_in, ytjobs   # noqa: E402
+    from youtube import cover, edit, mediarules, notes_pass, plan, prerun, presets, steps, watch_in, ytjobs   # noqa: E402
 else:
-    from . import edit, notes_pass, plan, prerun, presets, steps, watch_in, ytjobs
+    from . import cover, edit, mediarules, notes_pass, plan, prerun, presets, steps, watch_in, ytjobs
 
 import editorconf   # noqa: E402
 import projects   # noqa: E402  (tools/marker, on the path through ytjobs)
@@ -112,6 +117,7 @@ def cmd_show(a, out):
         else:
             text = ln.get('text', '')
         out.write('#%s %s  %s\n' % (ln.get('n'), _mmss(ln.get('start')), text))
+    out.write('cover image: %s\n' % _cover_text(ed))
     items = ed.get('items') or []
     if items:
         out.write('items:\n')
@@ -276,6 +282,60 @@ def cmd_drop(a, out):
               % (n, it.get('kind'), a.slug))
 
 
+def _cover_text(ed):
+    c = ed.get('cover')
+    if not isinstance(c, dict):
+        return 'none'
+    return c['file'] if 'file' in c else 'the frame at %s of the recording' % _mmss(c.get('t'))
+
+
+def _seconds(v):
+    """"75", "75.5", "1:15" or "0:01:15" -> seconds."""
+    try:
+        parts = [float(x) for x in str(v).strip().split(':')]
+        if not 1 <= len(parts) <= 3 or any(p < 0 for p in parts):
+            raise ValueError
+    except ValueError:
+        raise ValueError('time must be seconds or m:ss, not %r' % (v,))
+    t = 0.0
+    for p in parts:
+        t = t * 60 + p
+    return t
+
+
+def _picture_file(f, library):
+    """A picture anywhere in the videos folder (not only the library) -> its container path, else ValueError."""
+    f = f.strip()
+    if f.startswith('library/'):
+        f = '/videos/' + f
+    c = plan.item_path(f)
+    videos = os.path.dirname(library.rstrip('/'))
+    host = None if not c else library.rstrip('/') + c[len(plan.LIBRARY):] if c.startswith(plan.LIBRARY + '/') else videos + c[len('/videos'):]
+    if not host or mediarules.kind_of(c) != 'picture' or not os.path.isfile(host):
+        raise ValueError('%s is not a picture in the videos folder' % f)
+    if not os.path.realpath(host).startswith((os.path.realpath(videos) + os.sep, os.path.realpath(library) + os.sep)):
+        raise ValueError('%s is not a picture in the videos folder' % f)
+    if mediarules.unlicensed_free(os.path.realpath(host), c.split('/')[2:]):
+        raise ValueError('%s has no licence record' % f)
+    return c
+
+
+def cmd_cover(a, out):
+    given = [a.file is not None, a.time is not None, bool(a.none)]
+    if sum(given) > 1:
+        raise ValueError('give only one of a file, a time or none')
+    if not any(given):
+        out.write('cover image: %s\n' % _cover_text(edit.load(a.root, a.slug)))
+        return
+    v = {'file': a.file} if a.file is not None else {'t': _seconds(a.time)} if a.time is not None else None
+
+    def fn(ed):
+        cover.put(ed, cover.value(v, steps.duration(ed), lambda f: _picture_file(f, a.library)))
+        return _cover_text(ed)
+    out.write('cover image: %s; the next full render puts it in the video\n' % steps.update(a.root, a.slug, fn)
+              if v else 'cover image: %s\n' % steps.update(a.root, a.slug, fn))
+
+
 def cmd_preview(a, out):
     out.write('queued %s\n' % ytjobs.queue_preview(a.root, a.slug))
 
@@ -307,6 +367,8 @@ def parser():
     p = sub.add_parser('set'); p.add_argument('slug'); p.add_argument('item'); p.add_argument('params', nargs='?')
     p.add_argument('--start-word'); p.add_argument('--end-word'); p.add_argument('--file'); p.set_defaults(fn=cmd_set)
     p = sub.add_parser('drop'); p.add_argument('slug'); p.add_argument('item'); p.set_defaults(fn=cmd_drop)
+    p = sub.add_parser('cover'); p.add_argument('slug'); p.add_argument('--file'); p.add_argument('--time')
+    p.add_argument('--none', action='store_true'); p.set_defaults(fn=cmd_cover)
     p = sub.add_parser('preview'); p.add_argument('slug'); p.set_defaults(fn=cmd_preview)
     p = sub.add_parser('process'); p.add_argument('slug'); p.set_defaults(fn=cmd_process)
     p = sub.add_parser('retry'); p.add_argument('slug'); p.set_defaults(fn=cmd_retry)

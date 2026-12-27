@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from youtube import edit, notes_pass, plan, steps, ytjobs  # noqa: E402
+from youtube import cover, edit, notes_pass, plan, steps, ytjobs  # noqa: E402
 
 ROWS = ("clips", "audio", "effects", "overlays", "music", "notes")
 ROW_OF = {"cut": "clips", "intro": "clips", "outro": "clips", "mute": "audio", "sound": "audio",
@@ -61,7 +61,12 @@ def state(ed, job, requests=None, file_info=None):
             cuts.append((t0, t1))
     job = job or {}
     running = [n for n in requests or [] if ytjobs.is_notes_request(n)]
+    cv = ed.get("cover") if isinstance(ed.get("cover"), dict) else None
+    if cv:
+        info = (file_info(cv["file"]) if file_info and cv.get("file") else None) or {}
+        cv = {"file": cv.get("file"), "t": cv.get("t"), "missing": info.get("missing") is True, "ver": info.get("ver")}
     return {
+        "cover": cv,
         "rev": ed.get("rev"), "title": ed.get("title"), "duration": dur,
         "fps": plan._num((ed.get("src") or {}).get("fps"), 30.0) or 30.0,
         "words": [[w.get("w"), w.get("t0"), w.get("t1")] for w in words],
@@ -336,6 +341,9 @@ def _op(ed, op, now, file_ok=None):
         edit.keep_id(ed, "i", it["id"])
         ed["items"].append(copy.deepcopy(it))
         return {}
+    if name == "cover_set":         # the cover image: a picture file, a time in the recording, or null
+        v = cover.value(op.get("cover"), steps.duration(ed), lambda f: _file(file_ok, "picture", f))
+        return {"prev": cover.put(ed, v)}
     if name == "note_add":
         n = {"t": _time(ed, op.get("t")), "word": _word(ed, op.get("word")), "target": _target(ed, op.get("target")),
              "x": _frac(op.get("x"), "x"), "y": _frac(op.get("y"), "y")}

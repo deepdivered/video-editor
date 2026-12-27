@@ -1,16 +1,19 @@
 """The YouTube editor page routes. GET /api/edit/state?slug=, /api/edit/video?slug= (Range streamed by the server);
-GET /api/edit/media?slug=&item= (an item's library file); POST /api/edit/ops {slug, rev, ops}, /api/edit/preview {slug}, /api/edit/render {slug}, /api/edit/process {slug} (the notes pass).  make(proj) -> (GET, POST).
+GET /api/edit/media?slug=&item= (an item's library file); GET /api/edit/cover?slug= (the cover image: the picture, or the frame as a jpg); POST /api/edit/ops {slug, rev, ops}, /api/edit/preview {slug}, /api/edit/render {slug}, /api/edit/process {slug} (the notes pass).  make(proj) -> (GET, POST).
 Writes go through edit.save (rev must match, else 409 with the stored rev) and are refused while a job is queued/running."""
 import datetime
+import hashlib
 import mimetypes
 import os
+import subprocess
 import sys
+import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import editmodel  # noqa: E402
 import editorconf  # noqa: E402
 import mediafs  # noqa: E402
-from youtube import edit, mediarules, plan, ytjobs  # noqa: E402
+from youtube import edit, mediarules, plan, steps, ytjobs  # noqa: E402
 
 DEFAULT_YT_IN = editorconf.VIDEOS + "/in/youtube"
 DEFAULT_WORK = editorconf.WORK
@@ -124,6 +127,31 @@ def file_info(f):
     return {"missing": False, "license": mediafs._license(real), "ver": ver}
 
 
+def frame_jpg(ed, t, run=None):
+    """Host path of a jpg of the recording at t (made once, kept with the picker's thumbnails), or None."""
+    host = video_path(ed)
+    if not isinstance(host, str) or not os.path.isfile(host):
+        return None
+    src = ed.get("source") or ""
+    cpath = ed.get("joined") or (src if src.startswith("/") else CONTAINER_YT_IN + src)
+    st = os.stat(host)
+    cache = os.path.join(os.environ.get("YTAPP_WORK", DEFAULT_WORK), "cache", "thumbs")
+    out = os.path.join(cache, hashlib.sha1(("cover\0%s\0%s\0%s\0%.3f" % (host, st.st_mtime_ns, st.st_size, t)).encode()).hexdigest() + ".jpg")
+    if os.path.isfile(out):
+        return out
+    t = max(0.0, min(t, steps.duration(ed) - 0.2))
+    r = (run or mediafs.docker_run)(["timeout", "-k", "2", "25", "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+                                     "-ss", "%.3f" % t, "-i", cpath, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=640:-2",
+                                     "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], 30)
+    if r.returncode != 0 or not r.stdout:
+        return None
+    tmp = "%s.%d.%d.tmp" % (out, os.getpid(), threading.get_ident())
+    with open(tmp, "wb") as f:
+        f.write(r.stdout)
+    os.replace(tmp, out)
+    return out
+
+
 def make(proj):
     def known(slug):
         """The project's dict, or None for an unknown / non-YouTube slug."""
@@ -222,6 +250,9 @@ def make(proj):
                 continue
             if isinstance(f, str) and f and file_info(f)["missing"]:
                 out.append("%s %s (item %d)" % (editmodel.kind_word(it.get("kind")), os.path.basename(f), n))
+        c = ed.get("cover")
+        if isinstance(c, dict) and c.get("file") and file_info(c["file"])["missing"]:
+            out.append("%s (the cover image)" % os.path.basename(c["file"]))
         return ", ".join(out)
 
     def queue(fn, check_files=True):
@@ -232,7 +263,7 @@ def make(proj):
             if check_files:        # the notes pass does not render: a missing file does not stop it
                 gone = missing_files(slug)
                 if gone:
-                    return 409, {"error": "A file is missing: %s. Tap the item and Change file." % gone}
+                    return 409, {"error": "A file is missing: %s. Tap the item and Change file%s." % (gone, ", or choose another cover image" if gone.endswith("(the cover image)") else "")}
             try:
                 return 200, {"ok": True, "request": fn(proj, slug)}
             except ytjobs.JobRefused as e:
@@ -260,7 +291,23 @@ def make(proj):
             return 404, {"error": "no such file"}
         return 200, ("file", host, media_type(host), {"Cache-Control": "private, max-age=86400"})      # the address carries the file's version
 
-    get = {"/api/edit/state": state, "/api/edit/video": video, "/api/edit/media": media}
+    def cover_pic(q):
+        slug = slug_of(q)
+        if known(slug) is None:
+            return 404, {"error": "no such file"}
+        try:
+            ed = edit.load(proj, slug)
+            c = ed.get("cover")
+            if not isinstance(c, dict):
+                return 404, {"error": "no cover image"}
+            host = item_host(c["file"]) if c.get("file") else frame_jpg(ed, float(c["t"]))
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+            host = None
+        if not host:
+            return 404, {"error": "no such file"}
+        return 200, ("file", host, media_type(host), {"Cache-Control": "private, max-age=86400"})
+
+    get = {"/api/edit/cover": cover_pic, "/api/edit/state": state, "/api/edit/video": video, "/api/edit/media": media}
     post = {"/api/edit/ops": ops,
             "/api/edit/preview": lambda b: queue(ytjobs.queue_preview)(b),
             "/api/edit/render": lambda b: queue(ytjobs.queue_render)(b),

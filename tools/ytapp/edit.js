@@ -703,7 +703,7 @@
     $("process").lastChild.textContent = "Process notes (" + pending + ")";
     var all = document.querySelectorAll("button.ed"), i;
     for (i = 0; i < all.length; i++) all[i].disabled = busy;
-    refreshInsert(busy);
+    refreshInsert(busy); refreshCover(busy);
     if (!busy) {
       $("undo").disabled = !S.undo.length; $("redo").disabled = !S.redo.length;
       $("del").disabled = !it; $("noteitem").disabled = !it; $("process").disabled = !pending;
@@ -894,6 +894,7 @@
     broll: {kinds: ["video"], free: "broll", title: "Insert video", freeLabel: "Find free clip", start: "library/broll"},
     music: {kinds: ["audio"], free: "music", title: "Insert music", freeLabel: "Find free music", start: "library/music", audioFor: "music"},
     sound: {kinds: ["audio"], free: "sounds", title: "Insert effect", freeLabel: "Find free sound", start: "library/sounds", audioFor: "sound"},
+    cover: {kinds: ["picture"], free: "photos", title: "Choose cover image", freeLabel: "Find free picture", start: "library/photos"},
     intro: {kinds: ["video"], title: "Change file", start: "library/intro"},
     outro: {kinds: ["video"], title: "Change file", start: "library/outro"}};
   function startText() {                                 // the words are chosen: open the panel with an empty text box
@@ -1120,6 +1121,39 @@
       }} : null;
     }));
   };
+  /* ================= cover image: cover art for the finished file ================= */
+  function refreshCover(busy) {
+    var c = S.st && S.st.cover, pic = $("coverpic"), src = "";
+    $("cover").classList.toggle("on", !$("coverbox").hidden);
+    $("covertext").className = c && c.missing ? "bad" : "";
+    $("covertext").textContent = !c ? "None yet. It goes into the video file when you Render and never shows while the video plays."
+      : c.missing ? "file missing: " + c.file.split("/").pop() + ". Choose another picture."
+      : c.file ? c.file.split("/").pop() : "The frame at " + viewClock(c.t) + ". Your text and pictures on it are added when you Render.";
+    if (c && !c.missing) src = "/api/edit/cover?" + new URLSearchParams({slug: SLUG, v: c.file ? c.file + "|" + (c.ver || "") : "t" + c.t});
+    if (pic.getAttribute("data-src") !== src) {
+      pic.setAttribute("data-src", src); pic.hidden = true;
+      if (src) pic.src = src; else pic.removeAttribute("src");
+    }
+    var still = busy || S.saving || S.picking;
+    $("coverframe").disabled = $("coverfile").disabled = still; $("coveroff").disabled = still || !c;
+  }
+  $("coverpic").onload = function () { this.hidden = false; };
+  $("coverpic").onerror = function () { this.hidden = true; };
+  function setCover(v) {
+    saving(run(function () { return {ops: [{op: "cover_set", cover: v}], dest: "new"}; }));
+  }
+  $("cover").onclick = function () {
+    var b = $("coverbox"); b.hidden = !b.hidden; refreshUI();
+    if (!b.hidden) b.scrollIntoView({block: "nearest"});
+  };
+  $("coverclose").onclick = function () { $("coverbox").hidden = true; refreshUI(); };
+  $("coverframe").onclick = function () { if (!S.saving && S.st) setCover({t: Math.max(0, Math.min(S.st.duration, now()))}); };
+  $("coverfile").onclick = function () {
+    if (S.saving || S.picking || !S.st || S.st.busy) return;
+    var p = pickFiles("cover"); refreshUI();
+    p.then(function (files) { if (files.length) setCover({file: files[0]}); refreshUI(); });
+  };
+  $("coveroff").onclick = function () { if (!S.saving) setCover(null); };
   function soundRefused() {                              // a phone allows sound only after a tap
     if (!S.soundSaid) { S.soundSaid = true; say("Tap Play again to hear the music"); }
   }

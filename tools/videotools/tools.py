@@ -207,6 +207,14 @@ class Tools:
         """Delete item N (1-based); never re-added."""
         return self._run(ytcli.cmd_drop, slug=slug, item=str(item))
 
+    def yt_cover(self, slug: str, file: str = None, time: str = None, remove: bool = False):
+        """The video's cover image, built into the mp4 by the full render (never shown while it plays) and saved as a jpg beside it.
+        file: any picture in the videos folder, e.g. library/photos/a.png; it need NOT be in the video. time: a frame of the
+        recording instead (seconds or m:ss). remove: no cover image. Only slug: says what is set. Ed can also upload one on the
+        editor page (Cover image button)."""
+        return self._run(ytcli.cmd_cover, slug=slug, file=file or None, time=None if time in (None, '') else str(time),
+                         none=bool(remove))
+
     def yt_continue(self, slug: str):
         """After the chat: codes, media, first pass, preview."""
         return self._run(ytcli.cmd_continue, slug=slug)
@@ -431,7 +439,7 @@ class Tools:
         return deletes.file_tool(self.cfg, path, request_id)
 
 
-TOOL_NAMES = ('yt_list', 'yt_show', 'yt_start', 'yt_add', 'yt_notes', 'yt_set', 'yt_drop', 'yt_continue',
+TOOL_NAMES = ('yt_list', 'yt_show', 'yt_start', 'yt_add', 'yt_notes', 'yt_set', 'yt_drop', 'yt_cover', 'yt_continue',
               'yt_process_notes', 'yt_preview', 'yt_retry', 'yt_render', 'job_status', 'yt_delete_project', 'delete_file',
               'movie_files', 'movie_list', 'movie_show', 'movie_start', 'movie_notes', 'movie_add_marks',
               'movie_gallery', 'movie_render', 'movie_retry', 'video_link')

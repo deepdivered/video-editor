@@ -9,11 +9,14 @@ A full render is refused while any item is `ask`.
 Green screen (plan['green']): background (cover fit; a clip loops, a picture is held; none = dark grey) ->
 "behind" overlays -> Ed keyed (green.key_filter, colour measured here from the recording's border) ->
 "front" overlays -> text, captions, preview labels.
+Cover image (plan['cover'], full render only): cover art in the mp4 and "<video> - cover.jpg" beside it (cover.py). A
+cover image that fails never costs the video: the plain video stays and --check says so.
 """
 import glob, json, os, re, shutil, subprocess, sys, tempfile
 
 if __package__ in (None, ''):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from youtube import cover as cover_mod  # noqa: E402
 from youtube import green as green_mod  # noqa: E402
 from youtube import mediarules  # noqa: E402
 from youtube import plan as plan_mod  # noqa: E402
@@ -329,7 +332,7 @@ def next_output(outdir, title, preview=False):
         else:
             name = '%s - YT.mp4' % t if n == 1 else '%s - YT %d.mp4' % (t, n)
         p = os.path.join(outdir, name)
-        if not os.path.exists(p):
+        if not os.path.exists(p) and (preview or not os.path.exists(cover_mod.beside(p))):
             return p
         n += 1
 
@@ -362,7 +365,56 @@ def check_lines(info, plan):
     mv = info.get('max_volume')
     if mv is None or mv <= SILENT_DB:
         out.append('Render check: the sound is silent')
-    return out + green_notes(plan)
+    return out + cover_lines(info, plan) + green_notes(plan)
+
+
+def cover_lines(info, plan):
+    """The Needs line about the cover image; [] when none was chosen. info: cover (in the mp4), thumb (jpg name or None)."""
+    c = plan.get('cover')
+    if not c:
+        return []
+    if info.get('cover') and info.get('thumb'):
+        return ['Cover image: built into the video, and saved beside it as %s' % info['thumb']]
+    if c.get('missing') or c.get('file'):
+        return ['Cover image: could not use %s; the video has no cover image' % (c.get('missing') or os.path.basename(c['file']))]
+    return ['Cover image: could not be made; the video has no cover image']
+
+
+def cover_time(plan, dur):
+    """Where the chosen frame is in the finished video (after the intro), never past its last frames."""
+    t = float(plan['cover']['t']) + float((plan.get('intro') or {}).get('dur') or 0)
+    return max(0.0, min(t, dur - 0.2))
+
+
+def add_cover(plan, video, workdir, run=None, probe_fn=None):
+    """Put the cover image into the finished video (a temp file) -> the jpg in workdir, or None when it could not be made
+    (the video is then left as it was)."""
+    c = plan.get('cover')
+    if not c or 'missing' in c:
+        return None
+    def go(cmd, stdin=None):
+        if not stdin:
+            return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        with open(stdin, 'rb') as f:
+            return subprocess.run(['nice', '-n', '19'] + cmd, capture_output=True, text=True, stdin=f)
+    run = run or go
+    jpg, new = os.path.join(workdir, 'cover.jpg'), video[:-4] + '.cover.mp4'
+    try:
+        # his picture comes in on stdin: its content decides, not its name (a webp saved as .png, x%d.png)
+        src = ['-i', 'pipe:0'] if c.get('file') else ['-ss', '%.3f' % cover_time(plan, (probe_fn or probe)(video)['dur']), '-i', video]
+        for cmd, made, stdin in ((cover_mod.picture_args(src, plan['W'], plan['H'], jpg), jpg, c.get('file')),
+                                 (cover_mod.mux_args(video, jpg, new), new, None)):
+            r = run(cmd, stdin)
+            if r.returncode != 0 or not os.path.isfile(made) or not os.path.getsize(made):
+                raise RuntimeError((r.stderr or 'nothing was written')[-300:])
+        os.replace(new, video)
+        return jpg
+    except (OSError, RuntimeError, ValueError) as e:
+        print('Cover image failed: %s' % e, file=sys.stderr)
+        return None
+    finally:
+        if os.path.exists(new):
+            os.unlink(new)
 
 
 def _run(cmd):
@@ -389,10 +441,11 @@ def _rotation(v):
 
 def probe_info(d):
     """ffprobe JSON -> {w, h, fps, dur, audio, vcodec, acodec}; w/h as displayed (rotation applied)."""
-    vs = [s for s in d.get('streams', []) if s.get('codec_type') == 'video']
+    pics = [s for s in d.get('streams', []) if (s.get('disposition') or {}).get('attached_pic')]      # cover art is not the video
+    vs = [s for s in d.get('streams', []) if s.get('codec_type') == 'video' and s not in pics]
     aus = [s for s in d.get('streams', []) if s.get('codec_type') == 'audio']
     info = {'dur': float(d.get('format', {}).get('duration') or 0), 'audio': bool(aus),
-            'acodec': aus[0].get('codec_name') if aus else None}
+            'acodec': aus[0].get('codec_name') if aus else None, 'cover': bool(pics)}
     if vs:
         v = vs[0]
         num, _, den = (v.get('avg_frame_rate') or '0/1').partition('/')
@@ -412,7 +465,8 @@ def check(out, plan):
     m = re.search(r'max_volume:\s*(-?[\d.]+|-inf) dB', r.stderr)
     mv = None if not m or m.group(1) == '-inf' else float(m.group(1))
     return check_lines({'vcodec': i.get('vcodec'), 'acodec': i.get('acodec'), 'duration': i['dur'],
-                        'max_volume': mv}, plan)
+                        'max_volume': mv, 'cover': i.get('cover'),
+                        'thumb': os.path.basename(cover_mod.beside(out)) if os.path.isfile(cover_mod.beside(out)) else None}, plan)
 
 
 def fill_media(plan, probe_fn=None):
@@ -538,7 +592,13 @@ def main(argv):
         if r.returncode != 0:
             print(r.stderr[-3000:], file=sys.stderr)
             return 1
+        jpg = None if preview else add_cover(data, part, work)
         place(part, out)
+        if jpg:
+            try:
+                shutil.copyfile(jpg, cover_mod.beside(out))
+            except OSError as e:
+                print('Cover image picture not saved: %s' % e, file=sys.stderr)
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if os.path.exists(part):

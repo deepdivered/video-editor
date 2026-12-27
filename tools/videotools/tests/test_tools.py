@@ -52,6 +52,21 @@ class ToolsTest(unittest.TestCase):
         self.assertIn('set', out)
         self.assertEqual(edit.load(self.s.root, slug)['items'][0]['params']['file'], 'broll/sun.mp4')
 
+    def test_cover(self):
+        slug = self.s.project()
+        os.makedirs(os.path.join(self.s.lib, 'photos'), exist_ok=True)
+        open(os.path.join(self.s.lib, 'photos', 'a.png'), 'wb').close()
+        self.assertIn('cover image: none', self.t.yt_cover(slug))
+        self.assertIn('/videos/library/photos/a.png', self.t.yt_cover(slug, file='library/photos/a.png'))
+        self.assertEqual(edit.load(self.s.root, slug)['cover'], {'file': '/videos/library/photos/a.png'})
+        self.assertIn('cover image: /videos/library/photos/a.png', self.t.yt_show(slug))
+        self.assertIn('frame at 0:00', self.t.yt_cover(slug, time='0:00'))
+        self.assertTrue(self.t.yt_cover(slug, file='library/photos/no.png').startswith('error'))
+        self.assertTrue(self.t.yt_cover(slug, time='9:99:99').startswith('error'))
+        self.assertTrue(self.t.yt_cover(slug, file='library/photos/a.png', time='1').startswith('error'))
+        self.assertIn('cover image: none', self.t.yt_cover(slug, remove=True))
+        self.assertNotIn('cover', edit.load(self.s.root, slug))
+
     def test_notes(self):
         slug = self.s.project()
         self.assertEqual(self.t.yt_notes(slug, 'first').strip(), 'noted')

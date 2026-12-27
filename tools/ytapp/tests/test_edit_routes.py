@@ -69,6 +69,40 @@ class Routes(unittest.TestCase):
         self.assertEqual((ed["rev"], len(ed["items"])), (2, 1))
         self.assertEqual(ed["items"][0]["by"], "ed")
 
+    def test_cover_set_serve_undo_and_missing(self):
+        lib = os.path.join(self.tmp.name, "videos", "library", "photos")
+        os.makedirs(lib)
+        os.makedirs(os.path.join(self.work, "cache", "thumbs"))
+        pic = os.path.join(lib, "a.png")
+        put(pic, b"png")
+        put(os.path.join(self.drop, "talk.mp4"), b"v")
+        env = {"YTAPP_VIDEOS": os.path.join(self.tmp.name, "videos"), "YTAPP_LIBRARY": os.path.join(self.tmp.name, "videos", "library")}
+        ops = lambda rev, c: self.POST["/api/edit/ops"]({"slug": self.slug, "rev": rev, "ops": [{"op": "cover_set", "cover": c}]})
+        f = {"file": "/videos/library/photos/a.png"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(self.GET["/api/edit/cover"](self.q())[0], 404)
+            self.assertEqual(ops(1, f)[1]["results"], [{"prev": None}])
+            self.assertEqual(self.GET["/api/edit/cover"](self.q())[1][1:3], (pic, "image/png"))
+            self.assertEqual(self.GET["/api/edit/state"](self.q())[1]["cover"]["file"], f["file"])
+            got = mock.Mock(returncode=0, stdout=b"jpg")
+            with mock.patch.object(edit_routes.mediafs, "docker_run", return_value=got) as run:
+                self.assertEqual(ops(2, {"t": 2.5})[1]["results"], [{"prev": f}])
+                for _ in range(2):
+                    code, r = self.GET["/api/edit/cover"](self.q())
+                    self.assertEqual((code, r[2]), (200, "image/jpeg"))
+                self.assertEqual(run.call_count, 1)
+                self.assertIn("/videos/in/youtube/talk.mp4", run.call_args[0][0])
+            for bad in ({"t": 99}, {"file": "/videos/library/photos/no.png"}, {"file": "/etc/passwd"}, {}):
+                self.assertEqual(ops(3, bad)[0], 400)
+            self.assertEqual(ops(3, f)[0], 200)
+            os.unlink(pic)
+            self.assertTrue(self.GET["/api/edit/state"](self.q())[1]["cover"]["missing"])
+            code, r = self.POST["/api/edit/render"]({"slug": self.slug})
+            self.assertEqual(code, 409)
+            self.assertIn("choose another cover image", r["error"])
+            self.assertEqual(ops(4, None)[0], 200)
+            self.assertIsNone(self.GET["/api/edit/state"](self.q())[1]["cover"])
+
     def test_bad_ops_are_400_and_change_nothing(self):
         code, out = self.POST["/api/edit/ops"]({"slug": self.slug, "rev": 1, "ops": [{"op": "delete", "id": "zzz"}]})
         self.assertEqual(code, 400)

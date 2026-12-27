@@ -58,7 +58,7 @@ FILE_DIRS = {"picture": ("photos", "stickers"), "broll": ("broll",), "sound": ("
              "music": ("music",), "intro": ("intro",), "outro": ("outro",)}
 NOT_FOUND = "File not found in videos/library: %s"
 GREEN_NOTE = "Green screen: "                      # yt_render.py prints these before the file line
-STALE_AFTER_RENDER = ("Preview ready: ", "Ask: ", GREEN_NOTE)   # the render answers these; "Lucky: left out" stay
+STALE_AFTER_RENDER = ("Preview ready: ", "Ask: ", "Cover image: ", GREEN_NOTE)   # the render answers these; "Lucky: left out" stay
 _LEN_RE = re.compile(r",\s*(\d+(?:\.\d+)?)\s*s\b", re.I)
 
 

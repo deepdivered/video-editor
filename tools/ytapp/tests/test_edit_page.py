@@ -23,6 +23,12 @@ class EditPage(unittest.TestCase):
         for i in "video tl overview undo redo del showcuts lab preview render help".split():
             self.assertRegex(h, r'id="%s"' % i, i)
 
+    def test_cover_panel(self):
+        h, j = read("edit.html"), read("edit.js")
+        for i in "cover coverbox coverpic covertext coverframe coverfile coveroff coverclose".split():
+            self.assertRegex(h, r'id="%s"' % i, i)
+            self.assertIn('$("%s")' % i, j)
+
     def test_layout_order_video_timeline_buttons(self):
         h = read("edit.html")
         self.assertLess(h.find('id="video"'), h.find('id="tl"'))

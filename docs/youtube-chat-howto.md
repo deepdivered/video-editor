@@ -22,6 +22,7 @@ Every command that changes something is an approval tap for Ed (`list`, `show` a
 | `notes <slug> "<text>"` | add Ed's wishes in plain words; the next `continue` turns them into items |
 | `add <slug> <kind> <start_word> <end_word> ['<json params>']` | add an item on those words (kinds: cut, mute, picture, text, broll, sound, music, intro, outro) |
 | `set <slug> <item#> ['<json params>'] [--start-word N [--end-word N]] [--file F]` | Ed's answer for item N: params merged in, words move it, `--file` is a path under videos/library (e.g. `broll/city/a.mp4`); the item becomes OK and Ed's (final) |
+| `cover <slug> [--file F \| --time T \| --none]` | the cover image: any picture in the videos folder (it need not be in the video), or a frame of the recording; the full render builds it into the mp4 and saves `<video> - cover.jpg` beside it |
 | `drop <slug> <item#>` | Ed deletes item N; it is never added again |
 | `continue <slug>` | after the chat (state "waiting"): codes, media, first pass and the low-res preview |
 | `preview <slug>` | a fresh preview after `set` / `drop` (no full render) |

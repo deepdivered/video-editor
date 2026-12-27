@@ -68,3 +68,6 @@ button[hidden]{display:none}
 #insbar{background:#1d2026;border:1px solid #4f8cff;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:8px}#insbar[hidden]{display:none}
 #inshead{font-size:14px;color:#9aa3af;overflow-wrap:anywhere}
 #voltext{min-width:64px;text-align:center;color:#e8eaed}
+#coverbox{background:#1d2026;border:1px solid #4f8cff;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:8px}#coverbox[hidden],#coverbox [hidden]{display:none}
+#coverpic{width:100%;max-width:360px;max-height:40vh;object-fit:contain;background:#000;border-radius:4px;align-self:center}
+#covertext{font-size:14px;color:#9aa3af;overflow-wrap:anywhere}#covertext.bad{color:#ff8a8a;font-weight:600}#coverhead{font-size:14px}

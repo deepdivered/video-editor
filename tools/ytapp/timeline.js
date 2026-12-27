@@ -225,6 +225,7 @@
         if ("start_word" in op && "t0" in ovr) o.t0 = ovr.t0;
         if ("end_word" in op && "t1" in ovr) o.t1 = ovr.t1;
         return o;
+      case "cover_set": return {op: "cover_set", cover: res.prev || null};
       case "note_add": return {op: "note_delete", id: res.id};
       case "note_delete": return {op: "note_restore", note: res.note};
       case "note_status": return res.prev ? {op: "note_status", id: op.id, status: res.prev} : null;

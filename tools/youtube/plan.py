@@ -185,6 +185,19 @@ def green_plan(g, library=LIBRARY):
             'key': None, 'note': note}
 
 
+def cover_plan(v, spans, library=LIBRARY):
+    """The cover image for a full render: {"file": path}, {"t": output time, without the intro}, {"missing": name}, or None."""
+    if not isinstance(v, dict):
+        return None
+    if 'file' in v:
+        f = item_path(v['file'], library)
+        if f is None or mediarules.kind_of(f) != 'picture':
+            return {'missing': os.path.basename(str(v['file']))}
+        return {'file': f}
+    t = v.get('t')
+    return {'t': _r(to_out(spans, _num(t)))} if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+
+
 def build(ed, preview, src=None, library=LIBRARY):
     """The render plan. src = {"path","duration","width","height","fps"} (probed); missing values fall back
     to ed["src"], then the last word's end / 1920x1080 / 30 fps. Raises AskItems for a full render with asks."""
@@ -298,4 +311,5 @@ def build(ed, preview, src=None, library=LIBRARY):
             'W': W, 'H': H, 'spans': spans, 'duration': total, 'speech': speech_spans(words, spans),
             'mutes': [[o(a), o(b)] for a, b in sorted(mutes_src) if o(b) - o(a) > MIN_SPAN],
             'look': look, 'overlays': overlays, 'texts': texts, 'captions': captions, 'labels': labels,
-            'audio': audio, 'intro': intro, 'outro': outro, 'asks': asks, 'green': gr}
+            'audio': audio, 'intro': intro, 'outro': outro, 'asks': asks, 'green': gr,
+            'cover': None if preview else cover_plan(ed.get('cover'), spans, library)}
