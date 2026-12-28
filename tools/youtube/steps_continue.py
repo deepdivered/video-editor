@@ -437,10 +437,12 @@ def save_subtitles(ed, plan_path, video):
         p = json.load(f)
     intro = (S.probe(p["intro"]["file"]).get("dur") or 0.0) if p.get("intro") else 0.0
     name = os.path.splitext(os.path.basename(video))[0] + ".en.hi.srt"
-    path = os.path.join(os.path.dirname(os.path.dirname(S.YT_IN)), "out", name)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
+    here = os.path.join(os.path.dirname(plan_path), "subtitles.srt")
+    with open(here, "w", encoding="utf-8") as f:
         f.write(transcript.srt(subtitle_lines(ed, p, intro)))
-    os.replace(path + ".tmp", path)
+    r = S._exec(["cp", claude_step.container_path(here), OUT_DIR + "/" + name])     # only the container may write in videos/out
+    if r.returncode != 0:
+        raise OSError((r.stderr or "cp failed").strip()[-200:])
     return "Subtitles: saved beside the video as %s" % name
 
 

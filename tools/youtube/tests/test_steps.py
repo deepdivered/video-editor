@@ -722,17 +722,26 @@ class RenderStepsTest(Base):
 
     def test_subtitles_are_saved_beside_the_video_only_when_ticked(self):
         with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, 'out'))
-            pl = os.path.join(d, 'p.json')
+            pl = os.path.join(d, 'plan-full.json')
             with open(pl, 'w') as f:
-                json.dump({'spans': [[0, 10]], 'intro': None}, f)
-            ed = {'options': {}, 'lines': [{'n': 1, 'start': 1.0, 'end': 3.0, 'text': 'hello', 'w0': 0, 'w1': 0}]}
-            with mock.patch.object(steps, 'YT_IN', os.path.join(d, 'in', 'youtube')):
+                json.dump({'spans': [[0.0, 10.0]], 'intro': None}, f)
+            ed = {'lines': [{'n': 1, 'start': 1.0, 'end': 2.0, 'text': 'Hi.'}], 'options': {}}
+            ran = []
+
+            def box(argv, timeout=None):
+                ran.append(argv)
+                return mock.Mock(returncode=len(ran) - 1, stdout='', stderr='no room')
+            with mock.patch.object(steps, '_exec', box), \
+                    mock.patch.object(steps_continue.claude_step, 'container_path', lambda h: '/work/' + os.path.basename(h)):
                 self.assertIsNone(steps_continue.save_subtitles(ed, pl, '/videos/out/A - YT.mp4'))
+                self.assertEqual(ran, [])
                 ed['options'] = {'subtitles': True}
                 self.assertIn('A - YT.en.hi.srt', steps_continue.save_subtitles(ed, pl, '/videos/out/A - YT.mp4'))
-            with open(os.path.join(d, 'out', 'A - YT.en.hi.srt')) as f:
-                self.assertIn('00:00:01,000 --> 00:00:03,000\nhello', f.read())
+                self.assertEqual(ran, [['cp', '/work/subtitles.srt', '/videos/out/A - YT.en.hi.srt']])
+                with self.assertRaises(OSError):         # the copy failed: check_impl says so
+                    steps_continue.save_subtitles(ed, pl, '/videos/out/A - YT.mp4')
+            with open(os.path.join(d, 'subtitles.srt')) as f:
+                self.assertIn('Hi.', f.read())
 
     def test_render_kill_stops_container_render(self):
         from youtube import steps as S
