@@ -18,6 +18,10 @@ class T(unittest.TestCase):
         got = sounds.free([{"label": "music", "start": 0.0, "end": 10.0}], words, 8.0)
         self.assertEqual([(s["start"], s["end"]) for s in got], [(0.0, 1.9), (4.1, 8.0)])
 
+    def test_a_stretched_word_only_counts_for_its_first_second(self):
+        got = sounds.free([{"label": "laughter", "start": 1.2, "end": 5.0}], [{"w": "a", "t0": 1.0, "t1": 6.0}], 8.0)
+        self.assertEqual(got, [{"label": "laughter", "start": 2.1, "end": 5.0}])
+
     def test_no_words_at_all(self):
         got = sounds.free([{"label": "music", "start": 0.0, "end": 10.0}], [], 8.0)
         self.assertEqual(got, [{"label": "music", "start": 0.0, "end": 8.0}])

@@ -46,6 +46,12 @@ class T(unittest.TestCase):
                           ('[no speech]', 8.0, 11.9), ('Back.', 12.0, 12.4)])
         self.assertEqual([l['w0'] for l in ls], [0, None, 1, None, None, 2])
 
+    def test_a_word_stretched_over_a_laugh_ends_where_the_laugh_starts(self):
+        words = [W('real', 0, 5.0), W('yes', 5.2, 5.5)]
+        ls = transcript.lines(words, [], [{'label': 'laughter', 'start': 1.1, 'end': 4.8}])
+        self.assertEqual([(l['text'], l['start'], l['end']) for l in ls],
+                         [('real', 0, 1.1), ('[laughter]', 1.1, 4.8), ('yes', 5.2, 5.5)])
+
     def test_no_speech_line_for_long_gap(self):
         words = [W('Hi.', 0, .4), W('Back.', 6.0, 6.4)]
         ls = transcript.lines(words, [[0.5, 5.9], [7.0, 8.0]])

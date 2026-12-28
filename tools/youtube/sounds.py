@@ -20,6 +20,7 @@ LABELS = (("laughter", (13, 14, 15, 16, 17, 18), 0.15, 0.5),
           ("music", (132,), 0.45, 1.5))
 JOIN = 1.0                       # the same sound again within this time is one label
 WORD_PAD = 0.1                   # room kept around spoken words
+WORD_MAX = 1.0                   # Whisper stretches a word over a laugh or music after it: only this much counts as speech
 
 
 def spans(scores, hop=HOP, win=WIN):
@@ -48,7 +49,7 @@ def free(found, words, dur):
     holes, at = [], 0.0
     for w in words:
         holes.append((at, w["t0"] - WORD_PAD))
-        at = max(at, w["t1"] + WORD_PAD)
+        at = max(at, min(w["t1"], w["t0"] + WORD_MAX) + WORD_PAD)
     holes.append((at, dur))
     out = []
     for s in found or []:

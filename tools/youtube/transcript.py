@@ -21,9 +21,9 @@ def _rows(texts):
     return rows if len(rows) <= MAX_ROWS else None
 
 
-def _line(words, w0, w1):
+def _line(words, w0, w1, end):
     rows = _rows([words[i]['w'].strip() for i in range(w0, w1 + 1)])
-    return {'start': words[w0]['t0'], 'end': words[w1]['t1'], 'text': '\n'.join(rows), 'w0': w0, 'w1': w1}
+    return {'start': words[w0]['t0'], 'end': end, 'text': '\n'.join(rows), 'w0': w0, 'w1': w1}
 
 
 def _less(a, b, taken):
@@ -45,6 +45,8 @@ def lines(words, gaps, sounds=()):
     heard = [(s['start'], s['end']) for s in sounds or ()]
     quiet = [(a, b) for g in gaps or [] for a, b in _less(g[0], g[1], heard) if b - a >= NO_SPEECH_MIN]
     stops = quiet + heard
+    # a word stretched over a sound ends where the sound starts
+    ends = [min([w['t1']] + [a for a, _ in heard if w['t0'] < a < w['t1']]) for w in words]
     out = []
     i, n = 0, len(words)
     while i < n:
@@ -53,14 +55,14 @@ def lines(words, gaps, sounds=()):
             cur, nxt = words[j], words[j + 1]
             if cur['w'].strip().endswith(SENTENCE_END):
                 break
-            if nxt['t0'] - cur['t1'] > BREAK_GAP:
+            if nxt['t0'] - ends[j] > BREAK_GAP:
                 break
-            if any(a < nxt['t0'] and b > cur['t1'] for a, b in stops):
+            if any(a < nxt['t0'] and b > ends[j] for a, b in stops):
                 break
             if _rows([words[k]['w'].strip() for k in range(i, j + 2)]) is None:
                 break
             j += 1
-        out.append(_line(words, i, j))
+        out.append(_line(words, i, j, ends[j]))
         i = j + 1
     for a, b in quiet:
         out.append({'start': a, 'end': b, 'text': '[no speech]', 'w0': None, 'w1': None})
