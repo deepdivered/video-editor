@@ -14,7 +14,7 @@ The ids in this batch are: {batch_ids}
 
 Other files you may read:
 - {library_file}: Ed's library, {"photos": [...], "stickers": [...], "broll": [...], "music": [...], "sounds": [...], "intro": [...], "outro": [...]}, paths relative to videos/library. Use only files listed there.
-- {lines_file}: the transcript lines {n, start, end, text, w0, w1} (w0..w1 = the word indexes of the line; null for [no speech]).
+- {lines_file}: the transcript lines {n, start, end, text, w0, w1} (w0..w1 = the word indexes of the line; null for [no speech] and sounds like [laughter]).
 - {words_file}: every word as [index, word, start seconds].
 
 Answer for a code: {"id": "c1", "kind": ..., "params": {...}, "status": "ok", "question": ""}

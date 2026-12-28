@@ -40,6 +40,7 @@ class FakeContainer:
         self.render_out = '/videos/out/Test video - YT.mp4\n'
         self.check_out = ''
         self.nstats = 0
+        self.sounds = '{"scores": {}}'   # sounds.py output
         self.crop = ''    # cropdetect output (stderr)
 
     def __call__(self, argv, timeout=None):
@@ -57,6 +58,8 @@ class FakeContainer:
                 r.returncode, r.stderr = 1, 'boom: cannot decode frame %d' % self.nstats
             else:
                 r.stdout = STATS
+        elif any(a.endswith('sounds.py') for a in argv):
+            r.stdout = self.sounds
         elif any(a.endswith('yt_render.py') for a in argv):
             r.stdout = (self.check_out if '--check' in argv else
                         self.preview_out if '--preview' in argv else self.render_out)
@@ -141,6 +144,29 @@ class WordsTest(Base):
         ed = self.ed()
         self.assertEqual([w['w'] for w in ed['words']], ['Hello', 'world.'])
         self.assertEqual(ed['src']['duration'], 60.0)
+
+    def _sounds(self, stdout):
+        self.box.sounds = stdout
+
+        def fake_wt(projdir, movie, windows, out):
+            with open(out, 'w') as f:
+                json.dump([{'w': 'Hi.', 't0': 0.0, 't1': 0.4, 'p': 0.9}, {'w': 'Bye.', 't0': 6.0, 't1': 6.4, 'p': 0.9}], f)
+            return 0, ''
+        with mock.patch.object(steps, 'run_word_times', fake_wt):
+            out = steps.words_impl(self.projdir, self.req)
+        steps._record(self.projdir, 'yt_words', out)
+        steps.transcript_impl(self.projdir, self.req)
+        return out, [l['text'] for l in self.ed()['lines']]
+
+    def test_laughter_between_words_gets_its_own_line(self):
+        out, texts = self._sounds(json.dumps({'scores': {'laughter': [0.0] * 4 + [0.5] * 3}}))
+        self.assertEqual(texts, ['Hi.', '[laughter]', 'Bye.'])
+        self.assertIn('1 sound labels', out['summary'])
+
+    def test_a_failed_tagger_never_stops_the_transcript(self):
+        out, texts = self._sounds('not json')
+        self.assertEqual((out['ok'], texts), (True, ['Hi.', 'Bye.']))
+        self.assertIn('sound labels failed', out['summary'])
 
     def test_script_spelling_and_codes_placed(self):
         self.set_ed(script='Look to my right [image dog, right] show me the money.')

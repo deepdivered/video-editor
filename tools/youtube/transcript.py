@@ -26,10 +26,25 @@ def _line(words, w0, w1):
     return {'start': words[w0]['t0'], 'end': words[w1]['t1'], 'text': '\n'.join(rows), 'w0': w0, 'w1': w1}
 
 
-def lines(words, gaps):
-    """words: [{"w","t0","t1","p"}] sorted by t0; gaps: speech-free spans [[a,b]].
-    Returns [{"n","start","end","text","w0","w1"}], n 1-based, w0/w1 inclusive (None for [no speech])."""
-    quiet = [(a, b) for a, b in (gaps or []) if b - a >= NO_SPEECH_MIN]
+def _less(a, b, taken):
+    """a..b without the taken spans -> [(a, b)]"""
+    out = []
+    for x, y in sorted(taken):
+        if y <= a or x >= b:
+            continue
+        if x > a:
+            out.append((a, x))
+        a = max(a, y)
+    return out + [(a, b)] if b > a else out
+
+
+def lines(words, gaps, sounds=()):
+    """words: [{"w","t0","t1","p"}] sorted by t0; gaps: speech-free spans [[a,b]]; sounds: [{"label","start","end"}] between
+    the words (youtube.sounds.free), each a line of its own ("[laughter]"); the rest of a gap stays [no speech].
+    Returns [{"n","start","end","text","w0","w1"}], n 1-based, w0/w1 inclusive (None for [no speech] and sounds)."""
+    heard = [(s['start'], s['end']) for s in sounds or ()]
+    quiet = [(a, b) for g in gaps or [] for a, b in _less(g[0], g[1], heard) if b - a >= NO_SPEECH_MIN]
+    stops = quiet + heard
     out = []
     i, n = 0, len(words)
     while i < n:
@@ -40,7 +55,7 @@ def lines(words, gaps):
                 break
             if nxt['t0'] - cur['t1'] > BREAK_GAP:
                 break
-            if any(a < nxt['t0'] and b > cur['t1'] for a, b in quiet):
+            if any(a < nxt['t0'] and b > cur['t1'] for a, b in stops):
                 break
             if _rows([words[k]['w'].strip() for k in range(i, j + 2)]) is None:
                 break
@@ -49,6 +64,8 @@ def lines(words, gaps):
         i = j + 1
     for a, b in quiet:
         out.append({'start': a, 'end': b, 'text': '[no speech]', 'w0': None, 'w1': None})
+    for s in sounds or ():
+        out.append({'start': s['start'], 'end': s['end'], 'text': '[%s]' % s['label'], 'w0': None, 'w1': None})
     out.sort(key=lambda l: (l['start'], l['end']))
     for k, l in enumerate(out, 1):
         l['n'] = k

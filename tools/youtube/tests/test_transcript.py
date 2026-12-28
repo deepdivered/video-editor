@@ -37,6 +37,15 @@ class T(unittest.TestCase):
         gap = [W('one', 0, .3), W('two', 1.5, 1.8)]
         self.assertEqual(len(transcript.lines(gap, [])), 2)
 
+    def test_sounds_are_lines_and_take_their_part_of_a_gap(self):
+        words = [W('Hi', 0, .4), W('there', 1.0, 1.4), W('Back.', 12.0, 12.4)]
+        ls = transcript.lines(words, [[1.5, 11.9]], [{'label': 'laughter', 'start': .5, 'end': .9},
+                                                     {'label': 'music', 'start': 2.0, 'end': 8.0}])
+        self.assertEqual([(l['text'], l['start'], l['end']) for l in ls],
+                         [('Hi', 0, .4), ('[laughter]', .5, .9), ('there', 1.0, 1.4), ('[music]', 2.0, 8.0),
+                          ('[no speech]', 8.0, 11.9), ('Back.', 12.0, 12.4)])
+        self.assertEqual([l['w0'] for l in ls], [0, None, 1, None, None, 2])
+
     def test_no_speech_line_for_long_gap(self):
         words = [W('Hi.', 0, .4), W('Back.', 6.0, 6.4)]
         ls = transcript.lines(words, [[0.5, 5.9], [7.0, 8.0]])

@@ -47,7 +47,7 @@ from jobrun import claude_step
 from jobrun import steps_scene as ss
 from jobrun import steps_words as sw
 
-from . import cleanup, edit, grade, look, plan, script, transcript, trim, ytjobs
+from . import cleanup, edit, grade, look, plan, script, sounds, transcript, trim, ytjobs
 from . import join as joinmod
 from .yt_render import _clean_title, probe_info
 
@@ -158,6 +158,21 @@ def silences(movie, noise, d, dur):
     if r.returncode != 0:
         raise cl.Invalid(["silencedetect failed: %s" % (r.stderr or "")[-300:]])
     return parse_silences(r.stderr, dur)
+
+
+SOUNDS = os.environ.get("JOB_YT_SOUNDS", "/work/tools/youtube/sounds.py")
+SOUNDS_TIMEOUT = 1800
+
+
+def heard(movie, words, dur):
+    """[music] / [laughter] ... between the words -> (labels, None) or ([], why not). Never stops the job: they are extras."""
+    try:
+        r = _exec(["python3", SOUNDS, movie], timeout=SOUNDS_TIMEOUT)
+        if r.returncode != 0:
+            return [], "sound labels failed: %s" % ((r.stderr or "").strip().splitlines() or ["?"])[-1][-200:]
+        return sounds.free(sounds.spans(json.loads(r.stdout)["scores"]), words, dur), None
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        return [], "sound labels failed: %s" % type(e).__name__
 
 
 def bursts(sil, dur, lo=cleanup.SNIFF_MIN, hi=cleanup.SNIFF_MAX):
@@ -472,6 +487,7 @@ def words_impl(projdir, req):
     info = probe(movie)
     dur = float(info.get("dur") or 0) or (words[-1]["t1"] if words else 0.0)
     gaps = silences(movie, GAP_NOISE, GAP_MIN, dur)
+    labels, why = heard(movie, words, dur)
     codes = []
     text = ed.get("script")
     if isinstance(text, str) and text.strip():
@@ -483,9 +499,9 @@ def words_impl(projdir, req):
         e["src"] = {"duration": dur, "width": info.get("w"), "height": info.get("h"), "fps": info.get("fps"),
                     "audio": info.get("audio")}
     update(root, slug, fn)
-    return {"ok": True, "words": len(words), "cached": cached, "gaps": gaps, "codes": len(codes),
-            "duration": dur, "summary": "%d words%s, %d codes" % (len(words), " (cached)" if cached else "",
-                                                                  len(codes))}
+    return {"ok": True, "words": len(words), "cached": cached, "gaps": gaps, "sounds": labels, "codes": len(codes),
+            "duration": dur, "summary": "%d words%s, %d codes, %s" % (
+                len(words), " (cached)" if cached else "", len(codes), why or "%d sound labels" % len(labels))}
 
 
 # ---------- yt_transcript ----------
@@ -495,9 +511,9 @@ def srt_path(req, title):
 
 def transcript_impl(projdir, req):
     root, slug = req["root"], req["slug"]
-    gaps = step_output(projdir, "yt_words").get("gaps") or []
+    said = step_output(projdir, "yt_words")
     ed = edit.load(root, slug)
-    lines = transcript.lines(ed.get("words") or [], gaps)
+    lines = transcript.lines(ed.get("words") or [], said.get("gaps") or [], said.get("sounds") or [])
     path = srt_path(req, ed.get("title"))
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
