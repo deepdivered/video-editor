@@ -207,6 +207,7 @@ Without it: Color Lab opens and its sliders work by hand *(a render with a saved
 
 **D. Kokoro voice.** Two separate things; without them only reading aloud and computer voice-overs are missing.
 - *The Cockpit reads its help aloud:* the container `ghcr.io/remsky/kokoro-fastapi-cpu` (choose a fixed version, not `latest`), added through OMV Compose, port `127.0.0.1:8880:8880`, and port 8880 in step 9. The page looks for it on its own host name.
+- *Sound labels in the subtitles* ([music], [laughter], [applause]): `sudo curl -fL -o $WORK/models/yamnet.onnx https://huggingface.co/audiomagic/yamnet-onnx/resolve/main/yamnet.onnx` (16 MB, Google's YAMNet, Apache 2.0; sha256 `d3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e`). Without it the subtitles only mark silence.
 - *Voice-overs in a video:* `docker exec video-editor pip install --target /work/pylibs_tts kokoro-onnx==0.6.1 soundfile==0.14.0`, and `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 325 and 28 MB) in `$WORK/models/`. No download address is recorded. **The two files are not included; get them separately.**
 - **Undo:** remove the container; remove `$WORK/pylibs_tts` and the two files.
 
