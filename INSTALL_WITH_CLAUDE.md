@@ -288,12 +288,13 @@ Give the owner clickable links with their own host name:
 `editor-site.json`, projects, marks, videos, models and secrets are not touched. Claude, set the names from "Names used below" first (the owner's values are in their `editor-site.json`), then:
 
 1. **Nothing may be running:** `ls $WORK/projects/queue` shows no `.json` file, and no render or quick job is going.
-2. **Back up**, and note the version you come from:
+2. **Back up**, and note the version you come from. Write down the folder it prints: that is `B` for the undo.
    ```
    B=$TOOLS_CONFIG/backups/video-editor-$(date +%Y%m%d-%H%M); sudo mkdir -p $B
    sudo git -C $REPO rev-parse HEAD | sudo tee $B/old-version
-   sudo cp -a $WORK/tools $WORK/skills $B/ && sudo rsync -a --exclude __pycache__ --files-from=<(cd $REPO/cockpit && find . -type f) --ignore-missing-args $WORK/ $B/cockpit/
-   sudo cp -a /etc/systemd/system/{marker-tool,lan-show,ytapp,job-runner,videotools-mcp}.service $B/ 2>/dev/null; ls $B
+   sudo cp -a $WORK/tools $WORK/skills $B/ 
+   (cd $REPO/cockpit && find . -type f) | sudo rsync -a --files-from=- --ignore-missing-args $WORK/ $B/cockpit/
+   sudo cp -a /etc/systemd/system/{marker-tool,lan-show,ytapp,job-runner,videotools-mcp}.service $B/ 2>/dev/null; echo $B; ls $B
    ```
 3. **Look for the owner's own changes** (before the pull). Every file listed here differs from the version they installed and would be overwritten; show the list and ask. For `skills` that is normal, as step 3 adapts them.
    ```
@@ -305,7 +306,7 @@ Give the owner clickable links with their own host name:
    R="sudo rsync -a --chown=1000:100 --chmod=D2775,Fug+w,Fo+r --exclude __pycache__ --exclude tests"
    $R $REPO/cockpit/ $WORK/ && $R $REPO/tools/ $WORK/tools/ && $R $REPO/skills/ $WORK/skills/
    ```
-6. **Extras:** do what the table below says for every line newer than the version they had (`git -C $REPO log --format='%h %ad %s' --date=short`).
+6. **Extras:** do what the table below says for every line newer than the version they had (`sudo git -C $REPO log --format='%h %ad %s' --date=short`).
 7. **Units:** render them again (first line of step 8) and `diff` each with the one in `/etc/systemd/system`. Install only what changed, then `sudo systemctl daemon-reload`.
 8. **Restart:** `sudo docker restart video-editor && sudo systemctl restart marker-tool lan-show ytapp job-runner`, and `videotools-mcp` if they have the connector. For new connector tools the owner disconnects and reconnects it in Claude's settings and starts a new chat.
 - **Check:** the checks of step 8, and the start page opens.
