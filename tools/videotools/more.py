@@ -6,7 +6,7 @@ yt_recordings / yt_presets                       what can be started, and with w
 yt_undo / movie_undo                             takes back the chat's own last change (never someone else's: the rev must fit)
 yt_look                                          Color Lab, through ytapp/labcli.py in the look-lab Python
 movie_change_mark / movie_delete_mark            and the blur / pan shapes for movie_add_marks
-quick_edit / quick_join / quick_sound / quick_status   single tasks on a finished video, no project (quick_job.py, youtube/quick.py)
+quick_edit / quick_join / quick_sound / quick_clean / quick_status   single tasks on a finished video, no project (quick_job.py, youtube/quick.py)
 sound_split                                      voice / music / effects of one stretch, in the background
 Mixed into tools.Tools; every tool returns plain text."""
 import datetime
@@ -334,8 +334,28 @@ class More:
                                                        'name': os.path.splitext(os.path.basename(src))[0] + ' - sound'}))
         return self._safe(go)
 
+    def quick_clean(self, file: str, strength: str = 'strong', piece: str = ''):
+        """Clean the voices in a video (DeepFilterNet): takes out buzz, hiss and room noise under the speech, makes voices clearer and
+        brings the sound to YouTube's level; the picture is copied. strength: light, strong, or dry (also turns down the echo between
+        words). For speech, not music: it removes music too. piece: only that part, like "1:00-2:30", as a short test to listen to before
+        a long video is done. The original stays; saves "<name> - clean.mp4" in videos/out. Give Ed the watch link."""
+        def go():
+            how = (strength or 'strong').strip().lower()
+            if how not in quick.CLEAN:
+                raise ValueError('strength is light, strong or dry')
+            src = self._pick(file, 'video', 'file')
+            sp = spans_of(piece, self._quick_probe(src)['dur'], 'piece')
+            if len(sp) > 1:
+                raise ValueError('give one piece')
+            why = self._quick_free()
+            if why:
+                return 'refused: %s; try again when it is done' % why
+            return self._quick_start(*self._quick_new({'do': 'clean', 'src': src, 'span': sp[0] if sp else None, 'strength': how,
+                                                       'name': os.path.splitext(os.path.basename(src))[0] + (' - clean test' if sp else ' - clean')}))
+        return self._safe(go)
+
     def quick_status(self):
-        """The last quick jobs (quick_edit, quick_join, quick_sound), newest first: working, saved where, or why not."""
+        """The last quick jobs (quick_edit, quick_join, quick_sound, quick_clean), newest first: working, saved where, or why not."""
         def go():
             try:
                 names = sorted((n for n in os.listdir(self._quick) if not n.startswith('.')), reverse=True)[:6]
@@ -764,5 +784,5 @@ def _age(p):
         return 0
 
 
-TOOL_NAMES = ('quick_edit', 'quick_join', 'quick_sound', 'quick_status', 'files', 'free_find', 'free_get', 'upload_link', 'yt_embed_cover', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
+TOOL_NAMES = ('quick_edit', 'quick_join', 'quick_sound', 'quick_clean', 'quick_status', 'files', 'free_find', 'free_get', 'upload_link', 'yt_embed_cover', 'yt_recordings', 'yt_presets', 'yt_undo', 'yt_look',
               'movie_change_mark', 'movie_delete_mark', 'movie_undo', 'sound_split')

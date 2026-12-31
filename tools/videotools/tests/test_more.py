@@ -133,6 +133,12 @@ class More(unittest.TestCase):
             self.assertTrue(self.t.quick_join(['a.mp4']).startswith('error'))
             self.assertEqual(json.loads(self.t.quick_sound('a.mp4', '1:00-1:10'))['span'], [60, 70])
             self.assertIsNone(json.loads(self.t.quick_sound('a.mp4'))['span'])
+            c = json.loads(self.t.quick_clean('a.mp4', 'Dry', '1:00-1:10'))
+            self.assertEqual((c['do'], c['strength'], c['span'], c['name']), ('clean', 'dry', [60, 70], 'a - clean test'))
+            c = json.loads(self.t.quick_clean('a.mp4'))
+            self.assertEqual((c['strength'], c['span'], c['name']), ('strong', None, 'a - clean'))
+            for bad in (('a.mp4', 'loud'), ('a.mp4', 'light', '0:01-0:02, 0:03-0:04')):
+                self.assertTrue(self.t.quick_clean(*bad).startswith('error'), bad)
 
     def test_quick_status(self):
         self.assertIn('no quick jobs', self.t.quick_status())

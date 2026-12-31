@@ -1,4 +1,8 @@
+import os
+import tempfile
 import unittest
+import wave
+from unittest import mock
 import helpers  # noqa: F401
 from youtube import quick, yt_render
 
@@ -30,6 +34,26 @@ class Quick(unittest.TestCase):
         for bad in ('', rep.replace('-23.1', '-inf')):
             with self.assertRaises(quick.Refused):
                 quick.loud_filter(bad)
+
+    def test_denoise_keeps_the_length_across_chunks(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst, fake = (os.path.join(d, n) for n in ('a.wav', 'b.wav', 'dfn'))
+            data = bytes(i % 251 for i in range(2 * 2500))
+            with wave.open(src, 'wb') as w:
+                w.setparams((1, 2, 1000, 0, 'NONE', ''))
+                w.writeframes(data)
+            with open(fake, 'w') as f:              # a cleaner that changes nothing: the pieces must join without a gap or a repeat
+                f.write('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nmkdir -p "$2" && cp "$3" "$2/"\n')
+            os.chmod(fake, 0o755)
+            with mock.patch.multiple(quick, DFN=fake, CHUNK=1, ROLL=1):
+                quick.denoise(src, dst, ['--pf'])
+            with wave.open(dst) as w:
+                self.assertEqual(w.readframes(w.getnframes()), data)
+
+    def test_clean_without_the_cleaner_says_so(self):
+        with mock.patch.object(quick, 'DFN', '/nowhere/deep-filter'), mock.patch.object(quick, '_probe', return_value=I):
+            with self.assertRaisesRegex(quick.Refused, 'not installed'):
+                quick.clean({'src': 'a.mp4', 'strength': 'strong', 'name': 'a'}, str)
 
 
 if __name__ == '__main__':

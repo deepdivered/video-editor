@@ -3,6 +3,7 @@
 spec: {"do": "edit", "src", "video": the file to work on (src, or its graded copy), "name": new file's name without ending, "id",
        "cuts": [[a, b]], "mutes": [[a, b]], "intro", "outro", "cover", "volume": bool}
       {"do": "join", "files": [...], "name", "id"}   {"do": "sound", "src", "span": [a, b] | null, "name", "id"}
+      {"do": "clean", "src", "span": [a, b] | null, "strength": light | strong | dry, "name", "id"}   voices cleaned by DeepFilterNet
 Only what is asked is done. Without a cut, look, intro or outro the picture is copied as it is. The editor's own renderer (plan.build,
 yt_render) does the cutting. Work files are hidden (.quick-<id>-*) in videos/out; nothing is overwritten, the source is only read.
 Prints one JSON line: {"file", "dur", "joins": [seconds in the new video], "picture": "copied" | "saved again"}. Exit 3: a plain line."""
@@ -13,6 +14,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import wave
 
 if __package__ in (None, ''):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,6 +25,12 @@ OUT = os.environ.get('QUICK_OUT', '/videos/out')
 Refused = embed_cover.Refused
 LOUD = 'loudnorm=I=-14:TP=-1.5:LRA=11'          # YouTube's level (Ed, 2026-12-19)
 AAC = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000']
+DFN = os.environ.get('QUICK_DFN', '/models/deepfilter/deep-filter')      # DeepFilterNet 0.5.6 (MIT / Apache), one program file
+GATE = 'agate=threshold=0.03:ratio=1.8:range=0.2:attack=5:release=140:knee=6'
+CLEAN = {'light': (['-a', '15'], []), 'strong': (['--pf'], []), 'dry': (['--pf'], [GATE])}
+TONE = ['equalizer=f=280:t=q:w=1:g=-2.5', 'equalizer=f=3200:t=q:w=1:g=2.5', 'highshelf=f=7500:g=2', 'deesser=i=0.3',
+        'dynaudnorm=f=250:g=15:m=5:p=0.8']
+CHUNK, ROLL = 600, 1            # seconds cleaned at once (a whole evening does not fit in memory), and the extra on each side
 HDR = ('smpte2084', 'arib-std-b67')
 
 
@@ -162,10 +171,56 @@ def sound(spec, tmp):
     return {'file': out, 'dur': round(float(embed_cover._probe(out)['format']['duration']), 2), 'joins': [], 'picture': 'none'}
 
 
+def denoise(src, dst, opts):
+    """src (mono 16-bit wav) through DeepFilterNet in chunks; dst has exactly the same length."""
+    with wave.open(src) as w, wave.open(dst, 'wb') as o:
+        rate, total = w.getframerate(), w.getnframes()
+        o.setparams(w.getparams())
+        for at in range(0, total, CHUNK * rate):
+            n, a = min(CHUNK * rate, total - at), max(0, at - ROLL * rate)
+            with tempfile.TemporaryDirectory() as d:
+                part, done = os.path.join(d, 'part.wav'), os.path.join(d, 'done')
+                w.setpos(a)
+                with wave.open(part, 'wb') as p:
+                    p.setparams(w.getparams())
+                    p.writeframes(w.readframes(at - a + n + ROLL * rate))
+                r = subprocess.run(['nice', '-n', '19', DFN, '-D'] + opts + ['-o', done, part], capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise Refused('the voice cleaner failed: %s' % ' '.join((r.stderr or r.stdout).split())[-300:])
+                with wave.open(os.path.join(done, 'part.wav')) as g:
+                    g.setpos(min(at - a, g.getnframes()))
+                    got = g.readframes(n)
+            o.writeframes(got + b'\0' * (n * w.getsampwidth() - len(got)))
+
+
+def clean(spec, tmp):
+    i, s = _probe(spec['src']), spec.get('span')
+    if not i['audio']:
+        raise Refused('that video has no sound')
+    if not os.path.isfile(DFN):
+        raise Refused('the voice cleaner is not installed')
+    opts, gate = CLEAN[spec['strength']]
+    cut = ['-ss', '%.3f' % s[0], '-t', '%.3f' % (s[1] - s[0])] if s else []
+    if not s:
+        embed_cover.layout(embed_cover._probe(spec['src']))      # the picture is copied: it must fit an mp4 as it is
+    _ff(cut + ['-i', spec['src'], '-map', '0:a:0', '-vn', '-af', 'aresample=48000:async=1:first_pts=0,adeclip,highpass=f=80', '-ac', '1',
+               '-c:a', 'pcm_s16le', tmp('raw.wav')], 'the sound could not be read')
+    denoise(tmp('raw.wav'), tmp('clean.wav'), opts)
+    os.unlink(tmp('raw.wav'))
+    af = gate + TONE
+    af += [loud_filter(_ff(['-i', tmp('clean.wav'), '-af', ','.join(af + [LOUD + ':print_format=json']), '-f', 'null', '-'],
+                           'the sound could not be measured')), 'aresample=48000']
+    pic = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'] if s else ['-c:v', 'copy']
+    _ff(cut + ['-i', spec['src'], '-i', tmp('clean.wav'), '-map', '0:v:0', '-map', '1:a:0', '-map_metadata', '0'] + pic
+        + ['-af', ','.join(af)] + AAC + ['-ac', '2', '-movflags', '+faststart', tmp('sound.mp4')], 'the sound could not be put back')
+    out = _place(tmp('sound.mp4'), spec['name'], '.mp4')
+    return {'file': out, 'dur': round(_probe(out)['dur'], 2), 'joins': [], 'picture': 'saved again' if s else 'copied'}
+
+
 def run(spec):
     tmp = lambda n: os.path.join(OUT, '.quick-%s-%s' % (spec['id'], n))
     try:
-        return {'edit': edit, 'join': do_join, 'sound': sound}[spec['do']](spec, tmp)
+        return {'edit': edit, 'join': do_join, 'sound': sound, 'clean': clean}[spec['do']](spec, tmp)
     finally:
         for f in glob.glob(glob.escape(tmp('')) + '*'):
             os.unlink(f)
