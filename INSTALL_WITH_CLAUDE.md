@@ -1,6 +1,6 @@
 # Install the video editor with Claude (for anyone, on their own OpenMediaVault server)
 
-> **Read this first.** This guide was written from the original install by comparing it with the code. **It has not yet been run on a second server.** Lines marked *(not tested)* could not be checked at all. If a step does not match what you see, stop and look; do not force it.
+> **Read this first.** This guide was written from the original install by comparing it with the code. **It has not yet been run on a second server.** Already installed? Go to [Updating](#11-updating-and-removing). Lines marked *(not tested)* could not be checked at all. If a step does not match what you see, stop and look; do not force it.
 
 **Owner: paste this into a Claude chat, together with the link to this repo:**
 
@@ -207,9 +207,34 @@ Without it: Color Lab opens and its sliders work by hand *(a render with a saved
 
 **D. Kokoro voice.** Two separate things; without them only reading aloud and computer voice-overs are missing.
 - *The Cockpit reads its help aloud:* the container `ghcr.io/remsky/kokoro-fastapi-cpu` (choose a fixed version, not `latest`), added through OMV Compose, port `127.0.0.1:8880:8880`, and port 8880 in step 9. The page looks for it on its own host name.
-- *Sound labels in the subtitles* ([music], [laughter], [applause]): `sudo curl -fL -o $WORK/models/yamnet.onnx https://huggingface.co/audiomagic/yamnet-onnx/resolve/main/yamnet.onnx` (16 MB, Google's YAMNet, Apache 2.0; sha256 `d3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e`). Without it the subtitles only mark silence.
 - *Voice-overs in a video:* `docker exec video-editor pip install --target /work/pylibs_tts kokoro-onnx==0.6.1 soundfile==0.14.0`, and `kokoro-v1.0.onnx` and `voices-v1.0.bin` (about 325 and 28 MB) in `$WORK/models/`. No download address is recorded. **The two files are not included; get them separately.**
 - **Undo:** remove the container; remove `$WORK/pylibs_tts` and the two files.
+
+**E. Sound labels in the subtitles** ([music], [singing], [laughter], [applause], [cheering]). Without it the subtitles only mark silence. Google's YAMNet, 16 MB, Apache 2.0:
+```
+sudo curl -fL -o $WORK/models/yamnet.onnx https://huggingface.co/audiomagic/yamnet-onnx/resolve/main/yamnet.onnx
+echo "d3835ffbbd4a1bb3e777f0ca217b5007907f5171dd5d17c4236b95b2af8f908e  $WORK/models/yamnet.onnx" | sha256sum -c
+```
+- **Undo:** remove that file.
+
+**F. Voice cleaner** (the connector's `quick_clean`: takes buzz, hiss and room noise out from under speech). Without it that one tool says "the voice cleaner is not installed". DeepFilterNet 0.5.6, one 35 MB program file, MIT / Apache 2.0. For an Intel or AMD server:
+```
+D=$VIDEOS/library/editor/models/deepfilter; sudo mkdir -p $D
+sudo curl -fL -o $D/deep-filter https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl
+echo "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da  $D/deep-filter" | sha256sum -c && sudo chmod 755 $D/deep-filter
+```
+- **Check:** `sudo docker exec video-editor /models/deepfilter/deep-filter --version` says 0.5.6.
+- **Undo:** remove that folder.
+
+**G. Subtitle sync tools** (the skills `get-synced-subtitles` and `find-movie-scenes` call them). Without them Claude can only shift subtitles by hand. Their own Python environment in the container, and alass 2.0.0 (GPL-3.0, one 3 MB program file, Intel or AMD):
+```
+sudo docker exec -u 1000:100 video-editor python3 -m venv /work/tools/venv
+sudo docker exec -u 1000:100 video-editor /work/tools/venv/bin/pip install --no-cache-dir ffsubsync==0.5.1 scenedetect==0.7.4 pysubs2==1.9.1 opencv-python-headless==5.1.0.95 numpy==2.5.5
+sudo curl -fL -o $WORK/tools/alass https://github.com/kaegi/alass/releases/download/v2.0.0/alass-linux64
+echo "7bd0b9ae7e035d3ba940eacffb21243614df36231d47f21f0b4ce42001ab7fcd  $WORK/tools/alass" | sha256sum -c && sudo chmod 755 $WORK/tools/alass
+```
+- **Check:** `sudo docker exec video-editor sh -c '/work/tools/venv/bin/ffs --version; /work/tools/alass --version'` names both.
+- **Undo:** remove `$WORK/tools/venv` and `$WORK/tools/alass`.
 
 ### 8. The services
 ```
@@ -256,7 +281,41 @@ Give the owner clickable links with their own host name:
 6. Movies (needs 7A): put one in `$VIDEOS/in/movies/`, open the Mark tool, Start job.
 
 ### 11. Updating and removing
-**Update:** wait until no job runs (`ls $WORK/projects/queue`). Back up `$WORK/tools` and the files from `cockpit/` to the backups folder. `sudo git -C $REPO pull`, repeat the three `rsync` lines of step 3 (they delete nothing; the skills copy overwrites your changes there, so leave it out if you adapted them), render the units again and compare, then `sudo docker restart video-editor` and restart the services. `editor-site.json`, projects, marks and secrets are not touched. **Undo:** copy the backup back and restart.
+**Update an install you already have.** Owner, paste this into the Claude chat that has your server's ops connector:
+
+> Update my video editor from https://github.com/deepdivered/video-editor by following "Updating" in step 11 of its `INSTALL_WITH_CLAUDE.md` (read the newest version on GitHub, not my old copy). Keep my settings, projects and videos. Tell me what is new, and ask before you add anything optional.
+
+`editor-site.json`, projects, marks, videos, models and secrets are not touched. Claude, set the names from "Names used below" first (the owner's values are in their `editor-site.json`), then:
+
+1. **Nothing may be running:** `ls $WORK/projects/queue` shows no `.json` file, and no render or quick job is going.
+2. **Back up**, and note the version you come from:
+   ```
+   B=$TOOLS_CONFIG/backups/video-editor-$(date +%Y%m%d-%H%M); sudo mkdir -p $B
+   sudo git -C $REPO rev-parse HEAD | sudo tee $B/old-version
+   sudo cp -a $WORK/tools $WORK/skills $B/ && sudo rsync -a --exclude __pycache__ --files-from=<(cd $REPO/cockpit && find . -type f) --ignore-missing-args $WORK/ $B/cockpit/
+   sudo cp -a /etc/systemd/system/{marker-tool,lan-show,ytapp,job-runner,videotools-mcp}.service $B/ 2>/dev/null; ls $B
+   ```
+3. **Look for the owner's own changes** (before the pull). Every file listed here differs from the version they installed and would be overwritten; show the list and ask. For `skills` that is normal, as step 3 adapts them.
+   ```
+   for p in cockpit/: tools/:tools/ skills/:skills/; do sudo rsync -rcn --existing --out-format="$p %n" --exclude __pycache__ --exclude tests $REPO/${p%%:*} $WORK/${p##*:}; done | grep -v '/$'
+   ```
+4. **Get the new version:** `sudo git -C $REPO pull --ff-only`. "Not possible to fast-forward" or "unrelated histories" means the copy is from before 26 December 2026, when this repo was started afresh. Then keep the old copy and take a new one: `sudo mv $REPO $REPO-old && sudo git clone https://github.com/deepdivered/video-editor.git $REPO`.
+5. **Copy it in** (deletes nothing). Leave the last part out when the owner adapted the skills; show them `diff -r $REPO/skills $WORK/skills` instead.
+   ```
+   R="sudo rsync -a --chown=1000:100 --chmod=D2775,Fug+w,Fo+r --exclude __pycache__ --exclude tests"
+   $R $REPO/cockpit/ $WORK/ && $R $REPO/tools/ $WORK/tools/ && $R $REPO/skills/ $WORK/skills/
+   ```
+6. **Extras:** do what the table below says for every line newer than the version they had (`git -C $REPO log --format='%h %ad %s' --date=short`).
+7. **Units:** render them again (first line of step 8) and `diff` each with the one in `/etc/systemd/system`. Install only what changed, then `sudo systemctl daemon-reload`.
+8. **Restart:** `sudo docker restart video-editor && sudo systemctl restart marker-tool lan-show ytapp job-runner`, and `videotools-mcp` if they have the connector. For new connector tools the owner disconnects and reconnects it in Claude's settings and starts a new chat.
+- **Check:** the checks of step 8, and the start page opens.
+- **Undo:** `sudo cp -a $B/tools $B/skills $WORK/ && sudo cp -a $B/cockpit/. $WORK/`, copy the units back, `sudo systemctl daemon-reload`, and restart as in 8. New files that stay behind do no harm.
+
+| Date | What is new | What an existing install must do besides the steps above |
+|---|---|---|
+| 2026-12-30 | **Quick edit** button on the start page; connector tools `quick_edit`, `quick_join`, `quick_sound`, `quick_clean`, `quick_status`, `yt_embed_cover`; hearing-impaired subtitles with sound labels, saved beside the video | Nothing. Optional: 7E (sound labels), 7F (voice cleaner), 7G (subtitle sync tools, missing from this guide before). Reconnect the connector |
+| 2026-12-27 | Cover image for YouTube videos; more connector tools (files, free media, presets, undo, Color Lab, marks, sound split) | Nothing. Reconnect the connector |
+| 2026-12-26 | The first version with this guide | Older than this: go through steps 5 and 6 too (settings file, Python environments) |
 
 **Remove:** the undo lines of steps 9, 8, 7, 6 and 4, in that order. The owner's videos, `$WORK/projects` and `$WORK/marks` are theirs: ask before deleting anything there.
 
